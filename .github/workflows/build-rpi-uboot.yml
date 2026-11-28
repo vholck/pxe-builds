@@ -86,7 +86,7 @@ jobs:
             test -s output/tftp/rpi/bl31-rpi5.bin
             grep -qx 'armstub=bl31-rpi5.bin' output/tftp/config.txt
           else
-            ! grep -q '^armstub=' output/tftp/config.txt
+            if grep -q '^armstub=' output/tftp/config.txt; then echo 'config.txt names an armstub with UBOOT_RPI5_ARMSTUB=firmware' >&2; exit 1; fi
           fi
           test -s output/tftp/rpi/overlays/README
 
