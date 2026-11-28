@@ -23,6 +23,8 @@
     { "id": "linux-arm-search-bcm2712", "type": "patchwork-search", "server": "https://patchwork.kernel.org", "project": "linux-arm-kernel", "q": "bcm2712", "row": "Linux RP1 UART0 node" },
 
     { "id": "siderolabs-pr88", "type": "github-item", "repo": "siderolabs/sbc-raspberrypi", "number": 88, "row": "U-Boot rpi5 RP1 set (our source)" },
+    { "id": "rpi-tfa-fork-pr2-hotplug", "type": "github-item", "repo": "raspberrypi/arm-trusted-firmware", "number": 2, "row": "U-Boot Pi 5 armstub (Trusted Firmware-A)" },
+    { "id": "rpi-eeprom-2712-release-notes", "type": "github-file", "repo": "raspberrypi/rpi-eeprom", "path": "firmware-2712/release-notes.md", "pattern": "hotplug|CPU_OFF|kexec", "row": "U-Boot Pi 5 armstub (Trusted Firmware-A)" },
     { "id": "rpi5-uefi-issue34", "type": "github-item", "repo": "NumberOneGit/rpi5-uefi", "number": 34, "row": "EDK2 rpi5/0001 + ipxe/0002 (native Ethernet driver)" },
 
     { "id": "rpi5-uefi-all", "type": "github-search", "q": "repo:NumberOneGit/rpi5-uefi", "row": "EDK2 Pi 5 rows" },

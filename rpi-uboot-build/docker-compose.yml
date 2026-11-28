@@ -36,6 +36,9 @@ services:
       args:
         RPI_DT_TAG: ${RPI_DT_TAG}
         RPI_DT_COMMIT: ${RPI_DT_COMMIT}
+        # Trusted Firmware-A for the Pi 5 (../build.env); the build fails without them
+        RPI5_TFA_TAG: ${RPI5_TFA_TAG}
+        RPI5_TFA_COMMIT: ${RPI5_TFA_COMMIT}
       # shared device tree sources (Dockerfile: COPY --from=dts)
       additional_contexts:
         dts: ../dts
@@ -53,6 +56,7 @@ services:
       UBOOT_PRE_DHCP_SLEEP: ${UBOOT_PRE_DHCP_SLEEP:-}
       UBOOT_LOCAL_BOOT_ORDER: ${UBOOT_LOCAL_BOOT_ORDER:-}
       UBOOT_RPI5_EFI_FDT: ${UBOOT_RPI5_EFI_FDT:-firmware}
+      UBOOT_RPI5_ARMSTUB: ${UBOOT_RPI5_ARMSTUB:-tfa}
       CONSOLE_MAIN: ${CONSOLE_MAIN:-}
       UBOOT_VERSION_SUFFIX: ${UBOOT_VERSION_SUFFIX:-}
       RPI_FIRMWARE_URL: https://github.com/raspberrypi/firmware

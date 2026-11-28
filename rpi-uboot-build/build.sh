@@ -22,6 +22,20 @@ case "${CONSOLE_MAIN}" in
   *) echo "[rpi-uboot-build] ERROR: CONSOLE_MAIN must be auto or serial (got '${CONSOLE_MAIN}')" >&2; exit 1 ;;
 esac
 
+# EL3 firmware (PSCI) of a Pi 5 started through U-Boot (build.env):
+#   tfa       Trusted Firmware-A (BL31) built here from the pinned upstream
+#             release, named in config.txt as armstub=. The stub built into
+#             the Pi 5's bootloader cannot start a CPU again that Linux took
+#             offline, so CPU hotplug fails and a kexec'd kernel runs on one
+#             CPU (README.md, "Trusted Firmware-A on the Pi 5").
+#   firmware  no armstub= line: the stub built into the bootloader (upstream
+#             behaviour)
+: "${UBOOT_RPI5_ARMSTUB:=tfa}"
+case "${UBOOT_RPI5_ARMSTUB}" in
+  tfa|firmware) ;;
+  *) echo "[rpi-uboot-build] ERROR: UBOOT_RPI5_ARMSTUB must be tfa or firmware (got '${UBOOT_RPI5_ARMSTUB}')" >&2; exit 1 ;;
+esac
+
 # Ready-to-serve tree: copy its contents to the TFTP root.
 TFTP=/out/tftp
 
@@ -363,6 +377,30 @@ EOF
 
 fi
 
+# ── Trusted Firmware-A as the Pi 5's armstub ─────────────────────────────────
+# Outside the skip check above, so a change of UBOOT_RPI5_ARMSTUB takes effect
+# on an existing build too. A plain upstream build: the firmware writes the
+# addresses of U-Boot (kernel=) and of the device tree into the armstub header,
+# and BL31 starts U-Boot from there. ARCH is given because the environment's
+# ARCH=arm is U-Boot's.
+if [ "${MODEL}" = rpi5 ]; then
+  sed -i '/^trusted_firmware=/d' "$GENERIC/${MODEL}.txt"
+  if [ "${UBOOT_RPI5_ARMSTUB}" = tfa ]; then
+    if [ ! -f "$GENERIC/bl31-rpi5.bin" ]; then
+      rm -rf /build/arm-trusted-firmware/build
+      make -C /build/arm-trusted-firmware ARCH=aarch64 CROSS_COMPILE="${CROSS_COMPILE}" \
+        PLAT=rpi5 DEBUG=0 -j"$(nproc)" bl31
+      cp /build/arm-trusted-firmware/build/rpi5/release/bl31.bin "$GENERIC/bl31-rpi5.bin"
+    fi
+    CONFIG_TXT="${CONFIG_TXT}
+armstub=bl31-rpi5.bin"
+    echo "trusted_firmware=$(cd /build/arm-trusted-firmware && echo "$(git describe --tags --exact-match 2>/dev/null || echo untagged) $(git rev-parse HEAD)")" >> "$GENERIC/${MODEL}.txt"
+  else
+    rm -f "$GENERIC/bl31-rpi5.bin"
+    echo "trusted_firmware=not used (the bootloader's built-in stub)" >> "$GENERIC/${MODEL}.txt"
+  fi
+fi
+
 # ── write config.txt (always — static per model, cheap to regenerate) ─────────
 printf '%s\n' "${CONFIG_TXT}" > "$GENERIC/config.txt"
 # tryboot.txt: a copy of config.txt. After "reboot '0 tryboot'" (Ubuntu's
@@ -411,6 +449,9 @@ assemble_tftp() {
     # only completed builds (see the skip check in build_model)
     [ -f "$generic/u-boot.bin" ] && [ -f "$generic/$model.txt" ] || continue
     cp "$generic/u-boot.bin" "$os/u-boot-$model.bin"
+    # the Pi 5's armstub (Trusted Firmware-A), when UBOOT_RPI5_ARMSTUB=tfa
+    rm -f "$os/bl31-$model.bin"
+    if [ -f "$generic/bl31-$model.bin" ]; then cp "$generic/bl31-$model.bin" "$os/bl31-$model.bin"; fi
     cp "$generic/$model.txt" "$info/$model.txt"
     for f in "$generic"/*.elf "$generic"/*.dat; do
       [ -f "$f" ] || continue
@@ -447,7 +488,11 @@ assemble_tftp() {
   # framebuffer_swap=0 on the Pi 3 and Pi 4: without it the firmware's framebuffer has red
   # and blue the other way round from what U-Boot draws, so U-Boot and iPXE show
   # swapped colours on HDMI (a red menu instead of a blue one).
-  cat > "$TFTP/config.txt" <<'EOF'
+  # armstub= (Pi 5): only when the build has the file (UBOOT_RPI5_ARMSTUB=tfa).
+  # The firmware loads it from the os_prefix directory, like the kernel.
+  local pi5_armstub="# no armstub= line: the stub built into the bootloader"
+  if [ -f "$os/bl31-rpi5.bin" ]; then pi5_armstub="armstub=bl31-rpi5.bin"; fi
+  cat > "$TFTP/config.txt" <<EOF
 [pi3]
 kernel=u-boot-rpi3.bin
 uart_2ndstage=1
@@ -460,6 +505,7 @@ framebuffer_swap=0
 [pi5]
 kernel=u-boot-rpi5.bin
 dtoverlay=vc4-kms-v3d-pi5
+${pi5_armstub}
 [all]
 os_prefix=rpi/
 arm_64bit=1

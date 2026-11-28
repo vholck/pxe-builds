@@ -48,6 +48,7 @@ out/
 │   ├── start4.elf, fixup4.dat         (Pi 4)
 │   ├── rpi/                   ← loaded through os_prefix=rpi/ in config.txt
 │   │   ├── u-boot-rpi3.bin, u-boot-rpi4.bin, u-boot-rpi5.bin
+│   │   ├── bl31-rpi5.bin      ← Trusted Firmware-A, the Pi 5's armstub (see below)
 │   │   ├── bcm2710-*.dtb, bcm2711-*.dtb, bcm2712-*.dtb
 │   │   ├── upstream/broadcom/ ← upstream Linux device trees, see dts/README.md
 │   │   └── overlays/*.dtbo, README   ← the firmware uses rpi/overlays/ only if README exists
@@ -101,6 +102,36 @@ A `<serial>/` directory in the TFTP root takes precedence over the flat files fo
 
 The serial is the last 8 hex digits of `grep Serial /proc/cpuinfo`, or read it from the TFTP server's log when the Pi requests `<serial>/start4.elf`.
 
+## Trusted Firmware-A on the Pi 5
+
+A Pi 5 runs a small firmware at the highest privilege level (EL3) that Linux calls to start and stop CPUs (PSCI). By default that is a stub built into the Pi 5's bootloader. This build replaces it with upstream [Trusted Firmware-A](https://github.com/ARM-software/arm-trusted-firmware) (BL31), built without patches from the release pinned by `RPI5_TFA_TAG` in [build.env](../build.env), the same release the Pi 5 starts with under UEFI ([rpi-uefi-build](../rpi-uefi-build/)). It is served as `rpi/bl31-rpi5.bin`, and the `[pi5]` section of `config.txt` names it with `armstub=bl31-rpi5.bin` (the firmware loads an armstub from the `os_prefix` directory, like the kernel). The Pi 3 and Pi 4 are not changed: they start U-Boot through the firmware's spin table stub and have no PSCI under U-Boot.
+
+**Why.** With the built-in stub, a CPU that Linux takes offline cannot be started again:
+
+```
+# echo 0 > /sys/devices/system/cpu/cpu3/online
+# echo 1 > /sys/devices/system/cpu/cpu3/online
+CPU3: failed to come online
+```
+
+and a kernel started with kexec runs on 1 of 4 CPUs, because kexec takes the other CPUs offline first. That affects kexec-based reboots and updates, kdump and installers that kexec. The stub is Raspberry Pi's own fork of Trusted Firmware-A; a fix is under review there (see [UPSTREAM-TRACKING.md](../UPSTREAM-TRACKING.md)). Upstream Trusted Firmware-A needs [patch `0008`](patches/README.md) in U-Boot to work.
+
+**Tested** on a Pi 5 (8 GB, 2026-11-28) with this build, after a power cycle and after a reboot:
+
+| | Built-in stub | Trusted Firmware-A |
+|---|---|---|
+| Fedora CoreOS 45 (Linux 7.2.11): CPUs 1 to 3 offline, then online | fail | pass |
+| Fedora CoreOS 45: kexec | 1 of 4 CPUs | 4 CPUs, Ethernet, HDMI |
+| Raspberry Pi OS (Linux 6.18 `rpi-2712`): a CPU offline, then online | fail | pass |
+| Raspberry Pi OS: fan, temperature, `vcgencmd get_throttled`, CPU clock | fan running, `0x0`, 2.4 GHz | fan running, `0x0`, 2.4 GHz |
+| CPU speed (Fedora CoreOS, `openssl speed`), frequency scaling | baseline | the same |
+| Serial console (GPIO), HDMI, Ethernet | work | work |
+| Suspend states offered by Linux (`/sys/power/state`) | none (Raspberry Pi OS) | none (Raspberry Pi OS) |
+
+Not tested: suspend to RAM (Raspberry Pi's stub has support for it that upstream lacks; neither system offered it here), the Pi 500 and Compute Module 5, a D0 board.
+
+`UBOOT_RPI5_ARMSTUB=firmware` builds without it: no `bl31-rpi5.bin`, no `armstub=` line. To try that on one Pi, give it a [per-device override](#per-device-override) whose `config.txt` has no `armstub=` line.
+
 ## U-Boot DHCP and serverip
 
 U-Boot is built with these non-default options:
@@ -132,6 +163,7 @@ Build settings are in [build.env](../build.env) at the repository root, the file
 | `UBOOT_PRE_DHCP_SLEEP` | Seconds U-Boot waits before DHCP, for all models. Empty keeps the per-model default in `build.sh`. U-Boot waits for the link and retries DHCP by itself, so a wait is not needed for a working network | `0` on every model |
 | `UBOOT_LOCAL_BOOT_ORDER` | Local devices `localboot` tries, in this order: any of `mmc` (SD card), `usb` and `nvme` (Pi 5 only; left out on the Pi 3 and Pi 4), space-separated, e.g. `usb mmc`. Empty keeps upstream's order (`mmc usb`, on the Pi 5 `mmc nvme usb`). Also used by CI | *(empty)* |
 | `UBOOT_RPI5_EFI_FDT` | Device tree the Pi 5's U-Boot hands to iPXE and from there to the kernel it starts: `firmware` (default since 2026-11-23) = the firmware's tree, as on every other Pi ([rule R3](../README.md#design-rules)); an OS that needs the upstream tree loads it itself by the `FdtFile` variable (for example `fcos.ipxe` from [coreos-build](../coreos-build/)); the Pi 5's `config.txt` sets `dtoverlay=vc4-kms-v3d-pi5`, without which Raspberry Pi's kernel has no display (its serial console is the debug connector, `serial10`, either way). `upstream` = the upstream Linux tree served as `rpi/upstream/<fdtfile>` (built from devicetree-rebasing at `RPI_DT_TAG` in `build.env`, with the RP1's GPIO UART added, see [dts/README.md](../dts/README.md)), which distribution kernels need for Ethernet and USB behind RP1; with `enable_uart=1` Linux's console is the GPIO UART when no display is connected (patch `rpi5/0021`); a board without one (CM5, Pi 500) gets the firmware's tree. Use it for OS boots that cannot load a tree themselves (netboot.xyz entries). Local boot (`localboot`) is not affected. Also used by CI | `firmware` |
+| `UBOOT_RPI5_ARMSTUB` | EL3 firmware (PSCI) of a Pi 5: `tfa` = Trusted Firmware-A built from `RPI5_TFA_TAG` and named in `config.txt` as `armstub=`; `firmware` = the stub built into the Pi 5's bootloader (upstream behaviour). See [Trusted Firmware-A on the Pi 5](#trusted-firmware-a-on-the-pi-5). Also used by CI | `tfa` |
 | `CONSOLE_MAIN` | Main console of the operating system, one setting for every Pi and both firmwares ([rule R2](../README.md#design-rules)): `auto` = the display when one is connected, else serial; `serial` = serial also with a display (the display gets output too). U-Boot gets it as the environment variable `console_main` (patch `0007`); for one boot it can be changed at the U-Boot prompt | `auto` |
 | `EFI_ARM64_RPI_FILE` | EFI binary path (relative to the TFTP root) baked into U-Boot bootcmd — must match the path the [ipxe-build](../ipxe-build/) image publishes. Also used by CI | `ipxe/snponly-arm64-rpi.efi` |
 | `FORCE_UBOOT_REBUILD` | `1` rebuilds and re-downloads everything for the selected models | `0` |
