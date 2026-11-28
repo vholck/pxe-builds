@@ -1,0 +1,29 @@
+Subject: [PATCH] rng: iproc_rng200: allocate the platform data
+
+The driver reads and writes its register base through dev_get_plat(), but
+asks the driver model for private data only (priv_auto). No platform data is
+allocated, dev_get_plat() returns NULL, and iproc_rng200_of_to_plat() stores
+the base address at address 0. On the Raspberry Pi 4 and 5 address 0 is
+mapped RAM, so nothing faults and the driver later reads the base back from
+there; the eight bytes it overwrites are the first instruction of the
+armstub (the spin table stub or Trusted Firmware-A's BL31 entry).
+
+With Trusted Firmware-A as armstub on a Raspberry Pi 5, a CPU that Linux
+takes offline is reset into that instruction and never comes back
+("CPU1: failed to come online"), and a kexec'd kernel starts with one CPU.
+
+Allocate the structure as platform data, which is what every user of it
+expects.
+---
+diff --git a/drivers/rng/iproc_rng200.c b/drivers/rng/iproc_rng200.c
+index aa211df..d8ca9f7 100644
+--- a/drivers/rng/iproc_rng200.c
++++ b/drivers/rng/iproc_rng200.c
+@@ -179,6 +179,6 @@ U_BOOT_DRIVER(iproc_rng200_rng) = {
+ 	.ops = &iproc_rng200_ops,
+ 	.probe = iproc_rng200_probe,
+ 	.remove = iproc_rng200_remove,
+-	.priv_auto = sizeof(struct iproc_rng200_plat),
++	.plat_auto = sizeof(struct iproc_rng200_plat),
+ 	.of_to_plat = iproc_rng200_of_to_plat,
+ };

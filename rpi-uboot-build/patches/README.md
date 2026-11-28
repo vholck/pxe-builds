@@ -46,6 +46,14 @@ Ours; [rule R2](../../README.md#design-rules) (the same OS console choice on eve
 
 It prints one line before the handover: `RPI: OS console on the display (stdout-path removed)` or `RPI: OS console on serial (stdout-path kept)` (`, console_main=serial` added when a display is present). Upstream has no such rule for the Pi; the closest is the Apple board code, which points `stdout-path` at the framebuffer in `ft_board_setup` when a keyboard is present. Until 2026-11-22 only the Pi 5 had a display rule (in `rpi5/0021`).
 
+### `0008-rng-iproc_rng200-allocate-the-platform-data.patch`
+
+Ours; an upstream bug on the Pi 4 and Pi 5 (the Pi 3 has another random number generator). The driver of their random number generator keeps its register address in a structure it fetches as platform data, but asks U-Boot to allocate it as private data. The platform data pointer is therefore null, and the driver stores the address (`0x107d208000` on a Pi 5) at memory address 0. Nothing faults, because address 0 is ordinary memory on these boards, and the driver reads the value back from there. The eight bytes it overwrites are the first instruction of the armstub: the spin table stub, or Trusted Firmware-A's BL31 when one is given with `armstub=`.
+
+That instruction is needed again when a CPU is reset into the armstub. Trusted Firmware-A does that when Linux takes a CPU offline, also for a kexec. Seen on a Pi 5 with Trusted Firmware-A `lts-v2.14.15` as `armstub=` under U-Boot: an offlined CPU did not come back (`CPU1: failed to come online`), and a kexec'd kernel started with 1 of 4 CPUs. With the instruction written back by hand, and then with this patch, both work. The patch allocates the structure as platform data (`plat_auto` instead of `priv_auto`). Not fixed upstream when written (checked on `master` and Patchwork, 2026-11-28).
+
+Tested on a Pi 5 (2026-11-28, Fedora CoreOS 45 live, Linux 7.2.11, Trusted Firmware-A `lts-v2.14.15` as `armstub=`): CPUs 1 to 3 offline and online again, kexec back with 4 CPUs, Ethernet and HDMI, a CPU offline and online again after the kexec; the EFI random seed is still handed to Linux (`RNG=` in the `efi:` line). Built for the Pi 3 and Pi 4, not run there. With the firmware's built-in stub (no `armstub=`) CPUs still do not come back on a Pi 5: that stub cannot power a CPU up again, which this patch does not change.
+
 ### `rpi5/0001` to `rpi5/0014`: Raspberry Pi 5 support (the RP1 chip)
 
 Upstream U-Boot has no driver for the RP1 chip, which carries the Pi 5's Ethernet and USB, so a stock build starts on a Pi 5 and then has no network. These patches add the missing pieces: the RP1 device with its clock, GPIO and pin drivers, Ethernet (macb) on the RP1, the board code that starts the RP1, and the defconfig changes.
