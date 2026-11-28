@@ -118,13 +118,42 @@ docker exec <container> iscsi-disk <command> ...
 A typical cycle: boot a machine from its own disk, install and set up what you want, power it off, `save` it as a new base.
 
 - **Names:** lower-case letters, digits, `.` and `-` (iSCSI names have no capitals or `_`), not starting with `.` or `-`. A name that contains the machine's MAC address, such as `debian-02-00-00-00-00-01`, lets one iPXE script serve every machine (see the examples).
-- **Copies** are full copies of the sparse file; instant only on a host file system with reflinks.
+- **Copies** share their blocks with the base when the host file system has reflinks, and are full copies of the sparse file otherwise; see [Copies that share the base](#copies-that-share-the-base-reflinks).
 - **Identity:** a copy keeps the base's machine ID and SSH host keys if the base has them. Before `save`, clear them on the machine if copies should get their own (e.g. `truncate -s 0 /etc/machine-id; rm /etc/ssh/ssh_host_*`).
 - **Disks in use:** `reset`, `delete` and `save` refuse while a machine is connected to the disk. A machine that was switched off never logs out, so the target counts it as connected until its pings go unanswered: tgt pings every 15 seconds and closes the connection after 4 missed pings. The commands wait up to 80 seconds for the connection to go before they refuse.
 - **`delete -f`** does not wait: it closes the connection, and a machine that is still running loses its disk. Such a machine keeps trying to get its disk back, and a new disk made under the same name while it runs is taken over and damaged. That is why `reset` has no `-f`.
 - Changing commands run one at a time (a lock file).
 
 The entrypoint also uses `iscsi-disk publish-all`; it is not meant to be run by hand.
+
+## Copies that share the base (reflinks)
+
+`copy`, `reset` and `save` copy with `cp --sparse=always --reflink=auto`. What that gives depends on the file system of the host directory mounted at `/srv/iscsi`:
+
+| Host file system | A copy | Space |
+|---|---|---|
+| XFS (with `reflink=1`, the default of `mkfs.xfs` since xfsprogs 5.1), Btrfs | Instant, whatever the size of the base | The copy shares every block with the base. A block takes space of its own when the machine first writes to it; the base and the other copies never see the change. |
+| ext4 and others without reflinks | As long as it takes to write the base's data | Every copy holds the base's data again (holes stay holes). |
+
+This is how many machines run from one installed system without a full copy each: copy-on-write below the disk files, done by the file system. tgt serves plain files and does not know about it, and the container stays unprivileged. Nothing is set in the image; `cp` shares blocks where it can and copies where it cannot.
+
+To use it:
+
+- `base/` and `disks/` must be on one file system; blocks are not shared across a mount point. Mounting one host directory at `/srv/iscsi`, as in the example, does that.
+- If the host's data is on ext4, put only this directory on XFS or Btrfs: a partition or logical volume of its own, or a file used as a loop device:
+
+  ```sh
+  truncate -s 200G /var/lib/iscsi.img       # sparse: grows as disks are written
+  mkfs.xfs /var/lib/iscsi.img
+  mount -o loop /var/lib/iscsi.img /srv/pxe/iscsi
+  ```
+
+  Add it to `/etc/fstab` (or a mount unit) so it is there before the container starts. Move existing `base/` and `disks/` in with `cp -a --sparse=always`; copies made before the move stay full copies until they are `reset`.
+- Check: `xfs_info <directory>` shows `reflink=1`; after `iscsi-disk copy` the used space of the file system (`df`) has not grown.
+- `iscsi-disk list` and `du` count shared blocks once for every file that has them, so their sum is more than what is used. `df` on the directory shows the real figure.
+- Deleting or replacing a base does not affect its copies: each keeps the blocks it refers to.
+
+Tested with coreutils 9.11 on XFS, Btrfs and ext4 (a 2 GB sparse file with 120 MB written): on XFS and Btrfs the copy took under 0.01 s and used no new space, and 20 MB written to the copy used 20 MB and left the base unchanged; on ext4 the copy used 120 MB.
 
 ## Making a base disk: get-debian-iscsi-disk.sh
 
