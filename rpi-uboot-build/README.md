@@ -161,7 +161,7 @@ U-Boot is built with these non-default options:
 | Option | Purpose |
 |--------|---------|
 | `bootp_vci=PXEClient` (env) | Sends `PXEClient` as vendor class so a ProxyDHCP server (such as dnsmasq) replies |
-| `CONFIG_DHCP_PXE_CLIENTARCH=0xb` | Client architecture 11 (ARM64 EFI), by which a DHCP server picks the arm64 iPXE binary (dnsmasq: `dhcp-match=set:arm64efi,option:client-arch,11`) |
+| `CONFIG_DHCP_PXE_CLIENTARCH=0xb` | Client architecture 11 (ARM64 EFI), by which a DHCP server tells an arm64 EFI client apart. A dnsmasq ProxyDHCP server answers an EFI architecture that has one `pxe-service` entry with its own address only, which is all U-Boot takes from it; without the option dnsmasq does not answer as ProxyDHCP at all |
 | `CONFIG_SERVERIP_FROM_PROXYDHCP` | Reads `serverip` from `siaddr` in the ProxyDHCP reply (U-Boot ignores option 66). When no ProxyDHCP server answers, the DHCP server's own `siaddr` is used ([patches/0004](patches/)) |
 | `CONFIG_BOOTP_SEND_HOSTNAME` | Sends board hostname in DHCP requests for model identification in logs |
 | `netboot` (env) | Runs dhcp to get serverip, then TFTP-fetches the EFI binary by a hardcoded filename and boots it with bootefi. On the Pi 5 with `UBOOT_RPI5_EFI_FDT=upstream` it first fetches `rpi/upstream/${fdtfile}` (`efifdt`) and hands that device tree to bootefi; a board without one gets the firmware's tree |
