@@ -209,7 +209,13 @@ build_model() {
       ipxe_driver=$SRC/ipxe-usbnic.efi
       blobs="start.elf fixup.dat"
       dtbs="bcm2710-rpi-3-b.dtb bcm2710-rpi-3-b-plus.dtb bcm2710-rpi-cm3.dtb"
-      dtbos="miniuart-bt.dtbo"
+      # vc4-kms-v3d: as under U-Boot (rpi-uboot-build). Without it Raspberry
+      # Pi's kernel has only the firmware's framebuffer (bcm2708_fb, no DRM
+      # device) and draws red and blue swapped on it, because a kernel started
+      # through iPXE does not get the firmware's bcm2708_fb.fbswap=1 argument
+      # (Pi 3B under this firmware, Raspberry Pi OS 6.18, 2026-11-29). The
+      # Pi 4 gets its KMS driver from the port's upstream-pi4 overlay.
+      dtbos="miniuart-bt.dtbo vc4-kms-v3d.dtbo"
       # Written here: the pinned source (pftf/RPi4) ships no Pi 3 config.txt.
       # pftf/RPi3's file (not pinned) differs: disable_commandline_tags=2 and no
       # miniuart-bt; ours keeps the PL011 on the GPIO header as on the Pi 4.
@@ -219,7 +225,8 @@ uart_2ndstage=1
 armstub=RPI_EFI.fd
 disable_commandline_tags=1
 disable_overscan=1
-dtoverlay=miniuart-bt'
+dtoverlay=miniuart-bt
+dtoverlay=vc4-kms-v3d'
       ;;
     rpi4)
       dsc_dir=RPi4
