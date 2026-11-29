@@ -148,6 +148,8 @@ Not tested on the Pi 4: Raspberry Pi OS and other kernels on the firmware's tree
 | Serial console (GPIO), HDMI, Ethernet | work | work |
 | Suspend states offered by Linux (`/sys/power/state`) | none (Raspberry Pi OS) | none (Raspberry Pi OS) |
 
+With the patch in `tfa/patches` (2026-11-29, same board) the Trusted Firmware-A column holds: see the Pi 5 table in [tfa/README.md](../tfa/README.md) (CPUs offline and online three times, kexec with 4 CPUs, fan, restart from the OS).
+
 Not tested: suspend to RAM (Raspberry Pi's stub has support for it that upstream lacks; neither system offered it here), the Pi 500 and Compute Module 5, a D0 board.
 
 `UBOOT_RPI4_ARMSTUB=firmware` and `UBOOT_RPI5_ARMSTUB=firmware` build without it for that board: no `bl31-rpi<n>.bin`, no `armstub=` line. To try that on one Pi, give it a [per-device override](#per-device-override) whose `config.txt` has no `armstub=` line.

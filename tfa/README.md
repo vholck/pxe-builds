@@ -35,4 +35,15 @@ Tested on a Raspberry Pi 4 (8 GB, Rev 1.5, 2026-11-29), Fedora CoreOS 45 live (L
 
 Without the patch (the Pi 4 UEFI port's prebuilt TF-A v2.9, which has the same code): offline works, online fails as shown above.
 
-Not tested yet with the patch: the Pi 5 (its builds compile with it).
+Tested on a Raspberry Pi 5 (8 GB, 2026-11-29) with the same builds, where the patch replaces a warm reset that worked:
+
+| | U-Boot | UEFI |
+|---|---|---|
+| Fedora CoreOS 45 live: 4 CPUs, CPUs 1 to 3 offline, then online, three times in a row | pass | pass |
+| Fedora CoreOS 45 live: kexec into the same kernel | 4 CPUs, Ethernet, HDMI picture, serial console | 4 CPUs, Ethernet, HDMI picture, serial console |
+| CPUs offline and online again after the kexec | pass | pass |
+| Raspberry Pi OS (Linux 6.18 `rpi-2712`): 4 CPUs, CPUs 1 to 3 offline, then online, three times in a row | pass | not run |
+| Raspberry Pi OS: fan, `vcgencmd get_throttled`, CPU clock | fan follows its cooling state (off at 30 °C, 2100 rpm when set to state 3), `0x0`, 2.4 GHz | not run |
+| Restart from the OS (`systemctl reboot`) | pass, from Fedora CoreOS and from Raspberry Pi OS | not run |
+
+Not tested with the patch: the Pi 3 (its UEFI image keeps the port's prebuilt BL1 and FIP), the Pi 500, Compute Module 5 and a D0 board.
