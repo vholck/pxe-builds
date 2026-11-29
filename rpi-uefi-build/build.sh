@@ -350,7 +350,8 @@ dtoverlay=vc4-kms-v3d'
     # and a FIP (BL2 and BL31) on the Pi 3. Same settings as the EDK2 ports'
     # own builds; always a release build. Without it the Pi 3 and Pi 4
     # platforms take prebuilt files of edk2-non-osi (v2.9), with which a CPU
-    # that the OS stopped never starts again (fixed by tfa/patches/0001).
+    # that the OS stopped never starts again (fixed upstream by e290b85b6ffd,
+    # in the pinned release since v2.16.0).
     # Source patches for Trusted Firmware-A (tfa/patches for every Pi, then
     # patches/<model>-tfa), applied to pristine sources. One that no longer
     # applies fails the build. The Pi 3 and Pi 4 share the tree in /build and

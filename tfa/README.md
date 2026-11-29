@@ -9,11 +9,11 @@ Both images take this directory as the named build context `tfa` (`docker build 
 
 A patch here is either an upstream commit that the pinned release lacks, kept as upstream wrote it (`git format-patch` output, named after the commit subject), or a change of our own that upstream does not have (`git diff` against the pinned release). Each section below says which. Existing work and when each can go: [UPSTREAM-TRACKING.md](../UPSTREAM-TRACKING.md). Why each one exists: [UPSTREAM.md](../UPSTREAM.md).
 
-## `0001-fix-rpi-re-enter-the-holding-pen-in-software-on-cpu-off.patch`
+## Former `0001-fix-rpi-re-enter-the-holding-pen-in-software-on-cpu-off.patch`: in the pinned release since v2.16.0
 
-Upstream commit [`e290b85b6ffd`](https://github.com/ARM-software/arm-trusted-firmware/commit/e290b85b6ffd9af10b1e0df606cb2516109384aa) (in v2.16.0, not in the `lts-v2.14` line), unchanged.
+Upstream commit [`e290b85b6ffd`](https://github.com/ARM-software/arm-trusted-firmware/commit/e290b85b6ffd9af10b1e0df606cb2516109384aa) "fix(rpi): re-enter the holding pen in software on CPU_OFF". This directory carried it unchanged while the pin was `lts-v2.14.15`, which lacks it; it is in v2.16.0, so the patch file is gone. The section stays because it explains the fault and holds the results measured with the patch.
 
-Without it, a CPU that Linux stops through PSCI (`CPU_OFF`) on a Raspberry Pi 3 or Pi 4 never starts again: TF-A asks for a warm reset of the core, which their SoCs do not perform, so the core sleeps for good while `CPU_ON` reports success.
+Without the fix, a CPU that Linux stops through PSCI (`CPU_OFF`) on a Raspberry Pi 3 or Pi 4 never starts again: TF-A asks for a warm reset of the core, which their SoCs do not perform, so the core sleeps for good while `CPU_ON` reports success.
 
 ```
 # echo 0 > /sys/devices/system/cpu/cpu1/online
@@ -23,9 +23,13 @@ CPU1: failed to come online
 CPU1: failed in unknown state : 0x0
 ```
 
-kexec takes the secondary CPUs offline before it starts the new kernel, so that kernel ran on one CPU. The patch sends the stopped core back into TF-A's waiting loop in software. The code is shared by the Pi 3, Pi 4 and Pi 5 platforms, so the Pi 3 and Pi 5 get it too: on the Pi 3 the fault is the same, on the Pi 5 the warm reset worked, and with the patch it is no longer used.
+kexec takes the secondary CPUs offline before it starts the new kernel, so that kernel ran on one CPU. The fix sends the stopped core back into TF-A's waiting loop in software. The code is shared by the Pi 3, Pi 4 and Pi 5 platforms, so the Pi 3 and Pi 5 get it too: on the Pi 3 the fault is the same, on the Pi 5 the warm reset worked, and with the fix it is no longer used.
 
-Tested on a Raspberry Pi 4 (8 GB, Rev 1.5, 2026-11-29), Fedora CoreOS 45 live (Linux 7.2.11), TF-A `lts-v2.14.15` with this patch, both as the armstub in front of U-Boot and inside the UEFI image:
+With v2.16.0 (fix included, only `0002` applied here): TODO-V216-RESULT
+
+The results below were measured with `lts-v2.14.15` and the fix as a patch.
+
+Tested on a Raspberry Pi 4 (8 GB, Rev 1.5, 2026-11-29), Fedora CoreOS 45 live (Linux 7.2.11), TF-A `lts-v2.14.15` with the patch, both as the armstub in front of U-Boot and inside the UEFI image:
 
 | | U-Boot | UEFI |
 |---|---|---|
@@ -33,9 +37,9 @@ Tested on a Raspberry Pi 4 (8 GB, Rev 1.5, 2026-11-29), Fedora CoreOS 45 live (L
 | kexec into the same kernel | 4 CPUs, Ethernet, HDMI, serial console | 4 CPUs, Ethernet, HDMI, serial console |
 | CPUs offline and online again after the kexec | pass | pass |
 
-Without the patch (the Pi 4 UEFI port's prebuilt TF-A v2.9, which has the same code): offline works, online fails as shown above.
+Without the fix (the Pi 4 UEFI port's prebuilt TF-A v2.9, which has the same code): offline works, online fails as shown above.
 
-Tested on a Raspberry Pi 5 (8 GB, 2026-11-29) with the same builds, where the patch replaces a warm reset that worked:
+Tested on a Raspberry Pi 5 (8 GB, 2026-11-29) with the same builds, where the fix replaces a warm reset that worked:
 
 | | U-Boot | UEFI |
 |---|---|---|
@@ -46,7 +50,7 @@ Tested on a Raspberry Pi 5 (8 GB, 2026-11-29) with the same builds, where the pa
 | Raspberry Pi OS: fan, `vcgencmd get_throttled`, CPU clock | fan follows its cooling state (off at 30 °C, 2100 rpm when set to state 3), `0x0`, 2.4 GHz | not run |
 | Restart from the OS (`systemctl reboot`) | pass, from Fedora CoreOS and from Raspberry Pi OS | not run |
 
-Raspberry Pi 3B (1 GB), UEFI image, without the patch (2026-11-29; the Pi 3 UEFI port's prebuilt BL1 and FIP, TF-A v2.9): CPU 1 goes offline, `echo 1` leaves it offline with `CPU1: failed to come online`; `nproc` 4, then 1 after taking CPUs 1 to 3 offline, still 1 after putting them online again, under Raspberry Pi OS (Linux 6.18) and under Debian's Linux 7.3. With TF-A `lts-v2.14.15` and this patch (BL1 and FIP built by rpi-uefi-build):
+Raspberry Pi 3B (1 GB), UEFI image, without the fix (2026-11-29; the Pi 3 UEFI port's prebuilt BL1 and FIP, TF-A v2.9): CPU 1 goes offline, `echo 1` leaves it offline with `CPU1: failed to come online`; `nproc` 4, then 1 after taking CPUs 1 to 3 offline, still 1 after putting them online again, under Raspberry Pi OS (Linux 6.18) and under Debian's Linux 7.3. With TF-A `lts-v2.14.15` and the patch (BL1 and FIP built by rpi-uefi-build):
 
 | | UEFI |
 |---|---|
@@ -58,7 +62,7 @@ Raspberry Pi 3B (1 GB), UEFI image, without the patch (2026-11-29; the Pi 3 UEFI
 
 Under U-Boot the Pi 3 has no Trusted Firmware-A (see [UPSTREAM.md](../UPSTREAM.md)).
 
-Not tested with the patch: the Pi 500, Compute Module 5 and a D0 board.
+Not tested with the fix: the Pi 500, Compute Module 5 and a D0 board.
 
 ## `0002-rpi4-keep-a-stdout-path-the-device-tree-already-has.patch`
 
@@ -73,7 +77,9 @@ On the Pi 4, BL31 rewrites the device tree it got from the firmware (PSCI node, 
 
 A terminal at 115200 shows the firmware, BL31 and U-Boot, and then only unreadable bytes from Linux. With the patch BL31 sets the property only when the tree has none. The Pi 5 platform code never set it and is not changed.
 
-Tested on a Raspberry Pi 4 (8 GB, Rev 1.5, 2026-11-29) with BL31 built from `lts-v2.14.15` and both patches, serial terminal at 115200 baud, no `console=` argument:
+With v2.16.0: TODO-V216-RESULT
+
+Tested on a Raspberry Pi 4 (8 GB, Rev 1.5, 2026-11-29) with BL31 built from `lts-v2.14.15` and both patches of that time (the CPU_OFF fix and this one), serial terminal at 115200 baud, no `console=` argument:
 
 | | U-Boot (console on the mini UART) | UEFI (console on the PL011) |
 |---|---|---|

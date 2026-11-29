@@ -28,8 +28,8 @@ services:
       args:
         PFTF_REF: ${PFTF_REF:-3db317e8428bc43211ba5dbc0cad01143a565ef7}
         RPI5_UEFI_REF: ${RPI5_UEFI_REF:-ad501cf3aeb7060b1ce0324b9d8972a4daf19b38}
-        RPI5_TFA_TAG: ${RPI5_TFA_TAG-lts-v2.14.15}
-        RPI5_TFA_COMMIT: ${RPI5_TFA_COMMIT:-28b7463297f5563318b3656f0a003e82183510a2}
+        RPI5_TFA_TAG: ${RPI5_TFA_TAG-v2.16.0}
+        RPI5_TFA_COMMIT: ${RPI5_TFA_COMMIT:-87cc230066271910096e025cf07376dba6c361d8}
         UEFI_IPXE_REF: ${UEFI_IPXE_REF:-b847e5f0734f6130c6ee1a4cacdcff508e7aaa3e}
         # device tree sources (../build.env); the build fails without them
         RPI_DT_TAG: ${RPI_DT_TAG}
