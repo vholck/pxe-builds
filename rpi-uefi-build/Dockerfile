@@ -79,11 +79,13 @@ RUN if [ -n "$RPI5_TFA_TAG" ]; then \
       echo "Trusted Firmware-A from the rpi5-uefi submodule: $(git -C /build5/arm-trusted-firmware rev-parse HEAD)"; \
     fi
 
-# Pi 4: the same Trusted Firmware-A release, built by build.sh in place of the
-# prebuilt BL31 the port ships (edk2-non-osi: v2.9 of 2023, which cannot start a
-# CPU again that the OS stopped). The Pi 4 platform patches the device tree and
-# needs TF-A's libfdt submodule. With an empty RPI5_TFA_TAG the Pi 4 image keeps
-# the port's prebuilt BL31.
+# Pi 3 and Pi 4: the same Trusted Firmware-A release, built by build.sh in place
+# of the prebuilt files the port ships (edk2-non-osi: v2.9 of 2023, which cannot
+# start a CPU again that the OS stopped; Pi 3: BL1 and FIP, Pi 4: BL31). The
+# platforms patch the device tree and need TF-A's libfdt submodule; the Pi 3's
+# FIP needs the host tool fiptool, which TF-A builds with gcc and libssl-dev
+# (installed above). With an empty RPI5_TFA_TAG both images keep the port's
+# prebuilt files.
 RUN if [ -n "$RPI5_TFA_TAG" ]; then \
       rm -rf /build/arm-trusted-firmware && \
       git -c advice.detachedHead=false clone -q --depth 1 --branch "$RPI5_TFA_TAG" \
