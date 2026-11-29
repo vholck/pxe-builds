@@ -1,0 +1,20 @@
+diff --git a/plat/rpi/rpi4/rpi4_setup.c b/plat/rpi/rpi4/rpi4_setup.c
+index 82200b9..8eb91bb 100644
+--- a/plat/rpi/rpi4/rpi4_setup.c
++++ b/plat/rpi/rpi4/rpi4_setup.c
+@@ -92,8 +92,14 @@ static void rpi4_prepare_dtb(void)
+ 	gic_int_prop[2] = cpu_to_fdt32(0x0f04);		// all cores, level high
+ 	fdt_setprop(dtb, offs, "interrupts", gic_int_prop, 12);
+ 
++	/*
++	 * Name the console only when the tree names none: a stdout-path that
++	 * is already there may also carry the line speed ("serial0:115200n8"),
++	 * which a kernel needs to set up its console.
++	 */
+ 	offs = fdt_path_offset(dtb, "/chosen");
+-	fdt_setprop_string(dtb, offs, "stdout-path", "serial0");
++	if (fdt_getprop(dtb, offs, "stdout-path", NULL) == NULL)
++		fdt_setprop_string(dtb, offs, "stdout-path", "serial0");
+ 
+ 	ret = fdt_pack(dtb);
+ 	if (ret < 0)

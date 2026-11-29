@@ -7,7 +7,7 @@ Source patches for [Trusted Firmware-A](https://github.com/ARM-software/arm-trus
 
 Both images take this directory as the named build context `tfa` (`docker build --build-context tfa=tfa ...`). A patch that no longer applies fails the build: when the pinned release contains it, remove the file.
 
-Patches here are upstream commits that the pinned release lacks, kept as upstream wrote them (`git format-patch` output, named after the commit subject). Existing work and when each can go: [UPSTREAM-TRACKING.md](../UPSTREAM-TRACKING.md). Why each one exists: [UPSTREAM.md](../UPSTREAM.md).
+A patch here is either an upstream commit that the pinned release lacks, kept as upstream wrote it (`git format-patch` output, named after the commit subject), or a change of our own that upstream does not have (`git diff` against the pinned release). Each section below says which. Existing work and when each can go: [UPSTREAM-TRACKING.md](../UPSTREAM-TRACKING.md). Why each one exists: [UPSTREAM.md](../UPSTREAM.md).
 
 ## `0001-fix-rpi-re-enter-the-holding-pen-in-software-on-cpu-off.patch`
 
@@ -47,3 +47,30 @@ Tested on a Raspberry Pi 5 (8 GB, 2026-11-29) with the same builds, where the pa
 | Restart from the OS (`systemctl reboot`) | pass, from Fedora CoreOS and from Raspberry Pi OS | not run |
 
 Not tested with the patch: the Pi 3 (its UEFI image keeps the port's prebuilt BL1 and FIP), the Pi 500, Compute Module 5 and a D0 board.
+
+## `0002-rpi4-keep-a-stdout-path-the-device-tree-already-has.patch`
+
+Our own change; upstream does not have it (existing work and the plan to send it: [UPSTREAM-TRACKING.md](../UPSTREAM-TRACKING.md)).
+
+On the Pi 4, BL31 rewrites the device tree it got from the firmware (PSCI node, reserved memory) and, since 2019, also sets `/chosen/stdout-path = "serial0"`. Raspberry Pi's tree already has that property, with the line speed: `serial0:115200n8`. Replacing it drops the speed, and a Linux kernel that takes its console from `stdout-path` then opens the serial port at its default of 9600 baud:
+
+```
+# stty -F /dev/ttyS0 speed
+9600
+```
+
+A terminal at 115200 shows the firmware, BL31 and U-Boot, and then only unreadable bytes from Linux. With the patch BL31 sets the property only when the tree has none. The Pi 5 platform code never set it and is not changed.
+
+Tested on a Raspberry Pi 4 (8 GB, Rev 1.5, 2026-11-29) with BL31 built from `lts-v2.14.15` and both patches, serial terminal at 115200 baud, no `console=` argument:
+
+| | U-Boot (console on the mini UART) | UEFI (console on the PL011) |
+|---|---|---|
+| Raspberry Pi OS (Linux 6.18 `rpi-v8`) on the firmware's tree, without the patch | `stdout-path = "serial0"`, port at 9600 baud, only NUL bytes after the kernel starts | `stdout-path = "serial0"`; readable all the same, the port stays at 115200 |
+| Raspberry Pi OS on the firmware's tree, with the patch | `stdout-path = "serial0:115200n8"`, port at 115200, kernel messages and login prompt readable | `stdout-path = "serial0:115200n8"`, readable as before |
+| CPUs 1 to 3 offline, then online, three times in a row (Raspberry Pi OS, with the patch) | pass | pass |
+| Restart from the OS (with the patch) | pass | not run |
+| Fedora CoreOS 45 live (Linux 7.2.11, upstream tree loaded by iPXE), with the patch | kernel messages and login prompt readable, as before | not run |
+
+On the Pi 4's mini UART the Raspberry Pi kernel also needs `8250.nr_uarts=1` on its command line (the Pi firmware adds it when it starts the kernel itself); that is separate from this patch.
+
+The Pi 5's BL31 is the same with and without the patch (two builds differ only in the build time).

@@ -24,6 +24,7 @@
 
     { "id": "siderolabs-pr88", "type": "github-item", "repo": "siderolabs/sbc-raspberrypi", "number": 88, "row": "U-Boot rpi5 RP1 set (our source)" },
     { "id": "rpi-tfa-fork-pr2-hotplug", "type": "github-item", "repo": "raspberrypi/arm-trusted-firmware", "number": 2, "row": "U-Boot Pi 5 armstub (Trusted Firmware-A)" },
+    { "id": "tfa-rpi4-stdout-path", "type": "github-file", "repo": "ARM-software/arm-trusted-firmware", "path": "plat/rpi/rpi4/rpi4_setup.c", "pattern": "offs = fdt_path_offset\\(dtb, \"/chosen\"\\);\\s*fdt_setprop_string\\(dtb, offs, \"stdout-path\", \"serial0\"\\);", "while_matching": "upstream still overwrites the Pi 4 tree's stdout-path: our tfa patch 0002 is still needed", "row": "TF-A patch tfa/patches/0002" },
     { "id": "rpi-eeprom-2712-release-notes", "type": "github-file", "repo": "raspberrypi/rpi-eeprom", "path": "firmware-2712/release-notes.md", "pattern": "hotplug|CPU_OFF|kexec", "row": "U-Boot Pi 5 armstub (Trusted Firmware-A)" },
     { "id": "rpi5-uefi-issue34", "type": "github-item", "repo": "NumberOneGit/rpi5-uefi", "number": 34, "row": "EDK2 rpi5/0001 + ipxe/0002 (native Ethernet driver)" },
 
