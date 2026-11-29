@@ -54,6 +54,23 @@ That instruction is needed again when a CPU is reset into the armstub. Trusted F
 
 Tested on a Pi 5 (2026-11-28, Fedora CoreOS 45 live, Linux 7.2.11, Trusted Firmware-A `lts-v2.14.15` as `armstub=`): CPUs 1 to 3 offline and online again, kexec back with 4 CPUs, Ethernet and HDMI, a CPU offline and online again after the kexec; the EFI random seed is still handed to Linux (`RNG=` in the `efi:` line). Built for the Pi 3 and Pi 4, not run there. With the bootloader's built-in stub (no `armstub=`) CPUs still do not come back on a Pi 5: that stub cannot start a CPU again, which this patch does not change. That is why the build serves Trusted Firmware-A as the Pi 5's armstub ([../README.md](../README.md#trusted-firmware-a-on-the-pi-5)).
 
+### `0009-video-bcm2835-do-not-ask-the-firmware-to-flip-the-pixel-order.patch`
+
+Ours; an upstream bug that shows on the Pi 3 and Pi 4 as swapped red and blue on HDMI (a red netboot.xyz menu instead of a blue one), in U-Boot, in EFI programs and on the framebuffer Linux starts with. U-Boot's display driver asks the firmware for pixel order "RGB" when it sets up the framebuffer, never reads the answer, and draws in the firmware's default layout (blue in the first byte). For years the firmware ignored that request. Since firmware commit `33aead4c6e` (2024-05-03, [raspberrypi/firmware#1320](https://github.com/raspberrypi/firmware/issues/1320)) it honours it: the request flips the order relative to what `framebuffer_swap` selects, so U-Boot draws on a framebuffer with red and blue the other way round. With a `vc4-kms-v3d` overlay in `config.txt` the firmware does not act on the request, which is why adding the overlay changed the colours again.
+
+The patch asks for order 0 (no flip). The framebuffer then has the layout U-Boot draws in with every firmware version, with or without the overlay, and `config.txt` needs no `framebuffer_swap` line. The firmware's own UEFI port (EDK2) sends no pixel order request at all and has no such line either.
+
+Tested on a Pi 4 (2026-11-29, firmware `d131b579`), menu colour on HDMI, same `config.txt` each time and only the U-Boot binary or the named line changed:
+
+| U-Boot | `vc4-kms-v3d-pi4` overlay | `framebuffer_swap` | Menu |
+|---|---|---|---|
+| with the patch | yes | not set | blue |
+| with the patch | no | not set | blue |
+| without the patch | no | not set | red |
+| with the patch | no | `0` | red |
+
+Built for the Pi 3 and Pi 5, not run there. The Pi 3 loses its `framebuffer_swap=0` line with this patch (the last row is why). The Pi 5's firmware has a fixed framebuffer format and does not act on the request (Raspberry Pi's engineers in raspberrypi/firmware#1904), so nothing should change there. Not fixed upstream when written (checked `main` and Patchwork, 2026-11-29). Drop it when upstream no longer requests `BCM2835_MBOX_PIXEL_ORDER_RGB`.
+
 ### `rpi5/0001` to `rpi5/0014`: Raspberry Pi 5 support (the RP1 chip)
 
 Upstream U-Boot has no driver for the RP1 chip, which carries the Pi 5's Ethernet and USB, so a stock build starts on a Pi 5 and then has no network. These patches add the missing pieces: the RP1 device with its clock, GPIO and pin drivers, Ethernet (macb) on the RP1, the board code that starts the RP1, and the defconfig changes.

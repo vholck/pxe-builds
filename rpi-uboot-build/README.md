@@ -73,7 +73,6 @@ Files that differ per model have model-specific names, so they can share one dir
 kernel=u-boot-rpi3.bin
 uart_2ndstage=1
 dtoverlay=miniuart-bt
-framebuffer_swap=0
 [pi4]
 kernel=u-boot-rpi4.bin
 uart_2ndstage=1
@@ -90,7 +89,7 @@ disable_overscan=1
 
 `enable_uart=1` applies to every model. On a Pi 5 it needs `patches/0005`: without that patch U-Boot stops at its prompt and never boots (see `patches/README.md`). With `enable_uart=1` the Pi 5 also gets a U-Boot console on GPIO 14 and 15 (`patches/rpi5/0017`), like the Pi 3 and Pi 4. That console starts later than theirs, so U-Boot's first lines are printed there as a marked replay (`patches/rpi5/0019`); the banner itself goes to the debug connector only.
 
-`framebuffer_swap=0` on the Pi 3 puts red and blue in the order U-Boot draws them. Without it U-Boot and iPXE show swapped colours on HDMI (a red netboot.xyz menu instead of a blue one). The Pi 4 and Pi 5 must not have it: with their `vc4-kms-v3d` overlay the firmware's framebuffer already has that order, and the line swaps it (on a Pi 4: red menu, and purple logos on Linux's early framebuffer).
+No model has a `framebuffer_swap` line. U-Boot draws in the firmware's default colour order, and `patches/0009` stops it from asking the firmware to flip that order, which is what used to swap red and blue on HDMI (a red netboot.xyz menu instead of a blue one). Until that patch the Pi 3 had `framebuffer_swap=0` to hide the flip; with the patch the line itself swaps the colours, so do not add it. See `patches/README.md`.
 
 `dtoverlay=vc4-kms-v3d-pi4` on the Pi 4 and `dtoverlay=vc4-kms-v3d-pi5` on the Pi 5: with the firmware's device tree, Raspberry Pi's kernel has no display driver without it (see the `config.txt` section of [UPSTREAM.md](../UPSTREAM.md)). The Pi 3 has no such line yet: not tested there.
 

@@ -1,0 +1,33 @@
+Subject: [PATCH] video: bcm2835: do not ask the firmware to flip the pixel order
+
+The driver asks the firmware for pixel order RGB (1) when it sets up the
+framebuffer, never reads the answer, and draws 0x00RRGGBB (blue in the first
+byte), which is the firmware's default layout (framebuffer_swap=1, the
+default since 2014).
+
+Until 2024 the firmware stored that request and did not act on it. Since
+firmware commit 33aead4c6e (2024-05-03, "arm_display: Add support for
+changing the pixel order via the mailbox") a request of 1 flips the order
+relative to what framebuffer_swap selects, as long as no vc4-kms-v3d overlay
+is loaded. U-Boot then draws on a framebuffer with red in the first byte:
+red and blue are swapped on HDMI, in U-Boot, in EFI programs (GOP reports
+BGRA) and on the framebuffer Linux inherits. framebuffer_swap=0 in
+config.txt hid this, and became wrong itself as soon as a KMS overlay was
+added, because the request is not honoured then.
+
+Ask for order 0 (no flip), so the framebuffer has the layout the driver
+draws in with every firmware version, with and without a KMS overlay, and
+config.txt needs no framebuffer_swap line.
+---
+diff --git a/drivers/video/bcm2835.c b/drivers/video/bcm2835.c
+--- a/drivers/video/bcm2835.c
++++ b/drivers/video/bcm2835.c
+@@ -24,7 +24,7 @@
+ 		return -EIO;
+ 
+ 	debug("bcm2835: Setting up display for %d x %d\n", w, h);
+-	ret = bcm2835_set_video_params(&w, &h, 32, BCM2835_MBOX_PIXEL_ORDER_RGB,
++	ret = bcm2835_set_video_params(&w, &h, 32, BCM2835_MBOX_PIXEL_ORDER_BGR,
+ 				       BCM2835_MBOX_ALPHA_MODE_IGNORED,
+ 				       &fb_base, &fb_size, &pitch);
+ 	if (ret)

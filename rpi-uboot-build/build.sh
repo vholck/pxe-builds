@@ -71,7 +71,6 @@ uart_2ndstage=1
 kernel=u-boot.bin
 disable_overscan=1
 dtoverlay=miniuart-bt
-framebuffer_swap=0
 EOF
 )
     ;;
@@ -87,10 +86,7 @@ EOF
     # DRM device; Raspberry Pi OS 6.18, 2026-11-29); with it HDMI works as
     # under Raspberry Pi OS booted from a card. A tree loaded with fdt does
     # not change.
-    # No framebuffer_swap=0 with it (the Pi 3 keeps that line): with the
-    # overlay the firmware's framebuffer already has the colour order U-Boot
-    # draws in, and the line then swaps red and blue in U-Boot, in iPXE and
-    # on Linux's early framebuffer (red menu, purple logos; seen 2026-11-29).
+    # No framebuffer_swap line on any model (see "write config.txt" below).
     DTBO_FILES="vc4-kms-v3d-pi4.dtbo"
     # No wait before DHCP, as in upstream's own boot commands: U-Boot waits up to
     # 4 s for the link and retries DHCP for 28 s by itself. A 5 s sleep here was
@@ -517,11 +513,12 @@ assemble_tftp() {
   # that board family; [all] applies to every board again. os_prefix makes it load
   # the kernel (U-Boot), device tree and overlays from rpi/.
   # enable_uart=1 on a Pi 5 needs patches/0005 (see patches/README.md).
-  # framebuffer_swap=0 on the Pi 3: without it the firmware's framebuffer has red
-  # and blue the other way round from what U-Boot draws, so U-Boot and iPXE show
-  # swapped colours on HDMI (a red menu instead of a blue one). Not on the Pi 4
-  # and Pi 5: with their vc4-kms-v3d overlay the order is already right, and
-  # the line would swap it (see rpi4 above).
+  # No framebuffer_swap line on any model. U-Boot draws in the firmware's
+  # default colour order; red and blue were swapped on HDMI only because
+  # U-Boot asked the firmware to flip that order, which patches/0009 stops.
+  # framebuffer_swap=0 used to hide the flip on the Pi 3 and Pi 4; with the
+  # patch (and already before it with a vc4-kms-v3d overlay, where the
+  # firmware ignores U-Boot's request) the line itself swaps the colours.
   # armstub= (Pi 4, Pi 5): only when the build has the file (UBOOT_RPI4_ARMSTUB,
   # UBOOT_RPI5_ARMSTUB = tfa). The firmware loads it from the os_prefix
   # directory, like the kernel. enable_gic=1 goes with the Pi 4's armstub.
@@ -535,7 +532,6 @@ enable_gic=1"; fi
 kernel=u-boot-rpi3.bin
 uart_2ndstage=1
 dtoverlay=miniuart-bt
-framebuffer_swap=0
 [pi4]
 kernel=u-boot-rpi4.bin
 uart_2ndstage=1
