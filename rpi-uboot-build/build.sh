@@ -60,7 +60,13 @@ case "${MODEL}" in
     FIRMWARE_BLOBS="start.elf fixup.dat"
     # bcm2710 = Pi 3B / 3B+ / CM3
     DTB_FILES="bcm2710-rpi-3-b.dtb bcm2710-rpi-3-b-plus.dtb bcm2710-rpi-cm3.dtb"
-    DTBO_FILES="miniuart-bt.dtbo"
+    # vc4-kms-v3d: as on the Pi 4 and Pi 5 (see below). Without it Raspberry
+    # Pi's kernel has only the firmware's framebuffer on a Pi 3 (bcm2708_fb,
+    # no DRM device), and draws red and blue swapped on it: the firmware puts
+    # bcm2708_fb.fbswap=1 on the kernel command line it builds, and a kernel
+    # started through iPXE gets iPXE's command line instead (Raspberry Pi OS
+    # 6.18, 2026-11-29). With the overlay the KMS driver has the display.
+    DTBO_FILES="miniuart-bt.dtbo vc4-kms-v3d.dtbo"
     # No wait before DHCP (see rpi4). Measured on a Pi 3B: 24.7 s from banner to
     # boot.ipxe with a 5 s sleep, 19.8 s without, cold and warm.
     PRE_DHCP_SLEEP=0
@@ -71,6 +77,7 @@ uart_2ndstage=1
 kernel=u-boot.bin
 disable_overscan=1
 dtoverlay=miniuart-bt
+dtoverlay=vc4-kms-v3d
 EOF
 )
     ;;
@@ -532,6 +539,7 @@ enable_gic=1"; fi
 kernel=u-boot-rpi3.bin
 uart_2ndstage=1
 dtoverlay=miniuart-bt
+dtoverlay=vc4-kms-v3d
 [pi4]
 kernel=u-boot-rpi4.bin
 uart_2ndstage=1

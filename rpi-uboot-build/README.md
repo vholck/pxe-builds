@@ -73,6 +73,7 @@ Files that differ per model have model-specific names, so they can share one dir
 kernel=u-boot-rpi3.bin
 uart_2ndstage=1
 dtoverlay=miniuart-bt
+dtoverlay=vc4-kms-v3d
 [pi4]
 kernel=u-boot-rpi4.bin
 uart_2ndstage=1
@@ -91,7 +92,7 @@ disable_overscan=1
 
 No model has a `framebuffer_swap` line. U-Boot draws in the firmware's default colour order, and `patches/0009` stops it from asking the firmware to flip that order, which is what used to swap red and blue on HDMI (a red netboot.xyz menu instead of a blue one). Until that patch the Pi 3 had `framebuffer_swap=0` to hide the flip; with the patch the line itself swaps the colours, so do not add it. See `patches/README.md`.
 
-`dtoverlay=vc4-kms-v3d-pi4` on the Pi 4 and `dtoverlay=vc4-kms-v3d-pi5` on the Pi 5: with the firmware's device tree, Raspberry Pi's kernel has no display driver without it (see the `config.txt` section of [UPSTREAM.md](../UPSTREAM.md)). The Pi 3 has no such line yet: not tested there.
+`dtoverlay=vc4-kms-v3d` on the Pi 3, `dtoverlay=vc4-kms-v3d-pi4` on the Pi 4 and `dtoverlay=vc4-kms-v3d-pi5` on the Pi 5: with the firmware's device tree, Raspberry Pi's kernel has no display driver without it, and on a Pi 3 it draws red and blue swapped on the firmware's framebuffer (see the `config.txt` section of [UPSTREAM.md](../UPSTREAM.md)).
 
 Any Pi of a supported model boots from this tree without registering its serial or MAC anywhere. What each Pi boots after that is decided in iPXE (`ipxe/boot.ipxe`, see [ipxe-build](../ipxe-build/)).
 
