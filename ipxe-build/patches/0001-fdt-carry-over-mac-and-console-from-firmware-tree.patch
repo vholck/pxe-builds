@@ -1,11 +1,79 @@
 diff --git a/src/core/fdt.c b/src/core/fdt.c
-index 8ac781b05..b611e98b3 100644
+index 8ac781b..2a28746 100644
 --- a/src/core/fdt.c
 +++ b/src/core/fdt.c
-@@ -1396,6 +1396,67 @@ static int fdt_bootargs ( struct fdt *fdt, const char *cmdline,
+@@ -1396,6 +1396,140 @@ static int fdt_bootargs ( struct fdt *fdt, const char *cmdline,
  	return 0;
  }
  
++/**
++ * Carry over the CPU start method from the system device tree
++ *
++ * @v fdt		Device tree (loaded from an image)
++ * @ret rc		Return status code
++ *
++ * When the firmware provides PSCI, its tree says so: a "/psci" node, and
++ * "enable-method" of each CPU.  A tree loaded from an image may name
++ * another method (such as "spin-table") that this firmware does not
++ * serve, and the secondary CPUs would then never start.
++ */
++static int fdt_inherit_psci ( struct fdt *fdt ) {
++	struct fdt_descriptor desc;
++	unsigned int sysoffset;
++	unsigned int offset;
++	unsigned int cpus;
++	const char *method;
++	int depth;
++	int rc;
++
++	/* Do nothing unless the firmware provides PSCI */
++	if ( fdt_path ( &sysfdt, "/psci", &sysoffset ) != 0 )
++		return 0;
++
++	/* Copy properties of the "/psci" node */
++	if ( ( rc = fdt_ensure_child ( fdt, 0, "psci", &offset ) ) != 0 )
++		return rc;
++	if ( ( rc = fdt_enter ( &sysfdt, sysoffset, &desc ) ) != 0 )
++		return rc;
++	for ( depth = 0 ; depth == 0 ; depth += desc.depth ) {
++		if ( ( rc = fdt_next ( &sysfdt, &desc ) ) != 0 )
++			return rc;
++		if ( ( ! desc.data ) ||
++		     ( strcmp ( desc.name, "phandle" ) == 0 ) ||
++		     ( strcmp ( desc.name, "linux,phandle" ) == 0 ) )
++			continue;
++		if ( ( rc = fdt_set ( fdt, offset, desc.name, desc.data,
++				      desc.len ) ) != 0 )
++			return rc;
++	}
++	DBGC ( fdt, "FDT copied /psci from system tree\n" );
++
++	/* Copy "enable-method" of each CPU */
++	if ( ( fdt_path ( &sysfdt, "/cpus", &sysoffset ) != 0 ) ||
++	     ( fdt_path ( fdt, "/cpus", &cpus ) != 0 ) )
++		return 0;
++	if ( ( rc = fdt_enter ( &sysfdt, sysoffset, &desc ) ) != 0 )
++		return rc;
++	for ( depth = 0 ; depth >= 0 ; depth += desc.depth ) {
++		if ( ( rc = fdt_next ( &sysfdt, &desc ) ) != 0 )
++			return rc;
++		if ( ! ( ( depth == 0 ) && desc.name && ( ! desc.data ) ) )
++			continue;
++		method = fdt_string ( &sysfdt, desc.offset, "enable-method" );
++		if ( ! method )
++			continue;
++		if ( fdt_child ( fdt, cpus, desc.name, &offset ) != 0 )
++			continue;
++		DBGC ( fdt, "FDT copying %s enable-method \"%s\" from system "
++		       "tree\n", desc.name, method );
++		if ( ( rc = fdt_set ( fdt, offset, "enable-method", method,
++				      ( strlen ( method ) + 1 ) ) ) != 0 )
++			return rc;
++	}
++
++	return 0;
++}
++
 +/**
 + * Carry over firmware-provided properties from the system device tree
 + *
@@ -15,8 +83,9 @@ index 8ac781b05..b611e98b3 100644
 + * A device tree loaded from an image knows nothing about the board it
 + * runs on.  Copy what only the firmware can know: the MAC addresses of
 + * the first Ethernet and Wi-Fi devices (without them, a driver may pick
-+ * a random or a default one), and the firmware's console choice (no "stdout-path" in the
-+ * system tree means the firmware chose not to name a serial console).
++ * a random or a default one), the firmware's console choice (no "stdout-path" in the
++ * system tree means the firmware chose not to name a serial console),
++ * and how the secondary CPUs are started (PSCI).
 + */
 +static int fdt_inherit ( struct fdt *fdt ) {
 +	static const uint8_t zero_mac[6];
@@ -64,13 +133,17 @@ index 8ac781b05..b611e98b3 100644
 +			return rc;
 +	}
 +
++	/* Carry over the CPU start method */
++	if ( ( rc = fdt_inherit_psci ( fdt ) ) != 0 )
++		return rc;
++
 +	return 0;
 +}
 +
  /**
   * Create device tree
   *
-@@ -1436,6 +1497,10 @@ int fdt_create ( struct fdt_header **hdr, const char *cmdline,
+@@ -1436,6 +1570,10 @@ int fdt_create ( struct fdt_header **hdr, const char *cmdline,
  	fdt.raw = copy;
  	fdt.realloc = fdt_urealloc;
  
@@ -81,7 +154,7 @@ index 8ac781b05..b611e98b3 100644
  	/* Populate boot arguments */
  	if ( ( rc = fdt_bootargs ( &fdt, cmdline, initrd, initrd_len ) ) != 0 )
  		goto err_bootargs;
-@@ -1445,6 +1510,7 @@ int fdt_create ( struct fdt_header **hdr, const char *cmdline,
+@@ -1445,6 +1583,7 @@ int fdt_create ( struct fdt_header **hdr, const char *cmdline,
  	return 0;
  
   err_bootargs:

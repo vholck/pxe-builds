@@ -10,12 +10,18 @@ Existing work and when each patch can go: [UPSTREAM-TRACKING.md](../../UPSTREAM-
 
 A device tree loaded with iPXE's `fdt` command (for example the upstream Linux tree an OS expects) knows nothing about the board it runs on. iPXE passed it on as it was. On a Raspberry Pi 4 Linux then gave the Ethernet port a random MAC address, so the board lost its DHCP reservation, its Matchbox group and its `ipxe/hosts/<mac>.ipxe` script once Linux was up.
 
-The patch copies two things from the firmware's own tree (the system tree iPXE was started with) into the loaded one, when the loaded tree has the same node:
+The patch copies three things from the firmware's own tree (the system tree iPXE was started with) into the loaded one, when the loaded tree has the same node:
 
 - `local-mac-address` of aliases `ethernet0` and `wifi0`, unless the firmware's value is missing or all zeros (on a Pi 5 the firmware has the board's Wi-Fi MAC; without it Linux used the nvram file's address, the same on every Pi 5);
-- the absence of `/chosen/stdout-path`: when the firmware removed it (because a display is the main console, `CONSOLE_MAIN=auto`), it is removed from the loaded tree too, so the firmware's console choice holds for every tree.
+- the absence of `/chosen/stdout-path`: when the firmware removed it (because a display is the main console, `CONSOLE_MAIN=auto`), it is removed from the loaded tree too, so the firmware's console choice holds for every tree;
+- how the secondary CPUs are started, when the firmware provides PSCI: the properties of the `/psci` node (the node is created if the loaded tree has none) and `enable-method` of every CPU node under `/cpus`. The upstream Raspberry Pi 3 and 4 trees say `spin-table`, which only the Pi firmware's built-in stub serves. Behind Trusted Firmware-A (inside the Pi 4 UEFI image, for example) nothing answers a spin-table start: Linux ran on one CPU and logged `CPU1: failed to come online`. Nothing is copied when the firmware's tree has no `/psci` node.
 
 Nothing changes when no `fdt` image is loaded: iPXE then passes the firmware's tree, as before.
+
+The CPU start method was tested on a Raspberry Pi 4 (2026-11-29), Fedora CoreOS 45 live (Linux 7.2) with the upstream `bcm2711-rpi-4-b.dtb` loaded by `fdt`:
+
+- UEFI (Trusted Firmware-A inside the image, firmware tree with `/psci`): without the copy Linux started one CPU of four; with it four, `enable-method = "psci"` on each, `/psci` with `arm,psci-1.0` and `smc`, `psci: PSCIv1.1 detected in firmware`. MAC, console, Ethernet and HDMI as before.
+- U-Boot behind the Pi firmware's built-in stub (firmware tree without `/psci`): nothing copied, `spin-table` kept, four CPUs, as before.
 
 ## `0002-efi-fdt-apply-firmware-dt-fixup-protocol.patch`
 
