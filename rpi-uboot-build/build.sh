@@ -22,19 +22,26 @@ case "${CONSOLE_MAIN}" in
   *) echo "[rpi-uboot-build] ERROR: CONSOLE_MAIN must be auto or serial (got '${CONSOLE_MAIN}')" >&2; exit 1 ;;
 esac
 
-# EL3 firmware (PSCI) of a Pi 5 started through U-Boot (build.env):
+# EL3 firmware (PSCI) of a Pi 4 and of a Pi 5 started through U-Boot (build.env):
 #   tfa       Trusted Firmware-A (BL31) built here from the pinned upstream
-#             release, named in config.txt as armstub=. The stub built into
-#             the Pi 5's bootloader cannot start a CPU again that Linux took
-#             offline, so CPU hotplug fails and a kexec'd kernel runs on one
-#             CPU (README.md, "Trusted Firmware-A on the Pi 5").
-#   firmware  no armstub= line: the stub built into the bootloader (upstream
+#             release (with tfa/patches), named in config.txt as armstub=.
+#             The firmware's own stub has no PSCI on the Pi 4 (Linux cannot
+#             take a CPU offline and refuses kexec), and on the Pi 5 it
+#             cannot start a CPU again that Linux took offline, so CPU
+#             hotplug fails and a kexec'd kernel runs on one CPU
+#             (README.md, "Trusted Firmware-A on the Pi 4 and Pi 5").
+#   firmware  no armstub= line: the firmware's built-in stub (upstream
 #             behaviour)
+: "${UBOOT_RPI4_ARMSTUB:=tfa}"
 : "${UBOOT_RPI5_ARMSTUB:=tfa}"
-case "${UBOOT_RPI5_ARMSTUB}" in
-  tfa|firmware) ;;
-  *) echo "[rpi-uboot-build] ERROR: UBOOT_RPI5_ARMSTUB must be tfa or firmware (got '${UBOOT_RPI5_ARMSTUB}')" >&2; exit 1 ;;
-esac
+check_armstub() {
+  case "$2" in
+    tfa|firmware) ;;
+    *) echo "[rpi-uboot-build] ERROR: $1 must be tfa or firmware (got '$2')" >&2; exit 1 ;;
+  esac
+}
+check_armstub UBOOT_RPI4_ARMSTUB "${UBOOT_RPI4_ARMSTUB}"
+check_armstub UBOOT_RPI5_ARMSTUB "${UBOOT_RPI5_ARMSTUB}"
 
 # Ready-to-serve tree: copy its contents to the TFTP root.
 TFTP=/out/tftp
@@ -377,27 +384,43 @@ EOF
 
 fi
 
-# ── Trusted Firmware-A as the Pi 5's armstub ─────────────────────────────────
-# Outside the skip check above, so a change of UBOOT_RPI5_ARMSTUB takes effect
-# on an existing build too. A plain upstream build: the firmware writes the
-# addresses of U-Boot (kernel=) and of the device tree into the armstub header,
-# and BL31 starts U-Boot from there. ARCH is given because the environment's
-# ARCH=arm is U-Boot's.
-if [ "${MODEL}" = rpi5 ]; then
+# ── Trusted Firmware-A as the armstub of the Pi 4 and the Pi 5 ───────────────
+# Outside the skip check above, so a change of UBOOT_RPI4_ARMSTUB or
+# UBOOT_RPI5_ARMSTUB takes effect on an existing build too. The upstream build
+# for the board, with the patches of tfa/patches (applied when the image was
+# built): the firmware writes the addresses of U-Boot (kernel=) and of the
+# device tree into the armstub header, and BL31 starts U-Boot from there. ARCH
+# is given because the environment's ARCH=arm is U-Boot's. The Pi 4's BL31
+# needs the interrupt controller in GIC mode: enable_gic=1 is the Pi 4's
+# default and is stated because the armstub depends on it.
+case "${MODEL}" in
+  rpi4) armstub_choice=${UBOOT_RPI4_ARMSTUB} ;;
+  rpi5) armstub_choice=${UBOOT_RPI5_ARMSTUB} ;;
+  *)    armstub_choice= ;;
+esac
+if [ -n "${armstub_choice}" ]; then
   sed -i '/^trusted_firmware=/d' "$GENERIC/${MODEL}.txt"
-  if [ "${UBOOT_RPI5_ARMSTUB}" = tfa ]; then
-    if [ ! -f "$GENERIC/bl31-rpi5.bin" ]; then
+  if [ "${armstub_choice}" = tfa ]; then
+    tfa_patches=$(cd /tfa-patches 2>/dev/null && ls ./*.patch 2>/dev/null | sed 's|^\./||' | tr '\n' ' ')
+    tfa_id="$(cd /build/arm-trusted-firmware && echo "$(git describe --tags --exact-match 2>/dev/null || echo untagged) $(git rev-parse HEAD)") patches: ${tfa_patches:-none}"
+    # rebuilt when the pinned release or its patches change
+    if [ ! -f "$GENERIC/bl31-${MODEL}.bin" ] || [ "$(cat "$GENERIC/bl31-${MODEL}.id" 2>/dev/null)" != "${tfa_id}" ]; then
       rm -rf /build/arm-trusted-firmware/build
       make -C /build/arm-trusted-firmware ARCH=aarch64 CROSS_COMPILE="${CROSS_COMPILE}" \
-        PLAT=rpi5 DEBUG=0 -j"$(nproc)" bl31
-      cp /build/arm-trusted-firmware/build/rpi5/release/bl31.bin "$GENERIC/bl31-rpi5.bin"
+        PLAT="${MODEL}" DEBUG=0 -j"$(nproc)" bl31
+      cp "/build/arm-trusted-firmware/build/${MODEL}/release/bl31.bin" "$GENERIC/bl31-${MODEL}.bin"
+      echo "${tfa_id}" > "$GENERIC/bl31-${MODEL}.id"
     fi
     CONFIG_TXT="${CONFIG_TXT}
-armstub=bl31-rpi5.bin"
-    echo "trusted_firmware=$(cd /build/arm-trusted-firmware && echo "$(git describe --tags --exact-match 2>/dev/null || echo untagged) $(git rev-parse HEAD)")" >> "$GENERIC/${MODEL}.txt"
+armstub=bl31-${MODEL}.bin"
+    if [ "${MODEL}" = rpi4 ]; then
+      CONFIG_TXT="${CONFIG_TXT}
+enable_gic=1"
+    fi
+    echo "trusted_firmware=${tfa_id}" >> "$GENERIC/${MODEL}.txt"
   else
-    rm -f "$GENERIC/bl31-rpi5.bin"
-    echo "trusted_firmware=not used (the bootloader's built-in stub)" >> "$GENERIC/${MODEL}.txt"
+    rm -f "$GENERIC/bl31-${MODEL}.bin" "$GENERIC/bl31-${MODEL}.id"
+    echo "trusted_firmware=not used (the firmware's built-in stub)" >> "$GENERIC/${MODEL}.txt"
   fi
 fi
 
@@ -449,7 +472,7 @@ assemble_tftp() {
     # only completed builds (see the skip check in build_model)
     [ -f "$generic/u-boot.bin" ] && [ -f "$generic/$model.txt" ] || continue
     cp "$generic/u-boot.bin" "$os/u-boot-$model.bin"
-    # the Pi 5's armstub (Trusted Firmware-A), when UBOOT_RPI5_ARMSTUB=tfa
+    # the armstub of a Pi 4 or Pi 5 (Trusted Firmware-A), when its UBOOT_RPI<n>_ARMSTUB=tfa
     rm -f "$os/bl31-$model.bin"
     if [ -f "$generic/bl31-$model.bin" ]; then cp "$generic/bl31-$model.bin" "$os/bl31-$model.bin"; fi
     cp "$generic/$model.txt" "$info/$model.txt"
@@ -488,8 +511,12 @@ assemble_tftp() {
   # framebuffer_swap=0 on the Pi 3 and Pi 4: without it the firmware's framebuffer has red
   # and blue the other way round from what U-Boot draws, so U-Boot and iPXE show
   # swapped colours on HDMI (a red menu instead of a blue one).
-  # armstub= (Pi 5): only when the build has the file (UBOOT_RPI5_ARMSTUB=tfa).
-  # The firmware loads it from the os_prefix directory, like the kernel.
+  # armstub= (Pi 4, Pi 5): only when the build has the file (UBOOT_RPI4_ARMSTUB,
+  # UBOOT_RPI5_ARMSTUB = tfa). The firmware loads it from the os_prefix
+  # directory, like the kernel. enable_gic=1 goes with the Pi 4's armstub.
+  local pi4_armstub="# no armstub= line: the firmware's built-in stub"
+  if [ -f "$os/bl31-rpi4.bin" ]; then pi4_armstub="armstub=bl31-rpi4.bin
+enable_gic=1"; fi
   local pi5_armstub="# no armstub= line: the stub built into the bootloader"
   if [ -f "$os/bl31-rpi5.bin" ]; then pi5_armstub="armstub=bl31-rpi5.bin"; fi
   cat > "$TFTP/config.txt" <<EOF
@@ -502,6 +529,7 @@ framebuffer_swap=0
 kernel=u-boot-rpi4.bin
 uart_2ndstage=1
 framebuffer_swap=0
+${pi4_armstub}
 [pi5]
 kernel=u-boot-rpi5.bin
 dtoverlay=vc4-kms-v3d-pi5

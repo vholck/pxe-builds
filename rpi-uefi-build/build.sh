@@ -100,6 +100,14 @@ RPI5_UEFI_COMMIT=$(git -C /build5 rev-parse HEAD)
 # Trusted Firmware-A of the Pi 5 image: the tag pinned by RPI5_TFA_TAG (see the
 # Dockerfile), or the rpi5-uefi submodule when that is empty
 RPI5_TFA=$(cd /build5/arm-trusted-firmware && echo "$(git describe --tags --exact-match 2>/dev/null || echo submodule) $(git rev-parse HEAD)")
+# Trusted Firmware-A of the Pi 4 image: the same pinned tag, built here in place
+# of the port's prebuilt BL31; absent (empty RPI5_TFA_TAG) = the prebuilt one
+RPI4_TFA=
+if [ -d /build/arm-trusted-firmware ]; then
+  RPI4_TFA=$(cd /build/arm-trusted-firmware && echo "$(git describe --tags --exact-match 2>/dev/null || echo untagged) $(git rev-parse HEAD)")
+fi
+# Trusted Firmware-A patches for every Pi (tfa/patches at the repository root)
+TFA_PATCHES=$(cd /patches/tfa 2>/dev/null && ls ./*.patch 2>/dev/null | sed 's|^\./||' | tr '\n' ' ')
 # iPXE commit of the Ethernet drivers the Dockerfile built (ipxe-usbnic.efi for
 # the Pi 3, ipxe-rp1gem.efi for the Pi 5)
 IPXE_COMMIT=$(git -C /ipxe rev-parse HEAD 2>/dev/null || echo none)
@@ -252,6 +260,9 @@ dtoverlay=miniuart-bt'
     echo "$src_commit $IPXE_COMMIT $START_ELF_VERSION $DTB_VERSION $DTBO_VERSION"
     # the Pi 5's Trusted Firmware-A, pinned apart from src_commit
     [ "$model" != rpi5 ] || echo "$RPI5_TFA"
+    # the Pi 4's, built in place of the port's prebuilt one
+    [ "$model" != rpi4 ] || echo "$RPI4_TFA"
+    [ "$model" = rpi3 ] || cat /patches/tfa/*.patch 2>/dev/null
     echo "$UEFI_BUILD_TYPE $UEFI_BOOT_TIMEOUT $table $UEFI_RAM_LIMIT_3GB $UEFI_HDMI_MODE $UEFI_IPV6 $CONSOLE_MAIN"
     # the upstream device trees and their sources
     [ "$upstream_dt" = 0 ] || { echo "$UPSTREAM_DTS"; cat /dts/*; }
@@ -325,15 +336,19 @@ dtoverlay=miniuart-bt'
       flags="$flags -D DEBUG_PRINT_ERROR_LEVEL=0x80000002 --pcd gEfiMdePkgTokenSpaceGuid.PcdDebugPropertyMask=0x02"
       ;;
   esac
-  if [ "$model" = rpi5 ]; then
-    # The Pi 5 firmware image starts with Trusted Firmware-A (BL31), which the
-    # EDK2 build picks up from TFA_BUILD_ARTIFACTS. Same settings as the EDK2
-    # port's own build script; always a release build.
-    # Source patches for Trusted Firmware-A (patches/rpi5-tfa), applied to
-    # pristine sources. One that no longer applies fails the build.
+  if [ "$model" = rpi5 ] || { [ "$model" = rpi4 ] && [ -n "$RPI4_TFA" ]; }; then
+    # The Pi 4 and Pi 5 firmware images start with Trusted Firmware-A (BL31),
+    # which the EDK2 build picks up from TFA_BUILD_ARTIFACTS. Same settings as
+    # the EDK2 ports' own builds; always a release build. Without it the Pi 4
+    # platform takes the prebuilt BL31 of edk2-non-osi (v2.9, built with the
+    # same options but for a device tree at 0x1F0000, where it no longer is).
+    # The device tree address is the one EDK2 uses (fdt_base above).
+    # Source patches for Trusted Firmware-A (tfa/patches for every Pi, then
+    # patches/<model>-tfa), applied to pristine sources. One that no longer
+    # applies fails the build.
     git -C "$SRC/arm-trusted-firmware" checkout -- .
     local tp
-    for tp in "/patches/${model}-tfa"/*.patch; do
+    for tp in /patches/tfa/*.patch "/patches/${model}-tfa"/*.patch; do
       [ -f "$tp" ] || continue
       if ! git -C "$SRC/arm-trusted-firmware" apply --check "$tp" 2>/dev/null; then
         die "patch $(basename "$tp") does not apply to arm-trusted-firmware; upstream changed"
@@ -344,15 +359,17 @@ dtoverlay=miniuart-bt'
     log "${model}: building Trusted Firmware-A"
     make -C "$SRC/arm-trusted-firmware" \
       CROSS_COMPILE="$GCC_AARCH64_PREFIX" \
-      PLAT=rpi5 \
+      PLAT="$model" \
       PRELOADED_BL33_BASE=0x20000 \
-      RPI3_PRELOADED_DTB_BASE=0x3E0000 \
+      RPI3_PRELOADED_DTB_BASE="$(printf '0x%X' "$fdt_base")" \
       SUPPORT_VFP=1 \
       SMC_PCI_SUPPORT=1 \
       DEBUG=0 \
       all > "/tmp/build-${model}-tfa.log" 2>&1 || { tail -40 "/tmp/build-${model}-tfa.log"; die "${model}: Trusted Firmware-A build failed (log above)"; }
-    [ -s "$SRC/arm-trusted-firmware/build/rpi5/release/bl31.bin" ] || die "${model}: Trusted Firmware-A built but bl31.bin is missing"
-    flags="$flags -D TFA_BUILD_ARTIFACTS=$SRC/arm-trusted-firmware/build/rpi5/release"
+    [ -s "$SRC/arm-trusted-firmware/build/${model}/release/bl31.bin" ] || die "${model}: Trusted Firmware-A built but bl31.bin is missing"
+    # the firmware image keeps 0x20000 bytes for it (BL33 starts there)
+    [ "$(stat -c %s "$SRC/arm-trusted-firmware/build/${model}/release/bl31.bin")" -le $((0x20000)) ] || die "${model}: bl31.bin is larger than the 0x20000 bytes the firmware image keeps for it"
+    flags="$flags -D TFA_BUILD_ARTIFACTS=$SRC/arm-trusted-firmware/build/${model}/release"
   fi
   log "${model}: building ${dsc_dir}.dsc (${target}, toolchain ${toolchain}, sources ${src_commit})"
   (
@@ -401,7 +418,11 @@ model=${model}
 firmware=uefi
 source_commit=${src_commit}
 ipxe_driver_commit=$( [ -n "$ipxe_driver" ] && echo "$IPXE_COMMIT" || echo "not used" )
-trusted_firmware=$( [ "$model" = rpi5 ] && echo "$RPI5_TFA" || echo "not used" )
+trusted_firmware=$( case "$model" in
+  rpi5) echo "$RPI5_TFA patches: ${TFA_PATCHES:-none}" ;;
+  rpi4) [ -n "$RPI4_TFA" ] && echo "$RPI4_TFA patches: ${TFA_PATCHES:-none}" || echo "prebuilt by the port (edk2-non-osi)" ;;
+  *) echo "prebuilt by the port (edk2-non-osi)" ;;
+esac )
 build_type=${UEFI_BUILD_TYPE}
 boot_timeout=${UEFI_BOOT_TIMEOUT}
 system_table=${table}

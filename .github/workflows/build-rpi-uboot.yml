@@ -10,6 +10,7 @@ on:
     paths:
       - rpi-uboot-build/**
       - dts/**
+      - tfa/**
       - build.env
       # documentation only: no rebuild, no pin, no redeploy
       - '!**.md'
@@ -57,7 +58,7 @@ jobs:
           mkdir -p output
           docker build --build-arg "RPI_DT_TAG=${RPI_DT_TAG}" --build-arg "RPI_DT_COMMIT=${RPI_DT_COMMIT}" \
             --build-arg "RPI5_TFA_TAG=${RPI5_TFA_TAG}" --build-arg "RPI5_TFA_COMMIT=${RPI5_TFA_COMMIT}" \
-            --build-context dts=dts -t rpi-uboot-build rpi-uboot-build
+            --build-context dts=dts --build-context tfa=tfa -t rpi-uboot-build rpi-uboot-build
           # One container per model: each starts from pristine U-Boot sources.
           for model in rpi3 rpi4 rpi5; do
             docker run --rm \
@@ -67,6 +68,7 @@ jobs:
               -e UBOOT_PRE_DHCP_SLEEP="${UBOOT_PRE_DHCP_SLEEP}" \
               -e UBOOT_LOCAL_BOOT_ORDER="${UBOOT_LOCAL_BOOT_ORDER}" \
               -e UBOOT_RPI5_EFI_FDT="${UBOOT_RPI5_EFI_FDT:-firmware}" \
+              -e UBOOT_RPI4_ARMSTUB="${UBOOT_RPI4_ARMSTUB:-tfa}" \
               -e UBOOT_RPI5_ARMSTUB="${UBOOT_RPI5_ARMSTUB:-tfa}" \
               -e CONSOLE_MAIN="${CONSOLE_MAIN:-}" \
               -e UBOOT_VERSION_SUFFIX="-pxe-$(git rev-parse --short=7 HEAD)" \
@@ -81,13 +83,17 @@ jobs:
           # Fail if any model is missing from the flat tree
           for model in rpi3 rpi4 rpi5; do test -s "output/tftp/rpi/u-boot-$model.bin"; done
           test -s output/tftp/config.txt
-          # the Pi 5's armstub and its config.txt line belong together
-          if [ "${UBOOT_RPI5_ARMSTUB:-tfa}" = tfa ]; then
-            test -s output/tftp/rpi/bl31-rpi5.bin
-            grep -qx 'armstub=bl31-rpi5.bin' output/tftp/config.txt
-          else
-            if grep -q '^armstub=' output/tftp/config.txt; then echo 'config.txt names an armstub with UBOOT_RPI5_ARMSTUB=firmware' >&2; exit 1; fi
-          fi
+          # an armstub and its config.txt line belong together (Pi 4, Pi 5)
+          check_armstub() {
+            if [ "$2" = tfa ]; then
+              test -s "output/tftp/rpi/bl31-rpi$1.bin"
+              grep -qx "armstub=bl31-rpi$1.bin" output/tftp/config.txt
+            elif grep -q "^armstub=bl31-rpi$1" output/tftp/config.txt; then
+              echo "config.txt names an armstub with UBOOT_RPI${1}_ARMSTUB=firmware" >&2; exit 1
+            fi
+          }
+          check_armstub 4 "${UBOOT_RPI4_ARMSTUB:-tfa}"
+          check_armstub 5 "${UBOOT_RPI5_ARMSTUB:-tfa}"
           test -s output/tftp/rpi/overlays/README
 
       - name: Build and push stage image

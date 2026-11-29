@@ -10,6 +10,7 @@ on:
     paths:
       - rpi-uefi-build/**
       - dts/**
+      - tfa/**
       - build.env
       # documentation only: no rebuild, no pin, no redeploy
       - '!**.md'
@@ -65,7 +66,7 @@ jobs:
             --build-arg "RPI5_TFA_TAG=${RPI5_TFA_TAG}" --build-arg "RPI5_TFA_COMMIT=${RPI5_TFA_COMMIT}" \
             --build-arg "UEFI_IPXE_REF=${UEFI_IPXE_REF}" \
             --build-arg "RPI_DT_TAG=${RPI_DT_TAG}" --build-arg "RPI_DT_COMMIT=${RPI_DT_COMMIT}" \
-            --build-context dts=dts -t rpi-uefi-build rpi-uefi-build
+            --build-context dts=dts --build-context tfa=tfa -t rpi-uefi-build rpi-uefi-build
           # One container per model: each starts from pristine sources.
           for model in rpi3 rpi4 rpi5; do
             docker run --rm \

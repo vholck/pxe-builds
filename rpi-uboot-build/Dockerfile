@@ -22,8 +22,9 @@ RUN apt-get update -qq && apt-get install -y -qq \
 # ── clone U-Boot ──────────────────────────────────────────────────────────────
 RUN git clone --depth 1 --branch v2026.10 https://github.com/u-boot/u-boot.git /build/u-boot
 
-# ── Trusted Firmware-A for the Pi 5 ───────────────────────────────────────────
-# BL31, served as the Pi 5's armstub (build.sh, UBOOT_RPI5_ARMSTUB). The same
+# ── Trusted Firmware-A for the Pi 4 and Pi 5 ──────────────────────────────────
+# BL31, served as the armstub of a Pi 4 and a Pi 5 (build.sh, UBOOT_RPI4_ARMSTUB
+# and UBOOT_RPI5_ARMSTUB). The same
 # pin as in rpi-uefi-build: RPI5_TFA_TAG and RPI5_TFA_COMMIT in build.env. The
 # build fails when the tag no longer points at that commit.
 ARG RPI5_TFA_REPO=https://github.com/ARM-software/arm-trusted-firmware.git
@@ -35,6 +36,20 @@ RUN git -c advice.detachedHead=false clone -q --depth 1 --branch "$RPI5_TFA_TAG"
     if [ "$got" != "$RPI5_TFA_COMMIT" ]; then \
       echo "ERROR: TF-A $RPI5_TFA_TAG is $got, expected RPI5_TFA_COMMIT=$RPI5_TFA_COMMIT" >&2; exit 1; \
     fi
+# The Pi 4 platform patches the device tree and needs TF-A's libfdt submodule.
+RUN git -C /build/arm-trusted-firmware submodule update -q --init --depth 1 contrib/dtc
+# Source patches for Trusted Firmware-A, shared with rpi-uefi-build: tfa/patches
+# at the repository root, passed as the named build context "tfa"
+# (docker build --build-context tfa=<repo>/tfa ...). One that no longer applies
+# fails the build.
+COPY --from=tfa patches/ /tfa-patches/
+RUN for p in /tfa-patches/*.patch; do \
+      [ -f "$p" ] || continue; \
+      git -C /build/arm-trusted-firmware apply --check "$p" || { \
+        echo "ERROR: $(basename "$p") does not apply to Trusted Firmware-A $RPI5_TFA_TAG; upstream changed" >&2; exit 1; }; \
+      git -C /build/arm-trusted-firmware apply "$p"; \
+      echo "applied $(basename "$p") (Trusted Firmware-A)"; \
+    done
 
 # ── upstream Linux device trees ───────────────────────────────────────────────
 # Sources of the trees served as rpi/upstream/ (devicetree-rebasing, pinned in

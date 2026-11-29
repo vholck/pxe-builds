@@ -79,6 +79,22 @@ RUN if [ -n "$RPI5_TFA_TAG" ]; then \
       echo "Trusted Firmware-A from the rpi5-uefi submodule: $(git -C /build5/arm-trusted-firmware rev-parse HEAD)"; \
     fi
 
+# Pi 4: the same Trusted Firmware-A release, built by build.sh in place of the
+# prebuilt BL31 the port ships (edk2-non-osi: v2.9 of 2023, which cannot start a
+# CPU again that the OS stopped). The Pi 4 platform patches the device tree and
+# needs TF-A's libfdt submodule. With an empty RPI5_TFA_TAG the Pi 4 image keeps
+# the port's prebuilt BL31.
+RUN if [ -n "$RPI5_TFA_TAG" ]; then \
+      rm -rf /build/arm-trusted-firmware && \
+      git -c advice.detachedHead=false clone -q --depth 1 --branch "$RPI5_TFA_TAG" \
+        "$RPI5_TFA_REPO" /build/arm-trusted-firmware && \
+      got=$(git -C /build/arm-trusted-firmware rev-parse HEAD) && \
+      if [ "$got" != "$RPI5_TFA_COMMIT" ]; then \
+        echo "ERROR: TF-A $RPI5_TFA_TAG is $got, expected RPI5_TFA_COMMIT=$RPI5_TFA_COMMIT" >&2; exit 1; \
+      fi && \
+      git -C /build/arm-trusted-firmware submodule update -q --init --depth 1 contrib/dtc; \
+    fi
+
 # iPXE built as a UEFI driver for the onboard Ethernet the EDK2 platforms have no
 # driver for:
 #  - Pi 3: the USB Ethernet chip (LAN9514 on the 3B, LAN7515 on the 3B+). iPXE
@@ -128,6 +144,10 @@ COPY --from=dts . /dts/
 
 # Source patches, applied by build.sh (see patches/README.md)
 COPY patches/ /patches/
+# Source patches for Trusted Firmware-A on every Pi, shared with rpi-uboot-build:
+# tfa/patches at the repository root, passed as the named build context "tfa"
+# (docker build --build-context tfa=<repo>/tfa ...).
+COPY --from=tfa patches/ /patches/tfa/
 COPY build.sh /build.sh
 
 ENTRYPOINT ["/bin/bash", "/build.sh"]
