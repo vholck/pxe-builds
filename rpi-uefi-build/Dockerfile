@@ -64,8 +64,8 @@ RUN make -C /build5/edk2/BaseTools
 # commit. Set in build.env as RPI5_TFA_TAG and RPI5_TFA_COMMIT; an empty
 # RPI5_TFA_TAG keeps the port's own submodule.
 ARG RPI5_TFA_REPO=https://github.com/ARM-software/arm-trusted-firmware.git
-ARG RPI5_TFA_TAG=lts-v2.14.15
-ARG RPI5_TFA_COMMIT=28b7463297f5563318b3656f0a003e82183510a2
+ARG RPI5_TFA_TAG=v2.16.0
+ARG RPI5_TFA_COMMIT=87cc230066271910096e025cf07376dba6c361d8
 RUN if [ -n "$RPI5_TFA_TAG" ]; then \
       rm -rf /build5/arm-trusted-firmware && \
       git -c advice.detachedHead=false clone -q --depth 1 --branch "$RPI5_TFA_TAG" \

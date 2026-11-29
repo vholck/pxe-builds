@@ -1,14 +1,15 @@
 diff --git a/plat/rpi/common/include/rpi_shared.h b/plat/rpi/common/include/rpi_shared.h
-index d22fc64..364b184 100644
+index dfbd34d..b94c0b5 100644
 --- a/plat/rpi/common/include/rpi_shared.h
 +++ b/plat/rpi/common/include/rpi_shared.h
-@@ -51,5 +51,6 @@ int plat_rpi_get_model(void);
+@@ -54,6 +54,7 @@ int plat_rpi_get_model(void);
   ******************************************************************************/
  
  void plat_rpi_bl31_custom_setup(void);
 +void rpi5_early_log_init(void);
  
- #endif /* RPI3_SHARED_H */
+ struct transfer_list_header *rpi_bl1_transfer_list_init(void);
+ struct transfer_list_header *rpi_bl1_get_transfer_list(void);
 diff --git a/plat/rpi/common/rpi4_bl31_setup.c b/plat/rpi/common/rpi4_bl31_setup.c
 index a7228fd..63c0df9 100644
 --- a/plat/rpi/common/rpi4_bl31_setup.c
