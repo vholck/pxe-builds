@@ -1,6 +1,7 @@
 #!/bin/sh
 # Prepare Raspberry Pi OS Lite (64-bit, trixie) as a base disk for the iscsi
-# image: a Raspberry Pi 5 (kernel_2712) whose root is an iSCSI disk. Run on
+# image: a Raspberry Pi whose root is an iSCSI disk (Pi 5: kernel_2712.img,
+# Pi 4 and Pi 3: kernel8.img; the image holds both sets). Run on
 # the Docker host (needs only Docker; on a non-arm64 host the package step
 # runs under QEMU, registered for the duration of the script).
 #
@@ -8,7 +9,8 @@
 #
 # Writes <data dir>/iscsi/base/<name>.raw (default name raspios, DISK_SIZE
 # default 8G) and the boot files <data dir>/matchbox/assets/raspios-iscsi/
-# <name>/{kernel_2712.img,initramfs_2712}, which Matchbox serves to iPXE.
+# <name>/{kernel_2712.img,initramfs_2712,kernel8.img,initramfs8}, which
+# Matchbox serves to iPXE.
 #
 # Why not sanboot as on x86: a Pi under U-Boot has no ACPI. iPXE's EFI SAN
 # boot describes the disk in an ACPI table (iBFT) through
@@ -171,16 +173,20 @@ rm -f $r/usr/sbin/policy-rc.d $r/etc/resolv.conf
 ln -s ../run/systemd/resolve/stub-resolv.conf $r/etc/resolv.conf
 
 # The boot files iPXE loads (raspi-firmware's initramfs hook copied the new
-# initramfs to /boot/firmware/initramfs_2712 above).
-for f in kernel_2712.img initramfs_2712; do
+# initramfs of each kernel to /boot/firmware above): kernel_2712.img and
+# initramfs_2712 for the Pi 5, kernel8.img and initramfs8 for the Pi 4 and Pi 3.
+bootfiles="kernel_2712.img initramfs_2712 kernel8.img initramfs8"
+for f in $bootfiles; do
   [ -s $r/boot/firmware/$f ] || { echo "no $f on the boot partition" >&2; exit 1; }
 done
 # The initramfs must hold iscsistart (lsinitramfs in the chroot; under
 # emulation it prints "unmkinitramfs: cpio failed" for the second archive,
 # after the listing this check needs).
-chroot $r lsinitramfs /boot/firmware/initramfs_2712 | grep -q 'usr/sbin/iscsistart$' \
-  || { echo "initramfs_2712 has no iscsistart" >&2; exit 1; }
-cp $r/boot/firmware/kernel_2712.img $r/boot/firmware/initramfs_2712 "$assets/"
+for f in initramfs_2712 initramfs8; do
+  chroot $r lsinitramfs /boot/firmware/$f | grep -q 'usr/sbin/iscsistart$' \
+    || { echo "$f has no iscsistart" >&2; exit 1; }
+done
+for f in $bootfiles; do cp $r/boot/firmware/$f "$assets/"; done
 
 umount $r/run $r/dev $r/sys $r/proc
 fstrim $r || true

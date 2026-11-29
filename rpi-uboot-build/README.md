@@ -77,7 +77,7 @@ framebuffer_swap=0
 [pi4]
 kernel=u-boot-rpi4.bin
 uart_2ndstage=1
-framebuffer_swap=0
+dtoverlay=vc4-kms-v3d-pi4
 [pi5]
 kernel=u-boot-rpi5.bin
 dtoverlay=vc4-kms-v3d-pi5
@@ -90,9 +90,9 @@ disable_overscan=1
 
 `enable_uart=1` applies to every model. On a Pi 5 it needs `patches/0005`: without that patch U-Boot stops at its prompt and never boots (see `patches/README.md`). With `enable_uart=1` the Pi 5 also gets a U-Boot console on GPIO 14 and 15 (`patches/rpi5/0017`), like the Pi 3 and Pi 4. That console starts later than theirs, so U-Boot's first lines are printed there as a marked replay (`patches/rpi5/0019`); the banner itself goes to the debug connector only.
 
-`framebuffer_swap=0` on the Pi 3 and Pi 4 puts red and blue in the order U-Boot draws them. Without it U-Boot and iPXE show swapped colours on HDMI (a red netboot.xyz menu instead of a blue one). The Pi 5 does not need it.
+`framebuffer_swap=0` on the Pi 3 puts red and blue in the order U-Boot draws them. Without it U-Boot and iPXE show swapped colours on HDMI (a red netboot.xyz menu instead of a blue one). The Pi 4 and Pi 5 must not have it: with their `vc4-kms-v3d` overlay the firmware's framebuffer already has that order, and the line swaps it (on a Pi 4: red menu, and purple logos on Linux's early framebuffer).
 
-`dtoverlay=vc4-kms-v3d-pi5` on the Pi 5: with the firmware's device tree, Raspberry Pi's kernel has no display without it (see the `config.txt` section of [UPSTREAM.md](../UPSTREAM.md)).
+`dtoverlay=vc4-kms-v3d-pi4` on the Pi 4 and `dtoverlay=vc4-kms-v3d-pi5` on the Pi 5: with the firmware's device tree, Raspberry Pi's kernel has no display driver without it (see the `config.txt` section of [UPSTREAM.md](../UPSTREAM.md)). The Pi 3 has no such line yet: not tested there.
 
 Any Pi of a supported model boots from this tree without registering its serial or MAC anywhere. What each Pi boots after that is decided in iPXE (`ipxe/boot.ipxe`, see [ipxe-build](../ipxe-build/)).
 

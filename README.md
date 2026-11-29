@@ -91,7 +91,7 @@ The builds follow these rules for every platform they serve (x86 BIOS and UEFI, 
 | Platform | Firmware | Status |
 |---|---|---|
 | Raspberry Pi 5 (8 GB, revision C1) | U-Boot, UEFI | network boot, netboot.xyz, Fedora CoreOS, Alpine, Raspberry Pi OS and Ubuntu over NFS |
-| Raspberry Pi 4 B | U-Boot, UEFI | network boot, netboot.xyz, Fedora CoreOS; the newest device trees (Linux 7.3) not yet |
+| Raspberry Pi 4 B | U-Boot, UEFI | network boot, netboot.xyz, Fedora CoreOS, Raspberry Pi OS on iSCSI (both firmwares) and over NFS (U-Boot); the newest device trees (Linux 7.3) not yet |
 | Raspberry Pi 3 B | U-Boot, UEFI | network boot, netboot.xyz; the newest device trees not yet |
 | x86-64, BIOS and UEFI | iPXE in QEMU/KVM | netboot.xyz, NFS and iSCSI roots, TLS 1.3 downloads; `ipxe.kpxe` on real network cards not yet |
 | Pi 500, CM5, Pi 5 revision D0 | | device trees shipped, not tested |

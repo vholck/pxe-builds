@@ -188,7 +188,7 @@ Then make a machine's disk from it, e.g. `docker exec <container> iscsi-disk cop
 sh get-raspios-iscsi-disk.sh <data dir> <ssh public key file> [name]
 ```
 
-It writes `<data dir>/iscsi/base/<name>.raw` (default `raspios`, `DISK_SIZE` default `8G`) and the boot files `<data dir>/matchbox/assets/raspios-iscsi/<name>/kernel_2712.img` and `initramfs_2712`. On an x86 host the package step runs under QEMU user emulation, which the script registers for its run (about 8 minutes).
+It writes `<data dir>/iscsi/base/<name>.raw` (default `raspios`, `DISK_SIZE` default `8G`) and the boot files `<data dir>/matchbox/assets/raspios-iscsi/<name>/`: `kernel_2712.img` and `initramfs_2712` for a Pi 5, `kernel8.img` and `initramfs8` for a Pi 4 or Pi 3. On an x86 host the package step runs under QEMU user emulation, which the script registers for its run (about 8 minutes).
 
 A Pi cannot `sanboot`: U-Boot has no ACPI, so iPXE cannot describe the disk in an iBFT ("Could not describe SAN devices"), and Raspberry Pi's kernel has no `iscsi_ibft`. So the Pi boots the kernel and initramfs over HTTP and names its disk on the kernel command line, where open-iscsi's initramfs script reads it:
 
@@ -198,7 +198,7 @@ iscsi_target_name=iqn.2026-11.pxe.stack:raspios-<mac> root=PARTUUID=15c51005-02 
 ip=<address>:<server>:<gateway>:<netmask>:::off:<dns> BOOTIF=01-<mac> systemd.hostname=raspios-<mac>
 ```
 
-In iPXE that is `${ip}`, `${next-server}`, `${gateway}`, `${netmask}`, `${dns}` and `${mac:hexhyp}`: the address iPXE got is handed on, and the initramfs runs no DHCP of its own. In the disk:
+In iPXE that is `${ip}`, `${next-server}`, `${gateway}`, `${netmask}`, `${dns}` and `${mac:hexhyp}`: the address iPXE got is handed on, and the initramfs runs no DHCP of its own. A Pi 4 or Pi 3 (`kernel8.img`) also needs `8250.nr_uarts=1`: that kernel registers no 8250 serial port by itself (the Pi firmware adds the argument when it starts the kernel directly), and without it the Pi 4 has no serial console (`bcm2835-aux-uart ... unable to register 8250 port`). In the disk:
 
 - open-iscsi in the initramfs; iscsid takes the session over after the start.
 - A fixed partition table identifier (`DISK_ID`, default `0x15c51005`), so `root=PARTUUID=15c51005-02` finds the disk and never an SD card or USB stick flashed from the stock image.
@@ -208,7 +208,7 @@ In iPXE that is `${ip}`, `${next-server}`, `${gateway}`, `${netmask}`, `${dns}` 
 
 Then `docker exec <container> iscsi-disk copy raspios raspios-<mac>`.
 
-Tested 2026-11-28 on a Raspberry Pi 5 (8 GB) under U-Boot: login prompt on the serial console after about 15 s of Linux, SSH, root on `sdb2` with transport `iscsi`, the session taken over by iscsid, one address (the one iPXE got, renewed by networkd), `running` with no failed units; a file written before a restart was there after it. Not tested: Pi 3 and Pi 4 (`kernel8.img` and `initramfs8` instead), the display.
+Tested 2026-11-28 on a Raspberry Pi 5 (8 GB) under U-Boot: login prompt on the serial console after about 15 s of Linux, SSH, root on `sdb2` with transport `iscsi`, the session taken over by iscsid, one address (the one iPXE got, renewed by networkd), `running` with no failed units; a file written before a restart was there after it. On a Raspberry Pi 4 (8 GB) under U-Boot and under UEFI, 2026-11-29, with `kernel8.img`, `initramfs8` and `8250.nr_uarts=1`: the same results, console and login prompt on the serial port, 4 CPUs, picture on HDMI up to the login prompt with the KMS driver (`dtoverlay=vc4-kms-v3d-pi4`, set by [rpi-uboot-build](../rpi-uboot-build/); under UEFI the port's `upstream-pi4` overlay brings it). Not tested: Pi 3, the display on the Pi 5.
 
 ## iPXE examples
 
