@@ -1,0 +1,89 @@
+diff --git a/src/drivers/net/lan78xx.c b/src/drivers/net/lan78xx.c
+index 3b369628e..68d51e29a 100644
+--- a/src/drivers/net/lan78xx.c
++++ b/src/drivers/net/lan78xx.c
+@@ -176,7 +176,11 @@ static int lan78xx_open ( struct net_device *netdev ) {
+ 	if ( ( rc = smscusb_readl ( smscusb, LAN78XX_USB_CFG0,
+ 				    &usb_cfg0 ) ) != 0 )
+ 		goto err_usb_cfg0_read;
+-	usb_cfg0 |= LAN78XX_USB_CFG0_BIR;
++	if ( SMSCUSB_BULK_IN_NAK ) {
++		usb_cfg0 |= LAN78XX_USB_CFG0_BIR;
++	} else {
++		usb_cfg0 &= ~LAN78XX_USB_CFG0_BIR;
++	}
+ 	if ( ( rc = smscusb_writel ( smscusb, LAN78XX_USB_CFG0,
+ 				     usb_cfg0 ) ) != 0 )
+ 		goto err_usb_cfg0_write;
+diff --git a/src/drivers/net/smsc75xx.c b/src/drivers/net/smsc75xx.c
+index fb6ed44d8..9427163b0 100644
+--- a/src/drivers/net/smsc75xx.c
++++ b/src/drivers/net/smsc75xx.c
+@@ -197,6 +197,12 @@ static void smsc75xx_in_complete ( struct usb_endpoint *ep,
+ 		goto err;
+ 	}
+ 
++	/* Ignore zero-length packets (no frame was waiting) */
++	if ( iob_len ( iobuf ) == 0 ) {
++		usb_recycle ( ep, iobuf );
++		return;
++	}
++
+ 	/* Sanity check */
+ 	if ( iob_len ( iobuf ) < ( sizeof ( *header ) ) ) {
+ 		DBGC ( smscusb, "SMSC75XX %p underlength bulk IN\n",
+diff --git a/src/drivers/net/smsc95xx.c b/src/drivers/net/smsc95xx.c
+index f4fa60118..bc50e10fa 100644
+--- a/src/drivers/net/smsc95xx.c
++++ b/src/drivers/net/smsc95xx.c
+@@ -305,6 +305,12 @@ static void smsc95xx_in_complete ( struct usb_endpoint *ep,
+ 		goto err;
+ 	}
+ 
++	/* Ignore zero-length packets (no frame was waiting) */
++	if ( iob_len ( iobuf ) == 0 ) {
++		usb_recycle ( ep, iobuf );
++		return;
++	}
++
+ 	/* Sanity check */
+ 	if ( iob_len ( iobuf ) < ( sizeof ( *header ) + 4 /* CRC */ ) ) {
+ 		DBGC ( smscusb, "SMSC95XX %p underlength bulk IN\n",
+@@ -400,7 +406,8 @@ static int smsc95xx_open ( struct net_device *netdev ) {
+ 
+ 	/* Configure bulk IN empty response */
+ 	if ( ( rc = smscusb_writel ( smscusb, SMSC95XX_HW_CFG,
+-				     SMSC95XX_HW_CFG_BIR ) ) != 0 )
++				     ( SMSCUSB_BULK_IN_NAK ?
++				       SMSC95XX_HW_CFG_BIR : 0 ) ) ) != 0 )
+ 		goto err_hw_cfg;
+ 
+ 	/* Open USB network device */
+diff --git a/src/drivers/net/smscusb.h b/src/drivers/net/smscusb.h
+index e4ad61915..8f7b0f608 100644
+--- a/src/drivers/net/smscusb.h
++++ b/src/drivers/net/smscusb.h
+@@ -18,6 +18,23 @@ FILE_SECBOOT ( PERMITTED );
+ #include <ipxe/netdevice.h>
+ #include <ipxe/mii.h>
+ #include <ipxe/if_ether.h>
++#include <config/usb.h>
++
++/** Answer an empty bulk IN with a NAK (instead of a zero-length packet)
++ *
++ * With a real host controller driver a NAKed bulk IN transfer simply
++ * stays pending in the hardware.  The EFI USB I/O pseudo-host
++ * controller can only make synchronous transfers with a timeout: a
++ * NAKed poll then blocks until that timeout expires (which may be
++ * much longer than requested, depending on the firmware's timer
++ * tick) and is aborted.  Let the chip answer an empty poll with a
++ * zero-length packet instead, so that the poll returns at once.
++ */
++#ifdef USB_HCD_USBIO
++#define SMSCUSB_BULK_IN_NAK 0
++#else
++#define SMSCUSB_BULK_IN_NAK 1
++#endif
+ 
+ /** Register write command */
+ #define SMSCUSB_REGISTER_WRITE					\

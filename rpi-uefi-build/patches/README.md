@@ -161,6 +161,35 @@ Raises the receive ring of iPXE's Cadence GEM driver (`cgem.h`, used by `rp1gem`
 
 Tested on a Pi 5 (2026-11-21), the same HTTPS files from the iPXE shell under UEFI: Fedora CoreOS kernel (17.3 MB) 95.3 s before, 0.9 s after; its initramfs (98.3 MB) 114.6 s before, 3.4 s after; Flatcar's initrd (363 MB) about 1 % a minute before, 11.5 s after.
 
+### `ipxe/0005-smsc-usb-zero-length-bulk-in-for-usbio.patch`
+
+Makes a receive poll of the Pi 3's USB Ethernet chip that finds no frame return at once, instead of waiting for a timeout. It applies to the LAN9514 of the 3B (`smsc95xx`) and the LAN7515 of the 3B+ (`lan78xx`), and only when iPXE is built with the EFI USB I/O pseudo-host controller (`USB_HCD_USBIO`), as the driver embedded in the Pi 3 firmware is.
+
+The mechanism: iPXE's drivers tell the chip to answer a receive request with a NAK ("not now") when no frame is waiting (the `BIR` bit in `HW_CFG`, `USB_CFG0` on the LAN78xx). With iPXE's own USB host controller drivers that costs nothing: the request stays pending in the hardware until a frame comes. Through the firmware's USB I/O protocol, iPXE can only make one synchronous transfer per poll, with a timeout of 1 ms. A NAKed transfer does not complete, so every empty poll runs into that timeout. The Pi 3 firmware's USB host driver (`DwUsbHostDxe`) waits for it in a busy loop, its timer ticks every 10 ms so the timeout lasts up to 10 ms, and it then aborts the transfer. Downloads ran at about 0.9 MB/s (about 10 MB/s under U-Boot on the same board). Aborted transfers show up as `Wait4Chhltd: Channel 3 HCINT 0x401 IgnoreAck` (data toggle error) and can lose a frame. A firmware with a 1 ms timer tick made downloads 3 to 5 times faster but printed that line about 70 times as often, so the timeouts have to go, not only get shorter.
+
+The patch:
+
+- **`smscusb.h`**: defines `SMSCUSB_BULK_IN_NAK`, 0 when the build includes `USB_HCD_USBIO`, otherwise 1 (upstream's behaviour). Builds with iPXE's own host controller drivers keep the NAK, which is free there; a zero-length answer would only add a completion per bus cycle.
+- **`smsc95xx.c`, `lan78xx.c`**: set or clear `BIR` from that value. With `BIR` clear, the chip answers an empty poll with a zero-length packet; `DwUsbHostDxe` completes it as a normal transfer of 0 bytes, and iPXE's USB I/O code hands the buffer to the driver with length 0.
+- **`smsc95xx.c`, `smsc75xx.c`** (the receive handler of `smsc75xx` is also the one of `lan78xx`): a buffer of length 0 is put back on the endpoint's list of free buffers, without an error count or message, and the next poll queues it again. Before, a short buffer was counted as an `underlength` receive error. This part applies to every build; a zero-length packet never carries a frame.
+
+iPXE's USB I/O code (`usbio.c`) is unchanged: it already completes a successful transfer of 0 bytes as a buffer of length 0.
+
+Not in this patch: reading several frames per transfer ("turbo mode": `HW_CFG_MEF` and `HW_CFG_BCE` with `BURST_CAP` on the LAN95xx, as U-Boot's and Linux's drivers do). That needs larger receive buffers and a receive handler that splits one buffer into several frames, and is a separate step.
+
+Our own change. U-Boot's drivers never set `BIR` for the LAN95xx and clear it for the LAN78xx (`drivers/usb/eth/smsc95xx.c`, `lan78xx.c`). Linux's drivers set it, as iPXE does: Linux keeps its receive requests pending in the host controller, where a NAK costs nothing. Nothing on this was found in iPXE's issues or pull requests, and iPXE's master still sets `BIR` (checked 2026-11-29).
+
+Tested on a Raspberry Pi 3B (1 GB, LAN9514), 2026-11-30, the firmware image built from this tree, against the image without the patch on the same board the evening before. The systems are fetched by iPXE over NFS (kernel and initramfs: Debian 91 MB, Raspberry Pi OS smaller); times are from typing the `chain` command in the iPXE shell until the system answers SSH, with the part before the kernel's first line in brackets:
+
+| | without the patch | with the patch | under U-Boot, for scale |
+|---|---|---|---|
+| Debian arm64 (Linux 7.3) | 248 to 335 s (five runs) | 48 s (24 s) | 37 s |
+| Raspberry Pi OS (Linux 6.18) | 82 to 162 s (five runs) | 54 s (12 s) | 46 to 48 s |
+| netboot.xyz menu after a restart | 51 to 56 s | 38 to 42 s | 40 to 44 s |
+| `Wait4Chhltd: ... IgnoreAck` lines of the firmware during the whole test run | 6 | 2 | none |
+
+Both systems then ran as before (regression test: running, no failed units, address and lease, display, CPUs offline and online). A 1 ms timer tick for the firmware (`PcdTimerPeriod`) was tried instead of this patch: the systems started in 76 s and 63 s, but the firmware logged 433 `Wait4Chhltd` lines and its own start got slower (57 to 84 s to the menu), because the timeouts were only shorter, not gone. Not tested: a Pi 3B+ (LAN7515, the `lan78xx` part).
+
 ## Not patches
 
 - The 3 GB RAM limit is a firmware setting, changed through `UEFI_RAM_LIMIT_3GB`.
