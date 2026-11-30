@@ -141,6 +141,39 @@ Adds a UEFI driver for the Ethernet controller of the Pi 5 to iPXE (`rp1gem`). T
 
 The driver keeps the speed setting the bootloader left in the controller, which is the speed of the link the Pi was just booted over. A link that comes back at another speed afterwards (a different switch port without a power cycle) is not followed.
 
+### `edk2/0001-dhcp4-transmitreceive-timeout-wrap.patch`
+
+A patch to EDK2 itself (`NetworkPkg/Dhcp4Dxe`), applied for every model. Without it the firmware can stop at the start of PXE boot with
+
+```
+>>Start PXE over IPv4.
+
+Synchronous Exception at 0x...
+PC 0x... (0x...+0x00007A6C) [ 0] Dhcp4Dxe.dll
+PC 0x... (0x...+0x00009894) [ 1] UefiPxeBcDxe.dll
+```
+
+and stay there until a power cycle. Seen on a Raspberry Pi 3B three times in about 60 warm restarts, each time on a restart after a booted Linux, never in 30 restarts without one in between, and never from power-on.
+
+The cause, read in the source and matched with the dump of a build with symbols (the fault is in `EfiDhcp4TransmitReceive`, `Dhcp4Impl.c` line 1648, called from `PxeBcDhcp4Discover`, the request PXE boot sends to port 4011 after a ProxyDHCP offer without a file name):
+
+- `EfiDhcp4TransmitReceive` waits for answers in a loop that polls `Instance->UdpIo` for as long as `Instance->Timeout` is above zero.
+- The driver's timer (`DhcpOnTimerTick`, once a second) counts `Instance->Timeout` down for every instance, without looking whether it is already zero. When it reaches zero the transaction is finished and `Instance->UdpIo` is freed and set to NULL.
+- If two ticks run back to back, because the loop's `Poll` held the task priority for longer than a tick period, the first ends the transaction and the second wraps the unsigned `Timeout` from 0 to 0xFFFFFFFF. The loop then sees a non-zero `Timeout` and calls through the NULL `UdpIo`.
+- The registers of the dump show it: `X1` holds the `Timeout` just loaded, `0xFFFFFFFF`; `X0` holds instruction words, because the firmware image is loaded at address 0 on a Pi and reading through the NULL pointer returns the code that lives there (the value differs between Trusted Firmware-A versions for the same reason).
+
+On a Pi 3 the poll can take that long because the firmware's USB host driver waits out a timeout for each empty poll of the Ethernet chip (see `ipxe/0005`); that is also why the fault needs a slow moment and is rare.
+
+The patch:
+
+- `Dhcp4Io.c`, `DhcpOnTimerTick`: an instance whose `Timeout` is zero is not counted down.
+- `Dhcp4Impl.c`, `PxeDhcpDone`: sets `Timeout` to zero when a transaction ends for another reason than the timer (a receive that could not be restarted), and the polling loop also stops when `UdpIo` is NULL.
+- `Dhcp4Driver.c`, `DhcpInitProtocol`: `Timeout` starts at zero (the instance is allocated without clearing).
+
+Our own change; upstream has no fix (no commit to `NetworkPkg/Dhcp4Dxe` after the pinned EDK2, and the related open report, edk2 issue 12390 with PR 12542, is about another structure). It applies unchanged to the EDK2 of the Pi 5 port.
+
+Tested on a Raspberry Pi 3B (1 GB), 2026-11-30, the firmware image built from this tree (with `ipxe/0005`), in the loop that had shown the fault: a restart, Debian booted, a restart, Raspberry Pi OS booted, a restart, twelve times in a row. 12 of 12 runs passed, all 36 restarts reached the netboot.xyz menu, and the systems started as fast as with `ipxe/0005` alone (Debian 47 or 48 s, Raspberry Pi OS 54 s from the iPXE shell to SSH). Before the patch, the same loop stopped once in 24 restarts after a booted Linux. The fault is rare, so this shows that the patch does no harm and that the loop did not hit the fault again; it does not prove that it can never come back. Not tested: the Pi 4 and Pi 5 (the patch applies to their EDK2 builds too).
+
 ### `ipxe/0001-efi-snp-receive-without-extra-poll.patch`
 
 Makes downloads through the Pi 3 Ethernet driver about three times faster. The driver hands packets to whatever runs next (the iPXE of [ipxe-build](../../ipxe-build/), or any other UEFI network client) through UEFI's network interface. iPXE polled the network chip again on every single packet it handed over, and on this USB path a poll that finds nothing waits for a timeout. The patch polls only when no packet is queued.

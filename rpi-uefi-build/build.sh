@@ -170,6 +170,19 @@ apply_patches() {
       die "patch $(basename "$p") does not apply to edk2-platforms; upstream changed"
     fi
   done
+  # Patches to EDK2 itself (patches/edk2), for every model: the Pi 3 and Pi 4
+  # share one EDK2 checkout, the Pi 5 port has its own.
+  for p in /patches/edk2/*.patch; do
+    [ -f "$p" ] || continue
+    if git -C "$SRC/edk2" apply --check "$p" 2>/dev/null; then
+      git -C "$SRC/edk2" apply "$p"
+      log "applied $(basename "$p") (edk2)"
+    elif git -C "$SRC/edk2" apply --reverse --check "$p" 2>/dev/null; then
+      log "already applied: $(basename "$p") (edk2)"
+    else
+      die "patch $(basename "$p") does not apply to edk2; upstream changed"
+    fi
+  done
 }
 
 # The config.txt that a pinned source ships for its port, as the base of ours:
@@ -276,7 +289,7 @@ dtoverlay=vc4-kms-v3d'
     [ "$upstream_dt" = 0 ] || { echo "$UPSTREAM_DTS"; cat /dts/*; }
     # the embedded iPXE driver (its build options live in the Dockerfile)
     [ -z "$ipxe_driver" ] || [ ! -f "$ipxe_driver" ] || sha256sum < "$ipxe_driver"
-    cat "$0" /patches/common/*.patch "/patches/${model}"/*.patch "/patches/${model}-tfa"/*.patch /patches/ipxe/*.patch 2>/dev/null
+    cat "$0" /patches/common/*.patch /patches/edk2/*.patch "/patches/${model}"/*.patch "/patches/${model}-tfa"/*.patch /patches/ipxe/*.patch 2>/dev/null
   } | sha256sum | cut -d' ' -f1 )
 
   # The info file is written last, so it also marks a build as complete.

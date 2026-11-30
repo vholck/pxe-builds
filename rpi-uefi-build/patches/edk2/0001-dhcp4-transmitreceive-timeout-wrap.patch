@@ -1,0 +1,60 @@
+diff --git a/NetworkPkg/Dhcp4Dxe/Dhcp4Driver.c b/NetworkPkg/Dhcp4Dxe/Dhcp4Driver.c
+index 892caee..128bc37 100644
+--- a/NetworkPkg/Dhcp4Dxe/Dhcp4Driver.c
++++ b/NetworkPkg/Dhcp4Dxe/Dhcp4Driver.c
+@@ -507,6 +507,7 @@ DhcpInitProtocol (
+   Instance->RenewRebindEvent = NULL;
+   Instance->Token            = NULL;
+   Instance->UdpIo            = NULL;
++  Instance->Timeout          = 0;
+   Instance->ElaspedTime      = 0;
+   NetbufQueInit (&Instance->ResponseQueue);
+ }
+diff --git a/NetworkPkg/Dhcp4Dxe/Dhcp4Impl.c b/NetworkPkg/Dhcp4Dxe/Dhcp4Impl.c
+index bcca800..8535bc7 100644
+--- a/NetworkPkg/Dhcp4Dxe/Dhcp4Impl.c
++++ b/NetworkPkg/Dhcp4Dxe/Dhcp4Impl.c
+@@ -1456,8 +1456,9 @@ SIGNAL_USER:
+          Instance->Handle
+          );
+   UdpIoFreeIo (Instance->UdpIo);
+-  Instance->UdpIo = NULL;
+-  Instance->Token = NULL;
++  Instance->UdpIo   = NULL;
++  Instance->Token   = NULL;
++  Instance->Timeout = 0;
+ 
+   if (Token->CompletionEvent != NULL) {
+     gBS->SignalEvent (Token->CompletionEvent);
+@@ -1644,7 +1645,7 @@ ON_ERROR:
+       // Raise TPL to protect the UDPIO in instance, in case that DhcpOnTimerTick
+       // free it when timeout.
+       //
+-      if (Instance->Timeout > 0) {
++      if ((Instance->Timeout > 0) && (Instance->UdpIo != NULL)) {
+         Instance->UdpIo->Protocol.Udp4->Poll (Instance->UdpIo->Protocol.Udp4);
+         gBS->RestoreTPL (OldTpl);
+       } else {
+diff --git a/NetworkPkg/Dhcp4Dxe/Dhcp4Io.c b/NetworkPkg/Dhcp4Dxe/Dhcp4Io.c
+index 238e186..af3eb42 100644
+--- a/NetworkPkg/Dhcp4Dxe/Dhcp4Io.c
++++ b/NetworkPkg/Dhcp4Dxe/Dhcp4Io.c
+@@ -1605,6 +1605,18 @@ ON_EXIT:
+   //
+   NET_LIST_FOR_EACH_SAFE (Entry, Next, &DhcpSb->Children) {
+     Instance = NET_LIST_USER_STRUCT (Entry, DHCP_PROTOCOL, Link);
++    //
++    // Count down only while a TransmitReceive() transaction is running.
++    // Decrementing a Timeout of zero wraps it to 0xFFFFFFFF: when two ticks
++    // run back to back (the caller's Poll() held TPL_CALLBACK for longer
++    // than a tick period), the first ends the transaction and frees its
++    // UdpIo, the second made the Timeout non-zero again, and the polling
++    // loop in EfiDhcp4TransmitReceive() then used the freed UdpIo.
++    //
++    if (Instance->Timeout == 0) {
++      continue;
++    }
++
+     Instance->Timeout--;
+     if ((Instance->Timeout == 0) && (Instance->Token != NULL)) {
+       PxeDhcpDone (Instance);
