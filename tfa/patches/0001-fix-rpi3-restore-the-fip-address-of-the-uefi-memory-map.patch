@@ -1,0 +1,22 @@
+fix(rpi3): restore the FIP address of the UEFI memory map
+
+Upstream 2de6d441bfd2 (v2.16.0) moved PLAT_RPI3_FIP_BASE for
+RPI3_USE_UEFI_MAP=1 from 0x20000 to 0x10000 (max size 0x10000 -> 0x20000).
+0x10000 is where the VideoCore loads the DTB in that map (docs/plat/rpi3.rst
+still shows FIP at 0x20000, and the armstub target still pads BL1 to
+0x20000). BL1 then finds no FIP header and stops with
+"Failed to load BL2 firmware.". Restore the lts-v2.14 values.
+
+--- a/plat/rpi/rpi3/include/platform_def.h
++++ b/plat/rpi/rpi3/include/platform_def.h
+@@ -68,8 +68,8 @@
+ #define SEC_ROM_SIZE			ULL(0x00010000)
+ 
+ /* FIP placed after ROM to append it to BL1 with very little padding. */
+-#define PLAT_RPI3_FIP_BASE		ULL(0x00010000)
+-#define PLAT_RPI3_FIP_MAX_SIZE		ULL(0x00020000)
++#define PLAT_RPI3_FIP_BASE		ULL(0x00020000)
++#define PLAT_RPI3_FIP_MAX_SIZE		ULL(0x00010000)
+ 
+ /* Reserve 2M of secure SRAM and DRAM, starting at 2M */
+ #define SEC_SRAM_BASE			ULL(0x00200000)
