@@ -53,6 +53,7 @@ Enabled in `config/local/` by [build-ipxe.sh](build-ipxe.sh):
 | `POWEROFF_CMD` | `poweroff` command in iPXE scripts |
 | `VLAN_CMD` | VLAN tagging support |
 | `DIGEST_CMD` | `digest` command — used alongside `imgverify` by netboot.xyz |
+| `COLOUR_CMD` | `colour` and `cpair` commands — a script can set the menu's colours; a test can paint the screen a known colour from the iPXE shell and compare what the display shows |
 | `CONSOLE_SERIAL` | iPXE's own serial console: BIOS builds only by default (setting `IPXE_SERIAL_CONSOLE`) |
 | `#undef OCSP_CHECK` | Disables OCSP certificate revocation checks — avoids boot failures when OCSP servers are unreachable |
 

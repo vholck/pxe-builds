@@ -103,6 +103,7 @@ printf '%s\n' \
   '#define POWEROFF_CMD' \
   '#define VLAN_CMD' \
   '#define DIGEST_CMD' \
+  '#define COLOUR_CMD' \
   > config/local/general.h
 # Highest TLS version iPXE offers. 1.3 is upstream's default. Up to iPXE 9261ebe
 # TLS 1.3 failed with the Flatcar release server (alert 51, decrypt_error) and
