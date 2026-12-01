@@ -7,6 +7,7 @@ Ready-made network boot files for x86 PCs and Raspberry Pi 3, 4 and 5, built fro
 - **Upstream Linux device trees** for the Pis, with the GPIO serial port upstream lacks on the Pi 5.
 - **Fedora CoreOS** network boot scripts, including the extra initrd a Pi 5 needs to find its network.
 - **NFS** (nfs-ganesha) and **iSCSI** (tgt) servers in user space, for diskless machines and network disks, and an **SMB** server (Samba) for installation media.
+- **Proxmox VE network installation**: the official installer prepared for iPXE, and an answer server that picks each machine's answer file by MAC address.
 - **Debian 13 root file systems** for diskless machines (arm64 for the Pis, amd64 for PCs), built weekly and published as release assets, with a stage image that puts a pinned version on the NFS server.
 
 Every image is built in GitHub Actions from this repository. Nothing has to be compiled on the machine that serves the files: a TFTP server (dnsmasq, for example) only needs the files copied into its root, and the "stage" images do exactly that when they start.
@@ -24,6 +25,7 @@ All images are public: `ghcr.io/vholck/pxe-builds/<name>`, tagged with the commi
 | `nfs` | [nfs-build/](nfs-build/) | Runs nfs-ganesha for root file systems on NFS, with a helper for per-machine copies |
 | `iscsi` | [iscsi-build/](iscsi-build/) | Runs tgt with one target per disk image, with a helper to make, copy and reset disks |
 | `smb` | [smb-build/](smb-build/) | Runs Samba with one read-only share for installation media, for Windows Setup started from Windows PE over the network |
+| `proxmox` | [proxmox-build/](proxmox-build/) | Stage mode: downloads a pinned Proxmox VE ISO, checks it and prepares kernel, initrd and ISO for network boot with your answer URL (into an HTTP server's directory). Answer mode: answers the automated installer with the answer file for that machine's MAC address |
 | `roots-stage` | [roots-build/](roots-build/) | Downloads one pinned root file system (`debian-arm64`, `debian-amd64`: release assets `root-<name>-<tag>`, built weekly), checks it and unpacks it as `ro/<name>@<tag>` into the NFS server's directory, then points `ro/<name>@current` at it |
 
 A stage image deletes only the files listed in its own manifest (`build-info/<image>/published-files`), so files you add to the TFTP root stay: a script `ipxe/hosts/<mac>.ipxe` for one machine, Ignition configs in `coreos/ignition/`, a hand-made `<serial>/` directory for one Pi. `build-info/` also records exactly what was built: source commits, patches, settings.

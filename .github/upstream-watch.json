@@ -1,5 +1,5 @@
 {
-  "_comment": "Watch list for .github/workflows/upstream-watch.yml. One entry per thing to follow; 'row' names the UPSTREAM-TRACKING.md row it belongs to. Types: patchwork-series, patchwork-search, github-item, github-search, github-branches, github-commits, github-file, github-tags, github-releases (optional 'match': regex on the tag). Add an entry with every new tracker row.",
+  "_comment": "Watch list for .github/workflows/upstream-watch.yml. One entry per thing to follow; 'row' names the UPSTREAM-TRACKING.md row it belongs to. Types: patchwork-series, patchwork-search, github-item, github-search, github-branches, github-commits, github-file, github-tags, github-releases (optional 'match': regex on the tag), web-index ('url' and 'match': every match of the regex on that page). Add an entry with every new tracker row.",
   "watch": [
     { "id": "uboot-series-rpi5-pcie", "type": "patchwork-series", "server": "https://patchwork.ozlabs.org", "series": 506901, "row": "U-Boot rpi5 RP1 set" },
     { "id": "uboot-series-rpi5-almost-complete", "type": "patchwork-series", "server": "https://patchwork.ozlabs.org", "series": 525225, "row": "U-Boot rpi5 RP1 set" },
@@ -78,6 +78,9 @@
     { "id": "rpi-firmware-master", "type": "github-commits", "repo": "raspberrypi/firmware", "branch": "master", "row": "Raspberry Pi firmware pin" },
     { "id": "curl-releases", "type": "github-releases", "repo": "curl/curl", "row": "curl image pin" },
     { "id": "nix-releases", "type": "github-releases", "repo": "NixOS/nix", "row": "nixos/nix image pin" },
-    { "id": "roots-releases", "type": "github-releases", "repo": "vholck/pxe-builds", "match": "^root-", "row": "Debian roots (roots-build): new builds of this repository's own roots, to test and pin (roots-build/README.md, Tested releases)" }
+    { "id": "roots-releases", "type": "github-releases", "repo": "vholck/pxe-builds", "match": "^root-", "row": "Debian roots (roots-build): new builds of this repository's own roots, to test and pin (roots-build/README.md, Tested releases)" },
+
+    { "id": "proxmox-ve-iso", "type": "web-index", "url": "https://download.proxmox.com/iso/SHA256SUMS", "match": "proxmox-ve_[0-9]+[.][0-9]+-[0-9]+[.]iso", "row": "Proxmox VE ISO (proxmox-build)" },
+    { "id": "proxmox-auto-install-assistant", "type": "web-index", "url": "http://download.proxmox.com/debian/pve/dists/trixie/pve-no-subscription/binary-amd64/Packages", "match": "proxmox-auto-install-assistant_[^_/ ]+_amd64[.]deb", "row": "Proxmox VE ISO (proxmox-build)" }
   ]
 }

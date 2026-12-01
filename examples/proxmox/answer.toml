@@ -1,0 +1,38 @@
+# Answer file for the Proxmox VE automated installer (PVE 9.x), served by the
+# proxmox-answer service (proxmox-build). Copy it to its answer directory
+# as <mac>.toml (lower case, hyphens: 02-00-00-00-00-01.toml), one per
+# machine, or as default.toml for every machine without its own file.
+# Reference: https://pve.proxmox.com/wiki/Automated_Installation
+# Unknown keys stop the installation; keys are kebab-case since PVE 8.4.
+
+[global]
+keyboard = "en-us"
+country = "us"
+# A fixed name per machine: ProxyDHCP gives no host name, so
+# fqdn.source = "from-dhcp" works only when your DHCP server sends one.
+fqdn = "pve1.example.lan"
+mailto = "root@example.lan"
+timezone = "UTC"
+# One of root-password or root-password-hashed is required. Make a hash
+# with: mkpasswd --method=yescrypt (package whois), or openssl passwd -6
+root-password-hashed = "$y$j9T$REPLACE.WITH.YOUR.HASH"
+root-ssh-keys = [
+  "ssh-ed25519 AAAA... you@example",
+]
+reboot-on-error = false
+
+[network]
+source = "from-dhcp"
+
+[disk-setup]
+filesystem = "ext4"
+# The whole disk is erased. A list of disk names (as the installer sees
+# them: sda, nvme0n1, vda), or a filter such as filter.ID_SERIAL = "..."
+disk-list = ["sda"]
+
+# Recommended: the installer reports a finished installation here, and the
+# answer server then refuses this machine (409, the disk is not touched)
+# until installed/<mac> is deleted in the answer directory. Put in the
+# answer server's address.
+[post-installation-webhook]
+url = "http://192.0.2.10:8081/installed"

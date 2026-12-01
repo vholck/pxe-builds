@@ -54,6 +54,7 @@ What is per individual board is decided at run time, not at build time:
 | [Raspberry Pi firmware](https://github.com/raspberrypi/firmware) (`start*.elf`, device trees) | commit `d131b57` | `FIRMWARE_VERSION` (U-Boot), `START_ELF_VERSION`, `DTB_VERSION`, `DTBO_VERSION` (UEFI), all in [build.env](build.env) |
 | [nfs-ganesha](https://github.com/nfs-ganesha/nfs-ganesha) (image built here) | not pinned: Debian's `trixie-backports` package when the image is built (9.14-1~bpo13+1 on 2026-11-24; trixie itself has 6.5, see "nfs-ganesha (nfs service)"); the image prints its version at start | [nfs-build/Dockerfile](nfs-build/Dockerfile) |
 | [tgt](https://github.com/fujita/tgt) (image built here) | not pinned: Debian trixie's package when the image is built (1.0.85-1.3 on 2026-11-24); the image prints its version at start | [iscsi-build/Dockerfile](iscsi-build/Dockerfile) |
+| [proxmox-auto-install-assistant](https://pve.proxmox.com/wiki/Automated_Installation) (image `proxmox`, built here) | not pinned: the newest in Proxmox's `trixie` `pve-no-subscription` repository when the image is built (9.2.13 on 2026-12-01); the archive key is pinned by its sha256. The Proxmox VE ISO itself is chosen at run time (`PROXMOX_ISO` and its sha256) | [proxmox-build/Dockerfile](proxmox-build/Dockerfile) |
 | [Samba](https://www.samba.org/) (image built here) | not pinned: Debian trixie's package when the image is built (4.22.11 on 2026-11-28); the image prints its version at start | [smb-build/Dockerfile](smb-build/Dockerfile) |
 | [Debian cloud image](https://cloud.debian.org/images/cloud/) (`debian-13-generic-amd64`, base of the iSCSI example disk) | not pinned: `trixie/latest` when [get-debian-iscsi-disk.sh](iscsi-build/get-debian-iscsi-disk.sh) runs, checked against the `SHA512SUMS` next to it (Debian publishes no signature for it) | [iscsi-build/get-debian-iscsi-disk.sh](iscsi-build/get-debian-iscsi-disk.sh) |
 | [Debian](https://www.debian.org/) archive (the root file systems `debian-arm64`, `debian-amd64`) | not pinned: `deb.debian.org` as it is on the day of the build (weekly, and on every change to the build script); each release records its package list (`<name>-<tag>.packages`) and the pin is the release tag `<YYYYMMDD>-<commit>` of a release tested on hardware (a full release, not a prerelease; roots-build/README.md, "Tested releases and retention"). arm64 takes the kernel from `trixie-backports`, amd64 trixie's own (see "Debian roots (roots-build)") | [roots-build/get-debian-root.sh](roots-build/get-debian-root.sh), [build-roots.yml](.github/workflows/build-roots.yml) |
@@ -226,6 +227,15 @@ No patches; Debian's package, no `targets.conf`: [iscsi-disk](iscsi-build/iscsi-
 ## Samba (smb service)
 
 No patches; Debian's package, `smbd` only. `smb.conf` is written by [start.sh](smb-build/start.sh) at every start; the settings that differ from Samba's defaults, and why, are listed in [smb-build/README.md](smb-build/README.md#settings-that-differ-from-sambas-defaults). The one that is not about locking things down: `acl allow execute always = yes`, because files unpacked from an ISO have no execute bits and Windows refuses to run `setup.exe` from the share without it (seen 2026-11-28).
+
+## Proxmox VE installer (proxmox-build)
+
+The installer is prepared by Proxmox's own `proxmox-auto-install-assistant prepare-iso --pxe --pxe-loader ipxe`; kernel, initrd and ISO are unchanged. What differs:
+
+| What differs | Why | How |
+|---|---|---|
+| The prepared ISO is published as `proxmox.iso` (Proxmox: `<iso name>-auto-from-http-url[-fp].iso`), and the ISO line of the `boot.ipxe` it writes names that file | A fixed name, so a boot entry does not change with each Proxmox release | [stage.sh](proxmox-build/stage.sh) |
+| An answer server of our own | Proxmox ships none (its wiki has an example of the same pattern); a ProxyDHCP setup cannot hand out DHCP option 250, and Matchbox serves GET only while the installer POSTs | [answer.py](proxmox-build/answer.py) |
 
 ## netboot.xyz
 

@@ -1,6 +1,6 @@
 // Upstream watch: follows the entries of .github/upstream-watch.json (posted
 // patch series, Patchwork searches, GitHub PRs/issues/searches, fork branches,
-// master files, tags and releases) and reports what changed since the last run.
+// master files, tags and releases, matches on other web pages) and reports what changed since the last run.
 //
 // State lives in one GitHub issue labelled "upstream-watch" (a compressed
 // snapshot in an HTML comment of its body). A change is posted as a comment
@@ -155,6 +155,17 @@ async function githubReleases(e) {
   };
 }
 
+// A web page or file that is not on GitHub (a download index, a checksum
+// list): every match of 'match' (a regular expression, global) is followed;
+// a new one is reported.
+async function webIndex(e) {
+  const res = await fetch(e.url, { headers: { 'User-Agent': 'upstream-watch (github.com/' + (REPO || 'local') + ')' }, signal: AbortSignal.timeout(60000) });
+  if (!res.ok) throw new Error(`GET ${e.url}: HTTP ${res.status}`);
+  const text = await res.text();
+  const found = [...new Set([...text.matchAll(new RegExp(e.match, 'g'))].map((m) => m[0]))];
+  return { value: Object.fromEntries(found.map((f) => [f, true])), link: e.url };
+}
+
 const HANDLERS = {
   'patchwork-series': patchworkSeries,
   'patchwork-search': patchworkSearch,
@@ -165,6 +176,7 @@ const HANDLERS = {
   'github-file': githubFile,
   'github-tags': githubTags,
   'github-releases': githubReleases,
+  'web-index': webIndex,
 };
 
 // ── compare one entry's old and new snapshot; returns report lines ───────────
@@ -201,6 +213,9 @@ function diff(e, old, now) {
         else if (e.type === 'github-branches' && old[k] !== val) lines.push(`branch ${k} moved ${old[k]} → ${val}`);
       }
       if (e.type === 'github-branches') for (const k of Object.keys(old)) if (!(k in v)) lines.push(`branch ${k} removed`);
+      break;
+    case 'web-index':
+      for (const k of Object.keys(v)) if (!(k in old)) lines.push(`new: ${k}`);
       break;
     case 'github-commits':
       if (old.head !== v.head) lines.push(`new commits: ${now.label}`);

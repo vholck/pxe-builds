@@ -170,6 +170,45 @@ services:
           create_host_path: true
         target: /srv/iscsi
 
+  # Optional: Proxmox VE network installation (proxmox-build/README.md).
+  # proxmox-stage prepares the pinned ISO into Matchbox's assets/proxmox/;
+  # proxmox-answer answers the installer with ${PROXMOX_DIR}/answers/<mac>.toml
+  # on http://<PXE_LAN_IP>:8081/answer.
+  proxmox-stage:
+    image: ghcr.io/vholck/pxe-builds/proxmox:latest
+    restart: "no"
+    profiles: [proxmox]
+    environment:
+      <<: *user_env
+      PROXMOX_MODE: stage
+      PROXMOX_ISO: ${PROXMOX_ISO:-}
+      PROXMOX_ISO_SHA256: ${PROXMOX_ISO_SHA256:-}
+      PXE_LAN_IP: ${PXE_LAN_IP:?set PXE_LAN_IP in .env}
+    volumes:
+      - type: bind
+        source: ${MATCHBOX_DIR:-./matchbox}/assets
+        bind:
+          create_host_path: true
+        target: /out
+
+  proxmox-answer:
+    image: ghcr.io/vholck/pxe-builds/proxmox:latest
+    restart: unless-stopped
+    profiles: [proxmox]
+    init: true
+    network_mode: service:dnsmasq
+    environment:
+      <<: *user_env
+      PROXMOX_MODE: answer
+      PROXMOX_ENABLED: "1"
+      PROXMOX_ANSWER_DIR: /srv/proxmox/answers
+    volumes:
+      - type: bind
+        source: ${PROXMOX_DIR:-./proxmox}
+        bind:
+          create_host_path: true
+        target: /srv/proxmox
+
 volumes:
   config:
 
