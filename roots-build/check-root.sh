@@ -7,7 +7,7 @@
 #   - boot/netboot/vmlinuz and boot/netboot/initrd.img exist
 #   - the initramfs holds the NFS client (nfs, nfsv3), overlay, and the
 #     network drivers of every machine the root is for:
-#       arm64: bcmgenet (Pi 4), smsc95xx and lan78xx (Pi 3), and for the
+#       arm64: genet (Pi 4; the module of the bcmgenet driver), smsc95xx and lan78xx (Pi 3), and for the
 #              Pi 5 macb and rp1_pci when the kernel has them
 #       amd64: e1000, e1000e, r8169, igb, virtio_net
 #     A driver built into the kernel (modules.builtin) counts as present.
@@ -25,7 +25,7 @@ ROOT=${ROOT%/}
 
 case "$ARCH" in
   arm64)
-    required="nfs nfsv3 overlay bcmgenet smsc95xx lan78xx"
+    required="nfs nfsv3 overlay genet smsc95xx lan78xx"
     # Pi 5 Ethernet: needed when the kernel has the driver at all
     optional="macb rp1_pci" ;;
   amd64)

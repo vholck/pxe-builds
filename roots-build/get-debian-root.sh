@@ -166,11 +166,11 @@ printf 'nfs\nnfsv3\noverlay\n' >> "$r/etc/initramfs-tools/modules"
 # initramfs without loading them by force (udev loads the one a machine has).
 # "most" should carry them already; this makes sure, and check-root.sh tests
 # for the same list. A name the kernel does not have is skipped.
-#   arm64: Pi 3 (smsc95xx, lan78xx), Pi 4 (bcmgenet), Pi 5 (macb behind the
+#   arm64: Pi 3 (smsc95xx, lan78xx), Pi 4 (genet: the bcmgenet driver), Pi 5 (macb behind the
 #          RP1 chip: rp1_pci, its clock and pin drivers, the PCIe host)
 #   amd64: common PC and VM cards
 case "$ARCH" in
-  arm64) nics="smsc95xx lan78xx bcmgenet macb rp1_pci clk_rp1 pinctrl_rp1 pcie_brcmstb" ;;
+  arm64) nics="smsc95xx lan78xx genet macb rp1_pci clk_rp1 pinctrl_rp1 pcie_brcmstb" ;;
   *) nics="e1000 e1000e igb r8169 virtio_net virtio_pci" ;;
 esac
 cat > "$r/etc/initramfs-tools/hooks/netboot-nics" <<HOOK

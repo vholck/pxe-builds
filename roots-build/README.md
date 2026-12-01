@@ -37,7 +37,7 @@ Download URL: `https://github.com/vholck/pxe-builds/releases/download/root-<name
 
 Builds run on a push to `main` that changes the build scripts, every Monday (Debian point releases and security updates), and by hand ([build-roots.yml](../.github/workflows/build-roots.yml), with an optional `ref`). Native runners: arm64 roots on arm64, amd64 roots on x86. A second run on the same day and commit publishes nothing new.
 
-Before a root is published, [check-root.sh](check-root.sh) tests it: kernel and initramfs in `boot/netboot/`; the initramfs holds `nfs`, `nfsv3`, `overlay` and the network drivers (arm64: `bcmgenet` for the Pi 4, `smsc95xx` and `lan78xx` for the Pi 3, `macb` and `rp1_pci` for the Pi 5 when the kernel has them; amd64: `e1000`, `e1000e`, `r8169`, `igb`, `virtio_net`), a driver built into the kernel counts; empty `/etc/machine-id`, and no `/var/lib/dbus/machine-id`, `/etc/hostname` or `/root/.ssh/authorized_keys`. It runs by hand as well: `sudo sh check-root.sh <root dir> <arch>`.
+Before a root is published, [check-root.sh](check-root.sh) tests it: kernel and initramfs in `boot/netboot/`; the initramfs holds `nfs`, `nfsv3`, `overlay` and the network drivers (arm64: `genet` for the Pi 4 (the module of the bcmgenet driver), `smsc95xx` and `lan78xx` for the Pi 3, `macb` and `rp1_pci` for the Pi 5 when the kernel has them; amd64: `e1000`, `e1000e`, `r8169`, `igb`, `virtio_net`), a driver built into the kernel counts; empty `/etc/machine-id`, and no `/var/lib/dbus/machine-id`, `/etc/hostname` or `/root/.ssh/authorized_keys`. It runs by hand as well: `sudo sh check-root.sh <root dir> <arch>`.
 
 ## Retention
 

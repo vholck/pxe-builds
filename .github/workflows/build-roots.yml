@@ -36,6 +36,12 @@ concurrency:
   group: build-roots
   cancel-in-progress: false
 
+# bash -eo pipefail for every step: a failed check piped into tee must fail
+# the step (the default shell for run: has no pipefail)
+defaults:
+  run:
+    shell: bash
+
 jobs:
   changes:
     runs-on: ubuntu-latest
