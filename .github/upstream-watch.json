@@ -1,5 +1,5 @@
 {
-  "_comment": "Watch list for .github/workflows/upstream-watch.yml. One entry per thing to follow; 'row' names the UPSTREAM-TRACKING.md row it belongs to. Types: patchwork-series, patchwork-search, github-item, github-search, github-branches, github-commits, github-file, github-tags, github-releases. Add an entry with every new tracker row.",
+  "_comment": "Watch list for .github/workflows/upstream-watch.yml. One entry per thing to follow; 'row' names the UPSTREAM-TRACKING.md row it belongs to. Types: patchwork-series, patchwork-search, github-item, github-search, github-branches, github-commits, github-file, github-tags, github-releases (optional 'match': regex on the tag). Add an entry with every new tracker row.",
   "watch": [
     { "id": "uboot-series-rpi5-pcie", "type": "patchwork-series", "server": "https://patchwork.ozlabs.org", "series": 506901, "row": "U-Boot rpi5 RP1 set" },
     { "id": "uboot-series-rpi5-almost-complete", "type": "patchwork-series", "server": "https://patchwork.ozlabs.org", "series": 525225, "row": "U-Boot rpi5 RP1 set" },
@@ -77,6 +77,7 @@
     { "id": "linux-arm-search-pwm-fan", "type": "patchwork-search", "server": "https://patchwork.kernel.org", "project": "linux-arm-kernel", "q": "pwm-fan", "row": "Linux device trees pin (RPI_DT_TAG)" },
     { "id": "rpi-firmware-master", "type": "github-commits", "repo": "raspberrypi/firmware", "branch": "master", "row": "Raspberry Pi firmware pin" },
     { "id": "curl-releases", "type": "github-releases", "repo": "curl/curl", "row": "curl image pin" },
-    { "id": "nix-releases", "type": "github-releases", "repo": "NixOS/nix", "row": "nixos/nix image pin" }
+    { "id": "nix-releases", "type": "github-releases", "repo": "NixOS/nix", "row": "nixos/nix image pin" },
+    { "id": "roots-releases", "type": "github-releases", "repo": "vholck/pxe-builds", "match": "^root-", "row": "Debian roots (roots-build): new builds of this repository's own roots, to test and pin (roots-build/README.md, Tested releases)" }
   ]
 }

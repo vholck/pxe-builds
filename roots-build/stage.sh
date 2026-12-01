@@ -9,6 +9,9 @@
 #   ROOT_TAG       version, e.g. 20261201-abc1234; empty: not pinned, nothing
 #                  is done (exit 0)
 #   ROOT_URL_BASE  default https://github.com/vholck/pxe-builds/releases/download
+#   ROOT_ACTIVATE  1 (default): point <name>@current at this version;
+#                  0: stage it only, @current stays (to test a version on
+#                  ro/<name>@<tag> before machines get it)
 #   PUID, PGID     owner of what this script creates outside the root itself
 #                  (ro/, the @current link, marker files); default 500
 # Mount: the NFS data directory (the one that holds ro/) at /out.
@@ -38,6 +41,7 @@ NAME=${ROOT_NAME:-}
 TAG=${ROOT_TAG:-}
 BASE=${ROOT_URL_BASE:-https://github.com/vholck/pxe-builds/releases/download}
 BASE=${BASE%/}
+ACTIVATE=${ROOT_ACTIVATE:-1}
 OUT=/out
 RO=$OUT/ro
 own() { chown -h "${PUID:-500}:${PGID:-500}" "$@"; }
@@ -50,6 +54,7 @@ if [ -z "$TAG" ]; then
 fi
 case "$TAG" in *[!A-Za-z0-9._-]*|.*) die "ROOT_TAG '$TAG': only letters, digits, '.', '_' and '-'" ;; esac
 [ -d "$OUT" ] || die "$OUT is not mounted"
+case "$ACTIVATE" in 0|1) ;; *) die "ROOT_ACTIVATE '$ACTIVATE': 0 or 1" ;; esac
 
 VER=$NAME@$TAG
 DIR=$RO/$VER
@@ -124,6 +129,12 @@ else
   mv "$DIR.partial" "$DIR"
   echo "$want  $FILE" > "$MARK.tmp"; own "$MARK.tmp"; mv -f "$MARK.tmp" "$MARK"
   log "$VER unpacked ($(du -sh "$DIR" | cut -f1)), sha256 $want"
+fi
+
+if [ "$ACTIVATE" = 0 ]; then
+  log "ROOT_ACTIVATE=0: $VER staged, $(basename "$CUR") left at $(readlink "$CUR" 2>/dev/null || echo nothing)"
+  log "done"
+  exit 0
 fi
 
 # Point <name>@current at this version: a new link under a temporary name,

@@ -39,9 +39,25 @@ Builds run on a push to `main` that changes the build scripts, every Monday (Deb
 
 Before a root is published, [check-root.sh](check-root.sh) tests it: kernel and initramfs in `boot/netboot/`; the initramfs holds `nfs`, `nfsv3`, `overlay` and the network drivers (arm64: `genet` for the Pi 4 (the module of the bcmgenet driver), `smsc95xx` and `lan78xx` for the Pi 3, `macb` and `rp1_pci` for the Pi 5 when the kernel has them; amd64: `e1000`, `e1000e`, `r8169`, `igb`, `virtio_net`), a driver built into the kernel counts; empty `/etc/machine-id`, and no `/var/lib/dbus/machine-id`, `/etc/hostname` or `/root/.ssh/authorized_keys`. It runs by hand as well: `sudo sh check-root.sh <root dir> <arch>`.
 
-## Retention
+## Tested releases and retention
 
-The workflow keeps the newest **4** releases of each root and deletes older ones, with their tags. It does not know which version you have pinned: **a pinned version older than the newest four disappears from the releases**. A root that is already staged keeps working (the stage image does not download it again), but a new NFS host or a lost data directory cannot get it any more. Move such a pin to a newer release before it falls out.
+A new build is published as a **prerelease**: built and checked by `check-root.sh`, but not yet booted on hardware. Once a version has booted on the machines it is for, it is turned into a full release (`gh release edit root-<name>-<tag> --prerelease=false --latest=false`). Pin full releases only.
+
+| Kind | Kept per root | Older ones |
+|---|---|---|
+| Prerelease (untested build) | the newest **4** | deleted with their tags at the next build |
+| Full release (tested on hardware) | the newest **3** | deleted with their tags at the next build |
+
+The workflow does not know which version you have pinned. A full release stays available until three newer versions have been tested; **a pin on a prerelease disappears after four newer builds** (weekly builds: about a month). A root that is already staged keeps working (the stage image does not download it again), but a new NFS host or a lost data directory could not get it any more.
+
+To hear about new builds, watch this repository's releases (GitHub: Watch → Custom → Releases) or follow `https://github.com/vholck/pxe-builds/releases.atom`.
+
+### Moving to a new version
+
+1. Stage it without switching machines to it: run the stage image once with `ROOT_TAG=<new tag>` and `ROOT_ACTIVATE=0`. It lands in `ro/<name>@<tag>/`; `<name>@current` stays where it was.
+2. Boot a test machine from `ro/<name>@<tag>` (its own boot entry or kernel command line) on each kind of machine the root is for.
+3. Pin it: set the tag as the stage service's `ROOT_TAG` and run that service again. It finds the version in place and moves `<name>@current`; the NFS server mounts the new version for new clients.
+4. Restart the machines on the shared root, then remove old versions with the NFS server's tool (`nfs-root prune <name>`, [nfs-build/README.md](../nfs-build/README.md)).
 
 ## Stage image
 
@@ -52,6 +68,7 @@ The workflow keeps the newest **4** releases of each root and deletes older ones
 | `ROOT_NAME` | none, required | The root, e.g. `debian-arm64` |
 | `ROOT_TAG` | empty | The version, e.g. `20261201-abc1234`. Empty: the root is not selected; the container logs `not pinned` and exits 0 |
 | `ROOT_URL_BASE` | `https://github.com/vholck/pxe-builds/releases/download` | Where the releases are (a fork or a mirror with the same layout) |
+| `ROOT_ACTIVATE` | `1` | `1`: point `<name>@current` at this version. `0`: stage the version only and leave `<name>@current` as it is, to test it on `ro/<name>@<tag>` first ("Moving to a new version") |
 | `PUID`, `PGID` | `500` | Owner of what the stage creates outside the root itself: `ro/` when it is missing, the `@current` link, the marker files. The root's own files keep the owners in the archive |
 
 | Mount | What |
@@ -63,7 +80,7 @@ What it does, all in `/out/ro/`:
 1. Removes its own leftovers of an interrupted run for this root (`<name>@*.partial`, temporary links).
 2. If `<name>@<tag>/` and its marker `.<name>@<tag>.complete` exist, the version is in place: no download. A `<name>@<tag>/` without the marker was not made by the stage image; it is left alone and the container fails.
 3. Otherwise it downloads `<name>-<tag>.tar.zst.sha256` and the `.info`, checks the free space (at least twice the archive, and the unpacked size plus 10 %; it refuses with a message otherwise), and streams the archive straight into `tar` while `sha256sum` reads the same bytes: the archive is never stored. It unpacks into `<name>@<tag>.partial/` with numeric owners, modes, special files and extended attributes, and renames it to `<name>@<tag>/` only when the checksum matched. Then it writes the marker (it holds the checksum).
-4. Points the symlink `<name>@current` at `<name>@<tag>` (relative target): a new link under a temporary name, renamed over the old one, so the link is never missing.
+4. Unless `ROOT_ACTIVATE=0`: points the symlink `<name>@current` at `<name>@<tag>` (relative target): a new link under a temporary name, renamed over the old one, so the link is never missing.
 
 It never changes or deletes a version directory, and never touches `ro/<name>` itself. Any failure exits non-zero and leaves `<name>@current` as it was. Logs start with `[roots-stage]`. The container needs root inside (to set owners) and Docker's default capabilities (`CHOWN`, `MKNOD`, `SETFCAP`).
 

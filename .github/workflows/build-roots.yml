@@ -5,7 +5,9 @@ name: Build OS roots
 # root-<name>-<tag> with the archive, its checksum, the package list and a
 # build summary as assets. Also builds the roots-stage image that unpacks a
 # pinned root on the NFS server. A root is not pinned here: pins follow a
-# hardware test (by hand for now).
+# hardware test (by hand for now). A release that passed that test is marked
+# as a full release (no longer a prerelease) and is kept by the retention
+# below (roots-build/README.md, "Tested releases").
 
 on:
   push:
@@ -29,8 +31,11 @@ on:
 env:
   REGISTRY: ghcr.io
   STAGE_IMAGE: ghcr.io/vholck/pxe-builds/roots-stage
-  # releases kept per root (newest first); older ones are deleted
+  # prereleases (untested builds) kept per root, newest first; older ones are
+  # deleted
   KEEP_RELEASES: 4
+  # full releases (marked as tested on hardware) kept per root, newest first
+  KEEP_TESTED: 3
 
 concurrency:
   group: build-roots
@@ -194,7 +199,7 @@ jobs:
           {
             echo "Root file system \`$NAME\`, version \`$TAG\`, built from $SHA."
             echo
-            echo "Not pinned until it has been tested on hardware. Stage it with the roots-stage image (\`ROOT_NAME=$NAME\`, \`ROOT_TAG=$TAG\`); see roots-build/README.md."
+            echo "Untested build (prerelease): it becomes a full release once it has passed a test on hardware, and is deleted after $KEEP_RELEASES newer builds unless it does. Stage it with the roots-stage image (\`ROOT_NAME=$NAME\`, \`ROOT_TAG=$TAG\`; \`ROOT_ACTIVATE=0\` to test it before machines get it); see roots-build/README.md."
             echo
             echo '```'
             cat "$base.info"
@@ -218,12 +223,18 @@ jobs:
         if: steps.v.outputs.exists == 'false'
         run: |
           set -eu
-          # Keep the newest KEEP_RELEASES of this root. Pinned tags are not
-          # known here: a pin older than that must be moved to a newer
-          # release (README.md, "Retention").
-          gh release list --limit 1000 --json tagName,createdAt \
-            --jq "[.[] | select(.tagName | test(\"^root-${NAME}-[0-9]{8}-[0-9a-f]+\$\"))] | sort_by(.createdAt) | reverse | .[${KEEP_RELEASES}:] | .[].tagName" \
-            | while read -r t; do
+          # Of this root keep the newest KEEP_RELEASES prereleases (untested
+          # builds) and the newest KEEP_TESTED full releases (tested on
+          # hardware, README.md "Tested releases"); delete the rest with
+          # their tags. Pinned tags are not known here: pin only tested
+          # releases.
+          sel="[.[] | select(.tagName | test(\"^root-${NAME}-[0-9]{8}-[0-9a-f]+\$\"))] | sort_by(.createdAt) | reverse"
+          { gh release list --limit 1000 --json tagName,createdAt,isPrerelease \
+              --jq "$sel | [.[] | select(.isPrerelease)] | .[${KEEP_RELEASES}:] | .[].tagName"
+            gh release list --limit 1000 --json tagName,createdAt,isPrerelease \
+              --jq "$sel | [.[] | select(.isPrerelease | not)] | .[${KEEP_TESTED}:] | .[].tagName"
+          } | while read -r t; do
+                [ -n "$t" ] || continue
                 echo "deleting release $t"
                 gh release delete "$t" --yes --cleanup-tag
               done

@@ -140,9 +140,19 @@ async function githubTags(e) {
   return { value: Object.fromEntries(list.map((t) => [t.name, t.commit.sha.slice(0, 10)])) };
 }
 
+// optional 'match': a regular expression on the tag name; only matching
+// releases are followed (e.g. one kind of release of a repository that
+// publishes several)
 async function githubReleases(e) {
-  const list = await ghApi(`/repos/${e.repo}/releases?per_page=15`);
-  return { value: Object.fromEntries(list.map((r) => [r.tag_name, r.published_at ? r.published_at.slice(0, 10) : 'draft'])) };
+  const list = await ghApi(`/repos/${e.repo}/releases?per_page=${e.match ? 50 : 15}`);
+  const re = e.match ? new RegExp(e.match) : null;
+  return {
+    value: Object.fromEntries(
+      list
+        .filter((r) => !re || re.test(r.tag_name))
+        .map((r) => [r.tag_name, (r.published_at ? r.published_at.slice(0, 10) : 'draft') + (r.prerelease ? ', prerelease' : '')]),
+    ),
+  };
 }
 
 const HANDLERS = {
