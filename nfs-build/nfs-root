@@ -454,7 +454,8 @@ case "$cmd" in
       i=$((i + 1))
       if [ $i -le "$keep" ]; then echo "nfs-root: keeping /ro/$v (one of the $keep newest)"; continue; fi
       if why=$(version_in_use "$v"); then echo "nfs-root: keeping /ro/$v (in use: $why)"; continue; fi
-      if rm -rf "${DATA:?}/ro/$v"; then
+      # .<version>.complete: the marker the roots stage image writes
+      if rm -rf "${DATA:?}/ro/$v" && rm -f "$DATA/ro/.$v.complete"; then
         echo "nfs-root: deleted /ro/$v"
       else
         echo "nfs-root: could not delete all of /ro/$v" >&2
