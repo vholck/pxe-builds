@@ -167,10 +167,15 @@ printf 'nfs\nnfsv3\noverlay\n' >> "$r/etc/initramfs-tools/modules"
 # "most" should carry them already; this makes sure, and check-root.sh tests
 # for the same list. A name the kernel does not have is skipped.
 #   arm64: Pi 3 (smsc95xx, lan78xx), Pi 4 (genet: the bcmgenet driver), Pi 5 (macb behind the
-#          RP1 chip: rp1_pci, its clock and pin drivers, the PCIe host)
+#          RP1 chip: rp1_pci, its clock and pin drivers, the PCIe host, and the
+#          MSI controller of that PCIe link, irq_bcm2712_mip: "most" leaves out
+#          drivers/irqchip, and without it the PCIe host waits out the 10 s
+#          probe timeout, comes up without MSI and rp1_pci fails with "Failed
+#          to allocate MSI-X vectors": no Ethernet, no NFS root; kernel 7.3.4
+#          on a Pi 5 under UEFI, 2026-12-01)
 #   amd64: common PC and VM cards
 case "$ARCH" in
-  arm64) nics="smsc95xx lan78xx genet macb rp1_pci clk_rp1 pinctrl_rp1 pcie_brcmstb" ;;
+  arm64) nics="smsc95xx lan78xx genet macb rp1_pci clk_rp1 pinctrl_rp1 pcie_brcmstb irq_bcm2712_mip" ;;
   *) nics="e1000 e1000e igb r8169 virtio_net virtio_pci" ;;
 esac
 cat > "$r/etc/initramfs-tools/hooks/netboot-nics" <<HOOK

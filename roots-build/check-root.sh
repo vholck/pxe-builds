@@ -26,8 +26,9 @@ ROOT=${ROOT%/}
 case "$ARCH" in
   arm64)
     required="nfs nfsv3 overlay genet smsc95xx lan78xx"
-    # Pi 5 Ethernet: needed when the kernel has the driver at all
-    optional="macb rp1_pci" ;;
+    # Pi 5 Ethernet: needed when the kernel has the driver at all (the MSI
+    # controller of the PCIe link to the RP1 too: rp1_pci fails without it)
+    optional="macb rp1_pci irq_bcm2712_mip" ;;
   amd64)
     required="nfs nfsv3 overlay e1000 e1000e r8169 igb virtio_net"
     optional="" ;;
