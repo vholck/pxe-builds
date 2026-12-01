@@ -180,6 +180,7 @@ Written by the two build scripts; the boot files themselves are unchanged. Under
 | UEFI Pi 4 | `enable_gic=1`, `arm_boost=1`, `disable_commandline_tags=1`, `dtoverlay=upstream-pi4` | Upstream's: the lines of pftf/RPi4's own `config.txt`, taken unchanged |
 | all, both firmwares | `tryboot.txt`, a copy of `config.txt` | After `reboot '0 tryboot'` (Ubuntu's piboot-try after a kernel update, rpi-eeprom) a Pi 4 or Pi 5 reads `tryboot.txt` instead of `config.txt`; without it over the network the Pi 5 asked for it again and again and never booted (2026-11-25) |
 | UEFI Pi 5 | `usb_max_current_enable=1`, `force_turbo=1`, `framebuffer_depth=32` | Upstream's: the lines of the Pi 5 port's own `config.txt`, taken unchanged; `enable_uart=1` is added |
+| UEFI Pi 5 | `dtoverlay=vc4-kms-v3d-pi5` (and the overlay file), with Raspberry Pi's trees (`UEFI_RPI5_DT=firmware`, the default) | The same line, for the same reason, as under U-Boot on the Pi 5: without it Raspberry Pi's kernel has only the firmware's framebuffer (`BCM2708 FB`, nothing in `/sys/class/drm`) and the OS cannot paint the screen; with it `vc4drmfb`, HDMI connected, red and blue right, and the firmware's own menu unchanged (Raspberry Pi OS trixie, kernel 6.18, Pi 5 under UEFI, 2026-12-01). Not added with the upstream trees, for which the overlay is not written |
 
 ## Does it depend on ProxyDHCP?
 

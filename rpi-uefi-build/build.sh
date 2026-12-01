@@ -270,6 +270,15 @@ dtoverlay=vc4-kms-v3d'
       # the line the two pins are left alone.
       config=$(upstream_config "$SRC/config.txt")
       printf '%s\n' "$config" | grep -qx 'enable_uart=1' || config=$(printf '%s\nenable_uart=1' "$config")
+      # vc4-kms-v3d-pi5: as under U-Boot (rpi-uboot-build). Without it
+      # Raspberry Pi's kernel has no KMS display on Raspberry Pi's tree, only
+      # the firmware's framebuffer (BCM2708 FB, no DRM device; Raspberry Pi OS
+      # 6.18 under this firmware, 2026-12-01). Not with the upstream trees
+      # (UEFI_RPI5_DT=upstream): the overlay is written for Raspberry Pi's.
+      if [ "$upstream_dt" = 0 ]; then
+        dtbos="$dtbos vc4-kms-v3d-pi5.dtbo"
+        config=$(printf '%s\ndtoverlay=vc4-kms-v3d-pi5' "$config")
+      fi
       ;;
     *) die "MODEL must be rpi3, rpi4 and/or rpi5 (got '${model}')" ;;
   esac
