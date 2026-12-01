@@ -1,0 +1,262 @@
+name: Build OS roots
+
+# Builds the root file systems for diskless machines (roots-build/) on native
+# runners, checks them, and publishes each as a prerelease
+# root-<name>-<tag> with the archive, its checksum, the package list and a
+# build summary as assets. Also builds the roots-stage image that unpacks a
+# pinned root on the NFS server. A root is not pinned here: pins follow a
+# hardware test (by hand for now).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - roots-build/**
+      - .github/workflows/build-roots.yml
+      # documentation only: no rebuild
+      - '!**.md'
+  schedule:
+    # weekly, Monday early: picks up Debian's point releases and security
+    # updates
+    - cron: '23 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Git ref to build (branch, tag, or full commit SHA). Defaults to the branch selected above.'
+        required: false
+        default: ''
+
+env:
+  REGISTRY: ghcr.io
+  STAGE_IMAGE: ghcr.io/vholck/pxe-builds/roots-stage
+  # releases kept per root (newest first); older ones are deleted
+  KEEP_RELEASES: 4
+
+concurrency:
+  group: build-roots
+  cancel-in-progress: false
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      roots: ${{ steps.what.outputs.roots }}
+      stage: ${{ steps.what.outputs.stage }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          fetch-depth: 0
+
+      - name: What to build
+        id: what
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -eu
+          roots=false; stage=false
+          case "$EVENT" in
+            schedule) roots=true ;;
+            workflow_dispatch) roots=true; stage=true ;;
+            push)
+              if [ -z "$BEFORE" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+                roots=true; stage=true
+              else
+                changed=$(git diff --name-only "$BEFORE" HEAD)
+                echo "$changed"
+                if echo "$changed" | grep -qE '^(roots-build/(get-debian-root|check-root)\.sh|\.github/workflows/build-roots\.yml)$'; then roots=true; fi
+                if echo "$changed" | grep -qE '^(roots-build/(stage\.sh|Dockerfile\.stage)|\.github/workflows/build-roots\.yml)$'; then stage=true; fi
+              fi ;;
+          esac
+          echo "roots=$roots stage=$stage"
+          echo "roots=$roots" >> "$GITHUB_OUTPUT"
+          echo "stage=$stage" >> "$GITHUB_OUTPUT"
+
+  build-root:
+    needs: changes
+    if: needs.changes.outputs.roots == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        root: [debian]
+        arch: [arm64, amd64]
+        include:
+          # native runners, no emulation
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            # Debian 13's own kernel does not run on a Pi 3 and has no Pi 5
+            # Ethernet driver (get-debian-root.sh)
+            kernel: backports
+          - arch: amd64
+            runner: ubuntu-24.04
+            kernel: suite
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: write
+
+    env:
+      NAME: ${{ matrix.root }}-${{ matrix.arch }}
+      ARCH: ${{ matrix.arch }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - name: Version
+        id: v
+        run: |
+          set -eu
+          sha=$(git rev-parse HEAD)
+          tag="$(date -u +%Y%m%d)-$(git rev-parse --short=7 HEAD)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          # one release per root, day and commit: a second run on the same
+          # day and commit (a dispatch after a push) publishes nothing new
+          if gh release view "root-$NAME-$tag" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::release root-$NAME-$tag exists already; nothing built"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build the root
+        if: steps.v.outputs.exists == 'false'
+        env:
+          KERNEL: ${{ matrix.kernel }}
+          SHA: ${{ steps.v.outputs.sha }}
+        run: |
+          set -eu
+          case "${{ matrix.root }}" in
+            debian)
+              sudo env DEBIAN_ARCH="$ARCH" DEBIAN_KERNEL="$KERNEL" \
+                GITHUB_SHA="$SHA" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_SERVER_URL="$GITHUB_SERVER_URL" \
+                sh roots-build/get-debian-root.sh "$RUNNER_TEMP/root" ;;
+            *) echo "no build for root ${{ matrix.root }}" >&2; exit 1 ;;
+          esac
+
+      - name: Check the root
+        if: steps.v.outputs.exists == 'false'
+        run: |
+          set -eu
+          # lsinitramfs on the runner (Debian's initramfs is zstd-compressed)
+          sudo apt-get -q update >/dev/null
+          sudo apt-get -q -y --no-install-recommends install initramfs-tools-core zstd >/dev/null
+          sudo sh roots-build/check-root.sh "$RUNNER_TEMP/root" "$ARCH" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Pack
+        if: steps.v.outputs.exists == 'false'
+        env:
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          base="$NAME-$TAG"
+          # -19: about 2 minutes for a 0.7 GB root on a 4-core runner
+          sudo tar --numeric-owner --xattrs --xattrs-include='*' -C root -cf - . \
+            | zstd -19 -T0 -q -o "$base.tar.zst"
+          sha256sum "$base.tar.zst" > "$base.tar.zst.sha256"
+          cp root.packages "$base.packages"
+          {
+            echo "NAME=$NAME"
+            echo "TAG=$TAG"
+            grep -v '^#' root/etc/pxe-root-build
+            echo "ARCHIVE_BYTES=$(stat -c %s "$base.tar.zst")"
+            # disk use of the unpacked root (1 KiB blocks), for the stage
+            # image's free-space check
+            echo "UNPACKED_BYTES=$(( $(sudo du -sxk root | cut -f1) * 1024 ))"
+            echo "SHA256=$(cut -d' ' -f1 "$base.tar.zst.sha256")"
+          } > "$base.info"
+          cat "$base.info" | tee -a "$GITHUB_STEP_SUMMARY"
+          ls -l "$base".*
+
+      - name: Publish the release
+        if: steps.v.outputs.exists == 'false'
+        env:
+          TAG: ${{ steps.v.outputs.tag }}
+          SHA: ${{ steps.v.outputs.sha }}
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP"
+          base="$NAME-$TAG"
+          {
+            echo "Root file system \`$NAME\`, version \`$TAG\`, built from $SHA."
+            echo
+            echo "Not pinned until it has been tested on hardware. Stage it with the roots-stage image (\`ROOT_NAME=$NAME\`, \`ROOT_TAG=$TAG\`); see roots-build/README.md."
+            echo
+            echo '```'
+            cat "$base.info"
+            echo '```'
+          } > notes.md
+          gh release create "root-$base" --target "$SHA" --prerelease --latest=false \
+            --title "root $NAME $TAG" --notes-file notes.md \
+            "$base.tar.zst" "$base.tar.zst.sha256" "$base.packages" "$base.info"
+
+      # Pin (after a hardware test, by hand for now). When it is automated:
+      # - name: Pin the root in the stacks repository
+      #   if: github.event_name != 'workflow_dispatch' || inputs.ref == ''
+      #   uses: ./.github/actions/pin-in-stacks
+      #   with:
+      #     key: ROOT_DEBIAN_ARM64_TAG   # ROOT_DEBIAN_AMD64_TAG for amd64
+      #     value: "${{ steps.v.outputs.tag }}"
+      #     message: "chore(pxe): pin root ${{ matrix.root }}-${{ matrix.arch }} to ${{ steps.v.outputs.tag }}"
+      #     ssh-key: ${{ secrets.STACKS_DEPLOY_KEY }}
+
+      - name: Delete old releases
+        if: steps.v.outputs.exists == 'false'
+        run: |
+          set -eu
+          # Keep the newest KEEP_RELEASES of this root. Pinned tags are not
+          # known here: a pin older than that must be moved to a newer
+          # release (README.md, "Retention").
+          gh release list --limit 1000 --json tagName,createdAt \
+            --jq "[.[] | select(.tagName | test(\"^root-${NAME}-[0-9]{8}-[0-9a-f]+\$\"))] | sort_by(.createdAt) | reverse | .[${KEEP_RELEASES}:] | .[].tagName" \
+            | while read -r t; do
+                echo "deleting release $t"
+                gh release delete "$t" --yes --cleanup-tag
+              done
+
+  stage-image:
+    needs: changes
+    if: needs.changes.outputs.stage == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - name: Resolve SHA
+        id: sha
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push the stage image
+        env:
+          SHA: ${{ steps.sha.outputs.sha }}
+          TAG_LATEST: ${{ github.event_name == 'push' || inputs.ref == '' }}
+        run: |
+          set -eu
+          docker build -f roots-build/Dockerfile.stage -t "${STAGE_IMAGE}:${SHA}" roots-build
+          docker push "${STAGE_IMAGE}:${SHA}"
+          if [ "${TAG_LATEST}" = "true" ]; then
+            docker tag "${STAGE_IMAGE}:${SHA}" "${STAGE_IMAGE}:latest"
+            docker push "${STAGE_IMAGE}:latest"
+          fi
+
+      # Pin of the stage image (key ROOTS_STAGE_IMAGE_TAG) goes here together
+      # with the root pins above, when those are automated.

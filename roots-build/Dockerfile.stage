@@ -1,0 +1,24 @@
+# Small generic stage image for the root file systems built by
+# .github/workflows/build-roots.yml: downloads one pinned root from the
+# release assets and unpacks it into the NFS server's ro/ directory
+# (stage.sh, README.md). Built in CI by the same workflow; by hand:
+#   docker build -f roots-build/Dockerfile.stage -t local/roots-stage roots-build
+FROM alpine:3.24
+
+# GNU tar (busybox tar has no extended attributes, so file capabilities would
+# be lost), zstd, curl
+RUN apk add --no-cache curl zstd tar \
+ && tar --version | grep -q 'GNU tar'
+
+# stage.sh replaces the <name>@current symlink with "mv -T -f <new link>
+# <name>@current". Make sure this mv renames the link itself (atomic, the old
+# target untouched) rather than moving the new link into the old target.
+RUN set -eu; d=$(mktemp -d); cd "$d"; mkdir a b; ln -s a cur; ln -s b new; \
+    mv -T -f new cur; \
+    [ "$(readlink cur)" = b ] && [ -z "$(ls -A a)" ] && [ ! -e new ] && [ ! -L new ] \
+      || { echo "mv -T does not replace a symlink to a directory" >&2; exit 1; }; \
+    cd /; rm -rf "$d"
+
+COPY stage.sh /stage.sh
+
+ENTRYPOINT ["/bin/sh", "/stage.sh"]

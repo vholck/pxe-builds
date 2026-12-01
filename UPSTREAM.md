@@ -56,6 +56,7 @@ What is per individual board is decided at run time, not at build time:
 | [tgt](https://github.com/fujita/tgt) (image built here) | not pinned: Debian trixie's package when the image is built (1.0.85-1.3 on 2026-11-24); the image prints its version at start | [iscsi-build/Dockerfile](iscsi-build/Dockerfile) |
 | [Samba](https://www.samba.org/) (image built here) | not pinned: Debian trixie's package when the image is built (4.22.11 on 2026-11-28); the image prints its version at start | [smb-build/Dockerfile](smb-build/Dockerfile) |
 | [Debian cloud image](https://cloud.debian.org/images/cloud/) (`debian-13-generic-amd64`, base of the iSCSI example disk) | not pinned: `trixie/latest` when [get-debian-iscsi-disk.sh](iscsi-build/get-debian-iscsi-disk.sh) runs, checked against the `SHA512SUMS` next to it (Debian publishes no signature for it) | [iscsi-build/get-debian-iscsi-disk.sh](iscsi-build/get-debian-iscsi-disk.sh) |
+| [Debian](https://www.debian.org/) archive (the root file systems `debian-arm64`, `debian-amd64`) | not pinned: `deb.debian.org` as it is on the day of the build (weekly, and on every change to the build script); each release records its package list (`<name>-<tag>.packages`) and the pin is the release tag `<YYYYMMDD>-<commit>`. arm64 takes the kernel from `trixie-backports`, amd64 trixie's own (see "Debian roots (roots-build)") | [roots-build/get-debian-root.sh](roots-build/get-debian-root.sh), [build-roots.yml](.github/workflows/build-roots.yml) |
 | [netboot.xyz](https://netboot.xyz) | not pinned: the menu is loaded from `boot.netboot.xyz` at boot | [netbootxyz.ipxe](ipxe-build/tftp/ipxe/netbootxyz.ipxe) |
 
 ## iPXE (ipxe-build)
@@ -232,6 +233,20 @@ No patches; Debian's package, `smbd` only. `smb.conf` is written by [start.sh](s
 | iPXE reports netboot.xyz's current release number as its own version before loading the menu | Otherwise the menu replaces a "foreign" iPXE with its own x86 binary: on arm64 that fails, on x86 it throws this build away | Config file, [netbootxyz.ipxe](ipxe-build/tftp/ipxe/netbootxyz.ipxe) |
 | A failed or ended menu is retried, then iPXE leaves with a failure status | A client that boots nothing must start over by itself | Config file, [boot.ipxe](ipxe-build/tftp/ipxe/boot.ipxe) |
 | `custom_url` set to the TFTP server's `ipxe/custom/` before the menu loads | Puts the Fedora CoreOS menu of the `coreos` image into the netboot.xyz main menu as "Custom URL Menu"; netboot.xyz chains `${custom_url}/custom.ipxe` without a signature check | Config file, [netbootxyz.ipxe](ipxe-build/tftp/ipxe/netbootxyz.ipxe); menu in [custom.ipxe](coreos-build/tftp/ipxe/custom/custom.ipxe) |
+
+## Debian roots (roots-build)
+
+Debian 13 installed with debootstrap from Debian's archive, unmodified packages; no patches. What [get-debian-root.sh](roots-build/get-debian-root.sh) sets differently from a plain installation:
+
+| What differs | Why | How |
+|---|---|---|
+| arm64: the kernel from `trixie-backports` (7.x) instead of trixie's 6.12; only the kernel, and `apt upgrade` in the root keeps following backports | With 6.12 a Pi 3 stopped about 5 s into its boot with current Pi firmware (serial output garbled, no network, `raspberrypi-clk: Unknown clock id: 16` before it; cause not looked into); 6.12 also has no driver for the Pi 5's Ethernet. With 7.3 from backports a Pi 3 runs. amd64 keeps trixie's kernel | `DEBIAN_KERNEL=backports` in [build-roots.yml](.github/workflows/build-roots.yml) |
+| initramfs with `MODULES=most`, `nfs`, `nfsv3`, `overlay`, and a hook that adds the network drivers of the target machines | Debian's default `dep` looks for the root's block device and finds none on NFS; the drivers must be in the initramfs on every machine the root is for (arm64: Pi 3, 4, 5; amd64: common PC and VM cards). [check-root.sh](roots-build/check-root.sh) fails the build when one is missing | Build script |
+| `boot/netboot/vmlinuz`, `initrd.img`: the newest kernel under fixed names, kept current by kernel and initramfs hooks | A boot script loads them over NFS by a fixed path | Build script |
+| systemd-networkd with `KeepConfiguration=yes` and `ClientIdentifier=mac`; `systemd-network-generator` masked; `wait-online --any` | The root is on the network: the address the initramfs set must never be dropped, and the lease renewed under the identity the boot loader used; the generator would give the `ip=` address to every other interface too | Build script |
+| No SSH key, no root password, empty `/etc/machine-id`, no D-Bus machine ID, no `/etc/hostname` | One published root for everyone and for many machines at once: personal settings come at boot (systemd credential `ssh.authorized_keys.root`), every machine makes its own ID and takes its name from the kernel command line | Build script; checked by `check-root.sh` |
+| `overlayroot` and `busybox` installed | `overlayroot=tmpfs` lays a RAM layer over the shared read-only root; its initramfs script needs busybox's tools | Build script |
+| arm64: `firmware-brcm80211` (non-free-firmware) | The Pis' Wi-Fi chips need it; without it there is no `wlan0` | Build script |
 
 ## Fedora CoreOS (coreos-stage)
 

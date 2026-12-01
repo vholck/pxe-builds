@@ -1,0 +1,125 @@
+# roots-build
+
+Ready-made root file systems for diskless machines that mount their root over NFS: built in CI from the scripts here, versioned, and published as release assets of this repository. A small stage image puts a chosen version into an NFS server's read-only directory.
+
+| Root | Architecture | Kernel | For |
+|---|---|---|---|
+| `debian-arm64` | arm64 | Debian 13 (trixie) with the kernel from `trixie-backports` | Raspberry Pi 3, 4 and 5 on the upstream device tree, other arm64 machines |
+| `debian-amd64` | amd64 | Debian 13 (trixie) with its own kernel | x86-64 PCs (BIOS and UEFI) and VMs |
+
+The Pi needs the backports kernel: Debian 13's own 6.12 stops early in its boot on a Pi 3 with current Pi firmware and has no driver for the Pi 5's Ethernet.
+
+## What is in a root
+
+Built by [get-debian-root.sh](get-debian-root.sh) with debootstrap from Debian's archive as it is on the day of the build (packages checked against Debian's archive key). Its header lists everything it does; in short:
+
+- Debian's kernel and an initramfs that mounts an NFS root on any machine: all drivers (`MODULES=most`), the NFS client, overlay, and the network drivers of every machine the root is for.
+- `boot/netboot/vmlinuz` and `boot/netboot/initrd.img`: the newest kernel and initramfs under fixed names (`boot/netboot/version` holds the version), kept current by a hook at every kernel update. A boot script loads them from there over NFS.
+- systemd-networkd keeps the address the initramfs set (the boot loader's lease, passed as `ip=` on the kernel command line) and renews that lease by DHCP, with the MAC address as client identity.
+- `overlayroot`: with `overlayroot=tmpfs` on the kernel command line, a RAM layer goes over the read-only root (shared mode).
+- SSH server on. **No SSH key and no password**: these are handed in at boot (below).
+- An empty machine ID and no `/etc/hostname`, so every machine on a shared root gets its own ID and its name from the kernel command line.
+- arm64: the Raspberry Pi Wi-Fi firmware (`firmware-brcm80211`).
+- `/etc/pxe-root-build`: suite, architecture, kernel source and version, build date (UTC) and the source commit.
+
+## Release assets and tags
+
+Each build of a root is a prerelease `root-<name>-<tag>`, with the tag `<YYYYMMDD>-<commit>` (build date in UTC, seven-digit commit of this repository), for example `root-debian-arm64-20261201-abc1234`. Its assets:
+
+| Asset | Content |
+|---|---|
+| `<name>-<tag>.tar.zst` | The root: a tar archive with numeric owners, modes, special files and extended attributes (file capabilities), zstd-compressed |
+| `<name>-<tag>.tar.zst.sha256` | Its SHA-256, in `sha256sum` format |
+| `<name>-<tag>.packages` | The installed packages and versions (`dpkg-query -W`) |
+| `<name>-<tag>.info` | `KEY=value` lines: name, tag, the contents of `/etc/pxe-root-build`, `ARCHIVE_BYTES`, `UNPACKED_BYTES` (disk use of the unpacked root), `SHA256` |
+
+Download URL: `https://github.com/vholck/pxe-builds/releases/download/root-<name>-<tag>/<asset>`.
+
+Builds run on a push to `main` that changes the build scripts, every Monday (Debian point releases and security updates), and by hand ([build-roots.yml](../.github/workflows/build-roots.yml), with an optional `ref`). Native runners: arm64 roots on arm64, amd64 roots on x86. A second run on the same day and commit publishes nothing new.
+
+Before a root is published, [check-root.sh](check-root.sh) tests it: kernel and initramfs in `boot/netboot/`; the initramfs holds `nfs`, `nfsv3`, `overlay` and the network drivers (arm64: `bcmgenet` for the Pi 4, `smsc95xx` and `lan78xx` for the Pi 3, `macb` and `rp1_pci` for the Pi 5 when the kernel has them; amd64: `e1000`, `e1000e`, `r8169`, `igb`, `virtio_net`), a driver built into the kernel counts; empty `/etc/machine-id`, and no `/var/lib/dbus/machine-id`, `/etc/hostname` or `/root/.ssh/authorized_keys`. It runs by hand as well: `sudo sh check-root.sh <root dir> <arch>`.
+
+## Retention
+
+The workflow keeps the newest **4** releases of each root and deletes older ones, with their tags. It does not know which version you have pinned: **a pinned version older than the newest four disappears from the releases**. A root that is already staged keeps working (the stage image does not download it again), but a new NFS host or a lost data directory cannot get it any more. Move such a pin to a newer release before it falls out.
+
+## Stage image
+
+`ghcr.io/vholck/pxe-builds/roots-stage` (tags: the commit SHA and `latest`), from [Dockerfile.stage](Dockerfile.stage) and [stage.sh](stage.sh): Alpine with curl, zstd and GNU tar. One image for every root; run it once per root as a one-shot service.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ROOT_NAME` | none, required | The root, e.g. `debian-arm64` |
+| `ROOT_TAG` | empty | The version, e.g. `20261201-abc1234`. Empty: the root is not selected; the container logs `not pinned` and exits 0 |
+| `ROOT_URL_BASE` | `https://github.com/vholck/pxe-builds/releases/download` | Where the releases are (a fork or a mirror with the same layout) |
+| `PUID`, `PGID` | `500` | Owner of what the stage creates outside the root itself: `ro/` when it is missing, the `@current` link, the marker files. The root's own files keep the owners in the archive |
+
+| Mount | What |
+|---|---|
+| `/out` | The NFS server's data directory, the one that holds `ro/` (in the [nfs image](../nfs-build/README.md), the directory mounted at `/srv/nfs`) |
+
+What it does, all in `/out/ro/`:
+
+1. Removes its own leftovers of an interrupted run for this root (`<name>@*.partial`, temporary links).
+2. If `<name>@<tag>/` and its marker `.<name>@<tag>.complete` exist, the version is in place: no download. A `<name>@<tag>/` without the marker was not made by the stage image; it is left alone and the container fails.
+3. Otherwise it downloads `<name>-<tag>.tar.zst.sha256` and the `.info`, checks the free space (at least twice the archive, and the unpacked size plus 10 %; it refuses with a message otherwise), and streams the archive straight into `tar` while `sha256sum` reads the same bytes: the archive is never stored. It unpacks into `<name>@<tag>.partial/` with numeric owners, modes, special files and extended attributes, and renames it to `<name>@<tag>/` only when the checksum matched. Then it writes the marker (it holds the checksum).
+4. Points the symlink `<name>@current` at `<name>@<tag>` (relative target): a new link under a temporary name, renamed over the old one, so the link is never missing.
+
+It never changes or deletes a version directory, and never touches `ro/<name>` itself. Any failure exits non-zero and leaves `<name>@current` as it was. Logs start with `[roots-stage]`. The container needs root inside (to set owners) and Docker's default capabilities (`CHOWN`, `MKNOD`, `SETFCAP`).
+
+Example service (Docker Compose):
+
+```yaml
+  roots-debian-arm64:
+    image: ghcr.io/vholck/pxe-builds/roots-stage:latest
+    restart: "no"
+    environment:
+      ROOT_NAME: debian-arm64
+      ROOT_TAG: ${ROOT_DEBIAN_ARM64_TAG:-}
+      PUID: "500"
+      PGID: "500"
+    volumes:
+      - ./nfs:/out
+```
+
+### The `@current` contract
+
+```
+ro/debian-arm64@20261124-1111111/     an older version, still used by some machines
+ro/debian-arm64@20261201-abc1234/     the version just staged
+ro/debian-arm64@current -> debian-arm64@20261201-abc1234
+ro/debian-arm64/                      empty directory: the NFS server mounts the target of @current here
+```
+
+Clients always mount `ro/<name>`. The NFS server mounts the target of `<name>@current` on `ro/<name>`, and mounts a new target on top when the link changes: new clients get the new version, mounted clients keep reading the old one without stale file handles (a symlink alone does not work: the NFSv3 mount protocol does not follow it). Per-machine copies and layered roots are made from a version directory, never from `ro/<name>`, and stay on it until they are moved to a newer one. Old versions are deleted by the NFS server's tool once nothing uses them, not by the stage image. See [nfs-build/README.md](../nfs-build/README.md).
+
+## Personal settings at boot
+
+The published roots hold no key and no password; the boot script hands them in.
+
+- **SSH key**: the systemd credential `ssh.authorized_keys.root` on the kernel command line. systemd 252 and later (Debian 13 has 257) writes it to root's `authorized_keys` when that file is missing:
+
+  ```
+  systemd.set_credential=ssh.authorized_keys.root:ssh-ed25519 AAAA... me@host
+  ```
+
+- **Console login**: off. Root has no password, so the login prompt on the display and the serial console admits no one. A password hash on the kernel command line would be readable by every local user (`/proc/cmdline`); if you need a console password, build your own root with `ROOT_PASSWORD_HASH` (below).
+
+## Building a root by hand
+
+On any Linux host with Docker, as root (the root's files must belong to root):
+
+```sh
+sudo DEBIAN_ARCH=arm64 DEBIAN_KERNEL=backports sh get-debian-root.sh /srv/nfs/ro/debian-arm64-mine
+sudo DEBIAN_ARCH=amd64 sh get-debian-root.sh /srv/nfs/ro/debian-amd64-mine
+```
+
+It creates exactly the directory given (it must not exist; it is built in `<dir>.partial` and renamed) and writes the package list to `<dir>.packages` next to it.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DEBIAN_SUITE` | `trixie` | Debian release |
+| `DEBIAN_ARCH` | `amd64` | `amd64` or `arm64`. Another architecture than the host's is installed under QEMU (registered for the duration of the script with `tonistiigi/binfmt`), much slower |
+| `DEBIAN_KERNEL` | `suite` | `backports`: the kernel from `<suite>-backports` (needed on a Raspberry Pi) |
+| `ROOT_PASSWORD_HASH` | empty | A hash from `openssl passwd -6`: root gets this password for the console login. SSH stays key-only |
+| `SSH_KEY_FILE` | empty | A public key file written to `/root/.ssh/authorized_keys`. For a root of your own; a root with a key fails `check-root.sh` |

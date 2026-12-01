@@ -64,6 +64,7 @@
     { "id": "matchbox-releases", "type": "github-releases", "repo": "poseidon/matchbox", "row": "Other: Matchbox main build" },
     { "id": "ganesha-nofile", "type": "github-search", "q": "repo:nfs-ganesha/nfs-ganesha repo:nfs-ganesha/ntirpc RLIMIT_NOFILE OR nofile OR \"hook failed\"", "row": "Other: nfs-ganesha open-file limit" },
     { "id": "ganesha-udp", "type": "github-search", "q": "repo:nfs-ganesha/nfs-ganesha repo:nfs-ganesha/ntirpc svc_dg_rendezvous OR \"Bad message sa_family\"", "row": "Other: nfs-ganesha UDP off" },
+    { "id": "debian-root-rpi3-clk", "type": "github-search", "q": "\"Unknown clock id\" raspberrypi-clk", "row": "Other: Debian roots backports kernel" },
     { "id": "libreelec-kernel-ipconfig", "type": "github-search", "q": "repo:LibreELEC/LibreELEC.tv kernel_ipconfig OR udhcpc OR \"dhcp lease\" OR \"nfs dhcp\"", "row": "Other: LibreELEC DHCP renewal" },
     { "id": "libreelec-connman-ipconfig", "type": "github-file", "repo": "LibreELEC/LibreELEC.tv", "path": "packages/network/connman/system.d/connman.service", "pattern": "ConditionPathExists=!/dev/\\.kernel_ipconfig", "while_matching": "connman still does not start after ip=: our netboot-dhcp-renew service is still needed", "row": "Other: LibreELEC DHCP renewal" },
     { "id": "pftf-releases", "type": "github-releases", "repo": "pftf/RPi4", "row": "EDK2 Pi 3/4 pin" },
