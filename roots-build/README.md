@@ -41,7 +41,7 @@ Before a root is published, [check-root.sh](check-root.sh) tests it: kernel and 
 
 ## Tested releases and retention
 
-A new build is published as a **prerelease**: built and checked by `check-root.sh`, but not yet booted on hardware. Once a version has booted on the machines it is for, it is turned into a full release (`gh release edit root-<name>-<tag> --prerelease=false --latest=false`). Pin full releases only.
+A new build is published as a **prerelease**: built and checked by `check-root.sh`, but not yet booted on hardware. Once a version has booted on the machines it is for, it is turned into a full release (`gh release edit root-<name>-<tag> --prerelease=false --latest=false`). GitHub may still move the "Latest" mark to it (seen 2026-12-01 despite `--latest=false`); check `gh api repos/<owner>/<repo>/releases/latest --jq .tag_name` afterwards and give the mark back with `gh release edit <tag> --latest`. Pin full releases only.
 
 | Kind | Kept per root | Older ones |
 |---|---|---|
