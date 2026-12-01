@@ -6,6 +6,8 @@
 #   /ro  read-only: shared roots and the clean copies nfs-root resets from
 # A layered root (nfs-root create --layered) appears under /rw too: the clean
 # root from /ro plus the machine's changes, kept in /srv/nfs/layers.
+# A versioned clean root (/ro/<name>@<version>, link /ro/<name>@current) is
+# served at /ro/<name> by a bind mount of its current version.
 # Clients mount <server>:/rw/<name> or :/ro/<name>, with NFSv4.2 or NFSv3.
 # LAN_SUBNET (or NFS_CLIENTS) must be set: who may mount.
 set -eu
@@ -100,6 +102,12 @@ LOG {
 %include "/etc/ganesha/layers.conf"
 EOF
 
+# Versioned clean roots (/ro/<name>@<version> and the link /ro/<name>@current):
+# mount the current version on /ro/<name>. Before the layered roots: a
+# hand-made /ro/<name> that a versioned one replaces is renamed first, and
+# layered roots on it follow the rename.
+nfs-root mount-current || echo "[nfs] mount-current failed; versioned roots may be missing" >&2
+
 # Layered roots are overlay mounts that live in this container: mount them
 # again at every start and write their exports.
 nfs-root mount-layers
@@ -156,6 +164,8 @@ while kill -0 "$pid" 2>/dev/null; do
   sleeper=$!
   wait "$sleeper" || true
   sleeper=
+  # A new version of a versioned clean root (its @current link changed)
+  nfs-root mount-current || true
   if ! tail -n +3 /proc/net/dev | grep -qv '^ *lo:'; then
     echo "[nfs] shared network gone (its container restarted); restarting to rejoin it"
     trap '' TERM INT

@@ -22,6 +22,23 @@
 #                          /etc/nfs-root.keep, or by default /home, /root,
 #                          /var/log, hostname, hosts, machine ID, SSH host
 #                          keys. Copies stay copies, layered roots layered
+#   versions               the versioned clean roots: current version, the
+#                          others, and which layered roots use which
+#   prune <clean> [<keep>] delete old versions of a versioned clean root:
+#                          keeps the current one, the <keep> newest others
+#                          (default 1), every version a layered root uses or
+#                          that is still mounted, and every version the
+#                          server has files open in
+#
+# Versioned clean roots: /ro/<clean>@<version> directories that never change,
+# and a symlink /ro/<clean>@current naming the current one (written by the
+# roots stage image, or by hand). This tool mounts the current version on
+# /ro/<clean> (mount-current, run by start.sh at start and every 10 s), so
+# machines mount /ro/<clean> and get the newest version at their next boot,
+# while machines still running on an older one keep it (the server's file
+# handles point to files, not names). <clean> in create, reset and rebase
+# means its current version; a layered root records the version it was made
+# on, so its lower layer never changes.
 #
 # A copy gets its own identity: /etc/hostname = <name> (if the clean root has
 # /etc), an empty /etc/machine-id (systemd makes a new one at the first
@@ -66,6 +83,27 @@ identity() {
   if ls "$r"/etc/ssh/ssh_host_*_key >/dev/null 2>&1; then
     rm -f "$r"/etc/ssh/ssh_host_*_key "$r"/etc/ssh/ssh_host_*_key.pub
     ssh-keygen -q -A -f "$r"
+  fi
+}
+
+# A clean root may also be named with its version: <clean>@<version>
+check_clean() {
+  case "$1" in
+    ''|.*|*/*|*@current) die "invalid clean root '$1'" ;;
+  esac
+  printf '%s' "$1" | grep -Eq '^[A-Za-z0-9._-]+(@[A-Za-z0-9._-]+)?$' || die "invalid clean root '$1' (letters, digits, . _ - and one @ only)"
+}
+
+# The directory a clean root name stands for: the current version of a
+# versioned clean root, else the name itself.
+resolve_clean() {
+  if [ -L "$DATA/ro/$1@current" ]; then
+    v=$(readlink "$DATA/ro/$1@current")
+    case "$v" in "$1"@*) ;; *) die "/ro/$1@current points to '$v', not to a version of $1" ;; esac
+    [ -d "$DATA/ro/$v" ] || die "/ro/$1@current points to the missing /ro/$v"
+    echo "$v"
+  else
+    echo "$1"
   fi
 }
 
@@ -123,8 +161,8 @@ next_export_id() {
 }
 
 layer_root() {
-  clean=$1 name=$2
-  check_name "$clean"; check_name "$name"
+  check_clean "$1"; check_name "$2"
+  clean=$(resolve_clean "$1") name=$2
   [ -d "$DATA/ro/$clean" ] || die "no clean root $DATA/ro/$clean"
   [ -e "$DATA/rw/$name" ] && die "$DATA/rw/$name exists"
   [ -e "$LAYERS/$name" ] && die "$LAYERS/$name exists"
@@ -142,8 +180,8 @@ layer_root() {
 }
 
 copy_root() {
-  clean=$1 name=$2
-  check_name "$clean"; check_name "$name"
+  check_clean "$1"; check_name "$2"
+  clean=$(resolve_clean "$1") name=$2
   src=$DATA/ro/$clean dst=$DATA/rw/$name
   [ -d "$src" ] || die "no clean root $src"
   [ -e "$dst" ] && die "$dst exists"
@@ -205,7 +243,7 @@ keep_list() {
 # The kept paths are copied aside to $DATA/.rebase/<name> first; that copy is
 # left in place if anything fails, and removed when the new root is ready.
 rebase_root() {
-  clean=$1 name=$2
+  clean=$(resolve_clean "$1") name=$2
   check_name "$name"
   src=$DATA/rw/$name
   [ -d "$src" ] || die "no machine root $src"
@@ -253,14 +291,108 @@ rebase_root() {
   echo "nfs-root: /rw/$name now on /ro/$clean, $kept kept path(s)"
 }
 
+# The device and inode of a directory, to tell which tree is mounted where
+dev_ino() { stat -L -c '%d:%i' "$1"; }
+
+# A hand-made clean root at /ro/<clean> when /ro/<clean>@current appears:
+# rename it to a version of its own, /ro/<clean>@local-<date>. A rename keeps
+# the inodes, so machines running on it keep their root; layered roots on it
+# are pointed at the new name (their mounted overlay is not affected).
+migrate_plain() {
+  # Own variable names: a shell function shares its caller's variables
+  mp_n=$1
+  mp_v="$mp_n@local-$(date +%Y%m%d%H%M%S)"
+  mv "$DATA/ro/$mp_n" "$DATA/ro/$mp_v"
+  for mp_b in "$LAYERS"/*/base; do
+    [ -f "$mp_b" ] || continue
+    if [ "$(cat "$mp_b")" = "$mp_n" ]; then echo "$mp_v" > "$mp_b"; fi
+  done
+  echo "nfs-root: /ro/$mp_n was a clean root of its own; kept as /ro/$mp_v (machines on it keep running; delete it with prune when no longer used)"
+}
+
+# Mount the current version of each versioned clean root on /ro/<clean>.
+# A new version is mounted over the old one, so there is no moment without a
+# root at /ro/<clean>; the mounts below are dropped at the next start.
+mount_current() {
+  for c in "$DATA/ro"/*@current; do
+    [ -L "$c" ] || continue
+    n=${c##*/}; n=${n%@current}
+    case "$n" in ''|*@*) continue ;; esac
+    v=$(readlink "$c")
+    case "$v" in
+      "$n"@*/*|*/*) echo "nfs-root: $c: target '$v' is not a version of $n; ignored" >&2; continue ;;
+      "$n"@*) ;;
+      *) echo "nfs-root: $c: target '$v' is not a version of $n; ignored" >&2; continue ;;
+    esac
+    if [ ! -d "$DATA/ro/$v" ]; then
+      echo "nfs-root: $c points to the missing /ro/$v; /ro/$n unchanged" >&2
+      continue
+    fi
+    t=$DATA/ro/$n
+    if [ -L "$t" ] || { [ -e "$t" ] && [ ! -d "$t" ]; }; then
+      echo "nfs-root: /ro/$n is not a directory; not mounting /ro/$v there" >&2
+      continue
+    fi
+    if [ -d "$t" ] && ! mountpoint -q "$t" && [ -n "$(ls -A "$t")" ]; then
+      migrate_plain "$n"
+    fi
+    mkdir -p "$t"
+    [ "$(dev_ino "$t")" = "$(dev_ino "$DATA/ro/$v")" ] && continue
+    mount --bind "$DATA/ro/$v" "$t"
+    echo "nfs-root: /ro/$n is now /ro/$v"
+  done
+}
+
+# Versions of a clean root, newest first (by the directory's change time)
+versions_of() {
+  for d in "$DATA/ro/$1"@*; do
+    [ -d "$d" ] && [ ! -L "$d" ] || continue
+    case "$d" in *.partial) continue ;; esac
+    printf '%s %s\n' "$(stat -c %Y "$d")" "${d##*/}"
+  done | sort -rn | cut -d' ' -f2
+}
+
+# Is a version in use: a layered root's base, still mounted on /ro/<clean>
+# (an earlier current version stays mounted below the newer one until the
+# next start; its directory cannot be deleted before), or files of it open
+# in the server
+version_in_use() {
+  for b in "$LAYERS"/*/base; do
+    [ -f "$b" ] || continue
+    vu_l=${b%/base}
+    [ "$(cat "$b")" = "$1" ] && { echo "layered root ${vu_l##*/}"; return 0; }
+  done
+  # (the current version is the top mount there, not one below)
+  if [ "$(readlink "$DATA/ro/${1%%@*}@current" 2>/dev/null)" != "$1" ] &&
+    awk -v v="/ro/$1" -v m="$DATA/ro/${1%%@*}" \
+      '$5 == m && substr($4, length($4) - length(v) + 1) == v { f = 1 } END { exit !f }' /proc/self/mountinfo; then
+    echo "mounted below the current version until the nfs service restarts"; return 0
+  fi
+  pid=$(pidof ganesha.nfsd || true)
+  if [ -n "$pid" ]; then
+    for vu_f in "/proc/$pid/fd"/*; do
+      case "$(readlink "$vu_f" 2>/dev/null)" in
+        "$DATA/ro/$1/"*) echo "files open in the server"; return 0 ;;
+      esac
+    done
+  fi
+  return 1
+}
+
 cmd=${1:-}
 [ $# -gt 0 ] && shift
 case "$cmd" in
   list)
     echo "clean roots (/ro):"
     for d in "$DATA/ro"/*; do
-      [ -d "$d" ] || continue
-      echo "  ${d##*/}"
+      [ -d "$d" ] && [ ! -L "$d" ] || continue
+      n=${d##*/}
+      case "$n" in *@*|*.partial) continue ;; esac
+      if [ -L "$d@current" ]; then
+        echo "  $n  (versioned, now $(readlink "$d@current"); see versions)"
+      else
+        echo "  $n"
+      fi
     done
     echo "machine roots (/rw):"
     for d in "$DATA/rw"/*; do
@@ -282,8 +414,8 @@ case "$cmd" in
     fi ;;
   reset)
     [ $# -eq 2 ] || die "usage: nfs-root reset <clean> <name>"
-    check_name "$1"; check_name "$2"
-    [ -d "$DATA/ro/$1" ] || die "no clean root $DATA/ro/$1"
+    check_clean "$1"; check_name "$2"
+    [ -d "$DATA/ro/$(resolve_clean "$1")" ] || die "no clean root $DATA/ro/$1"
     if is_layered "$2"; then
       delete_root "$2"
       layer_root "$1" "$2"
@@ -294,9 +426,45 @@ case "$cmd" in
   rebase)
     [ $# -ge 2 ] || die "usage: nfs-root rebase <clean> <name>..."
     clean=$1; shift
-    check_name "$clean"
-    [ -d "$DATA/ro/$clean" ] || die "no clean root $DATA/ro/$clean"
+    check_clean "$clean"
+    [ -d "$DATA/ro/$(resolve_clean "$clean")" ] || die "no clean root $DATA/ro/$clean"
     for name in "$@"; do rebase_root "$clean" "$name"; done ;;
+  versions)
+    for c in "$DATA/ro"/*@current; do
+      [ -L "$c" ] || continue
+      n=${c##*/}; n=${n%@current}
+      cur=$(readlink "$c")
+      echo "$n:"
+      for v in $(versions_of "$n"); do
+        why=$(version_in_use "$v" || true)
+        mark=; [ "$v" = "$cur" ] && mark=" (current)"
+        echo "  $v$mark${why:+  in use: $why}  $(du -sh "$DATA/ro/$v" | cut -f1)"
+      done
+    done ;;
+  prune)
+    [ $# -ge 1 ] && [ $# -le 2 ] || die "usage: nfs-root prune <clean> [<keep>]"
+    check_name "$1"
+    keep=${2:-1}
+    case "$keep" in ''|*[!0-9]*) die "keep must be a number" ;; esac
+    [ -L "$DATA/ro/$1@current" ] || die "/ro/$1 is not a versioned clean root (no /ro/$1@current)"
+    cur=$(resolve_clean "$1")
+    i=0
+    for v in $(versions_of "$1"); do
+      [ "$v" = "$cur" ] && continue
+      i=$((i + 1))
+      if [ $i -le "$keep" ]; then echo "nfs-root: keeping /ro/$v (one of the $keep newest)"; continue; fi
+      if why=$(version_in_use "$v"); then echo "nfs-root: keeping /ro/$v (in use: $why)"; continue; fi
+      if rm -rf "${DATA:?}/ro/$v"; then
+        echo "nfs-root: deleted /ro/$v"
+      else
+        echo "nfs-root: could not delete all of /ro/$v" >&2
+      fi
+    done
+    echo "nfs-root: a machine that still runs on a deleted version loses its root; restart it to move it to /ro/$1" ;;
+  mount-current)
+    # For start.sh, at start and every 10 s: mount the current version of
+    # each versioned clean root on /ro/<clean>.
+    mount_current ;;
   mount-layers)
     # For start.sh, before the server starts: mount every layered root and
     # write their exports.
@@ -334,5 +502,5 @@ case "$cmd" in
     fi
     delete_root "$1" ;;
   *)
-    sed -n '2,36s/^# \{0,1\}//p' "$0"; [ -z "$cmd" ] || exit 2 ;;
+    sed -n '2,/^set -eu$/{/^set -eu$/d;s/^# \{0,1\}//p;}' "$0"; [ -z "$cmd" ] || exit 2 ;;
 esac

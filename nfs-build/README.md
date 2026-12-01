@@ -23,8 +23,8 @@ The entrypoint (`start.sh`) does this at every start:
 
 1. Creates `/srv/nfs`, `rw/`, `ro/` and `layers/` if they are missing. A directory owned by root (Docker creates a missing bind-mount source as root) is given to `PUID:PGID`. This also happens while the server is off, so roots can be put in place first.
 2. If `NFS_ENABLED` is not `1`, it logs that and sleeps; no server runs.
-3. Writes `/etc/ganesha/ganesha.conf`, mounts the layered roots again and writes their exports.
-4. Starts dbus, rpcbind and `ganesha.nfsd` (logs go to the container's output).
+3. Writes `/etc/ganesha/ganesha.conf`, mounts the current version of each versioned clean root (see [Versioned clean roots](#versioned-clean-roots)), mounts the layered roots again and writes their exports.
+4. Starts dbus, rpcbind and `ganesha.nfsd` (logs go to the container's output). Every 10 s it checks whether a versioned clean root has a new current version and mounts it.
 
 On `docker stop` it stops Ganesha and waits up to 5 seconds before it kills it, so the container ends within Docker's default 10 seconds.
 
@@ -123,13 +123,15 @@ docker exec <container> nfs-root <command> ...
 | `delete <name>` | Deletes `/rw/<name>`. A clean root in `/ro` is not deleted by this command; delete it on the host once no layered root uses it. |
 | `save <name> <clean>` | Copies `/rw/<name>` to `/ro/<clean>` as a new clean root (fails if it exists), with an empty machine ID. |
 | `rebase <clean> <name>...` | Moves machine roots to the clean root `/ro/<clean>`, typically a newer version of the system, and keeps each machine's data and identity (see below). A copy stays a copy, a layered root stays layered. |
+| `versions` | Lists the versioned clean roots: each version, which one is current, and what still uses the others. |
+| `prune <clean> [<keep>]` | Deletes old versions of a versioned clean root (see [Versioned clean roots](#versioned-clean-roots)). |
 
 A typical cycle: boot a machine from its own copy, install and set up what you want, power it off, `save` it as a new clean root.
 
 - **Identity:** a new root gets `/etc/hostname` = `<name>` (if the clean root has `/etc`), the `127.0.1.1` line in `/etc/hosts` set to `<name>` (if it has one), an empty `/etc/machine-id` (systemd makes a new one at the first boot; a second copy in `/var/lib/dbus/machine-id` is removed), and new SSH host keys if the clean root has host keys.
 - **Names:** a plain directory name of letters, digits, `.`, `_` and `-`, not starting with a dot.
 - **Copies** use `cp -a --reflink=auto`: instant on a host file system with reflinks (Btrfs, XFS), a full copy elsewhere.
-- **Layered roots** cost only the space of the changes and are made or reset at once. Their clean root must not change or go away while they use it: to update, save a new clean root under a new name.
+- **Layered roots** cost only the space of the changes and are made or reset at once. Their clean root must not change or go away while they use it: to update, save a new clean root under a new name, or use [versioned clean roots](#versioned-clean-roots).
 - Power a machine off before `reset`, `delete` or `rebase`: its root disappears under it.
 
 **Updating the system for all machines while each keeps its own data** (`rebase`). Make the new version as a clean root (boot one machine from its own copy, update it, power it off, `save` it under a new name), then move every machine root to it:
@@ -152,7 +154,25 @@ For each machine, `rebase` copies the paths of its keep list aside, makes the ro
 
 A machine root can have its own list in `/etc/nfs-root.keep`, which replaces the default: one absolute path per line, `*` allowed, `#` starts a comment (for example add `/var/lib/postgresql` or `/etc/myapp`). Keep the identity lines in it, or the machine gets a new machine ID and new SSH host keys. Do not keep a package manager's database (`/var/lib/dpkg`, `/var/lib/apt`, `/lib/apk`) or anything else that describes the installed system: it would no longer match the new one. Accounts are part of the system: create users in the clean root, so that their IDs match the kept `/home`. The kept paths are copied aside to `/srv/nfs/.rebase/<name>` first and that copy is removed when the new root is ready; if a rebase stops halfway, the copy stays there and a new rebase of that machine refuses to start until it is removed. The idea is the same as Fedora's `readonly-root` state list or NixOS's impermanence: name what is kept, and let everything else come from the system; here it is applied on the server when the system changes, so the machines need nothing installed for it.
 
-The entrypoint also uses `nfs-root mount-layers` (mount every layered root and write its exports); it is not meant to be run by hand.
+The entrypoint also uses `nfs-root mount-layers` (mount every layered root and write its exports) and `nfs-root mount-current` (see below); they are not meant to be run by hand.
+
+## Versioned clean roots
+
+A clean root that is updated while machines run on it would pull their root away from under them (stale file handles), and a layered root must never see its clean root change. So a clean root can come in versions that never change once written:
+
+| Path in `/srv/nfs/ro/` | What it is |
+|---|---|
+| `<name>@<version>/` | One version of the root, e.g. `debian-arm64@20261201-1a2b3c4`. Never changed after it is complete. |
+| `<name>@current` | A symlink to the current version (relative, e.g. `debian-arm64@20261201-1a2b3c4`). Written by whatever installs versions (for example a stage container, see [roots-build](../roots-build/README.md)), always by an atomic rename. |
+| `<name>/` | An empty directory on which the container bind-mounts the current version. Clients mount `/ro/<name>` and need no change when the version changes. |
+
+What happens when `<name>@current` points to a new version: within 10 s the container mounts it on `/ro/<name>`, over the previous one, so there is no moment without a root there. A machine that boots or mounts afterwards gets the new version; a machine that is running keeps the version it started with, because the server's file handles name files, not paths (tested with NFSv4.2 and NFSv3 clients holding open files, also across a restart of the server). The server's configuration does not change and it is not reloaded: Ganesha cannot change an export's path while it runs (it refuses the change and drops the export), and moving a pseudo path from one export to another broke NFSv4 lookups and then stopped the server when the export was removed.
+
+- **On the host itself** `ro/<name>` looks empty: the mount exists only inside the container. Look at `ro/<name>@current` there.
+- **`<clean>` in `create`, `reset` and `rebase`** means its current version. A layered root records the version it was made on (`nfs-root list` shows it), so its lower layer never changes. To move a machine root to the current version, keeping its data and identity: `nfs-root rebase <name> <machine>...`. `<clean>@<version>` names one version explicitly.
+- **A clean root of its own at `ro/<name>`** (made by hand or by a script, before versions existed) is renamed to `ro/<name>@local-<date and time>` when `ro/<name>@current` appears, and layered roots on it are pointed to the new name. A rename keeps the files, so machines running on it keep their root.
+- **Old versions** stay until `prune` deletes them. `nfs-root prune <name> [<keep>]` keeps the current version, the `<keep>` newest others (default 1), every version a layered root uses, a version that is still mounted below the current one (an earlier current version stays mounted underneath until the container restarts, and its directory cannot be deleted before that), and a version the server has files open in. The last check catches a machine that is reading from an old version, but not one that has everything it needs in its own memory: **a machine that still runs on a deleted version loses its root.** Restart machines on a shared root after an update, before pruning; they come back on the current version.
+- A version directory being written is named `<name>@<version>.partial`; this tool ignores such names.
 
 ## Differences from upstream
 
