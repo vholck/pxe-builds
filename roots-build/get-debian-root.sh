@@ -224,6 +224,12 @@ from=
 [ "$KERNEL" != backports ] || from="-t $SUITE-backports"
 apt-get -q -y --no-install-recommends $from install "linux-image-$ARCH" >/dev/null
 apt-get -q -y --no-install-recommends install overlayroot >/dev/null
+# Wi-Fi on any machine that has it: iw (scan, link state), wpa_supplicant
+# (joins WPA networks; wpa_supplicant@<interface>.service with
+# /etc/wpa_supplicant/wpa_supplicant-<interface>.conf) and the regulatory
+# database (without it the kernel keeps the world domain: fewer channels,
+# low power)
+apt-get -q -y --no-install-recommends install iw wpasupplicant wireless-regdb >/dev/null
 # arm64 runs on the Raspberry Pi: the firmware of its Wi-Fi chips
 # (brcmfmac43430/43455/43456 with the Pi boards' nvram files); without it
 # brcmfmac stops at the firmware load and there is no wlan0

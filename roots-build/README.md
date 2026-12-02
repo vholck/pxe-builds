@@ -19,7 +19,7 @@ Built by [get-debian-root.sh](get-debian-root.sh) with debootstrap from Debian's
 - `overlayroot`: with `overlayroot=tmpfs` on the kernel command line, a RAM layer goes over the read-only root (shared mode).
 - SSH server on. **No SSH key and no password**: these are handed in at boot (below).
 - An empty machine ID and no `/etc/hostname`, so every machine on a shared root gets its own ID and its name from the kernel command line.
-- arm64: the Raspberry Pi Wi-Fi firmware (`firmware-brcm80211`).
+- Wi-Fi tools: `iw`, `wpasupplicant` and `wireless-regdb`; arm64 also has the Raspberry Pi Wi-Fi firmware (`firmware-brcm80211`). No network is configured: to join one, write `/etc/wpa_supplicant/wpa_supplicant-wlan0.conf` and a systemd-networkd `.network` file for `wlan0`, and enable `wpa_supplicant@wlan0.service`.
 - `/etc/pxe-root-build`: suite, architecture, kernel source and version, build date (UTC) and the source commit.
 
 ## Release assets and tags
@@ -37,7 +37,7 @@ Download URL: `https://github.com/vholck/pxe-builds/releases/download/root-<name
 
 Builds run on a push to `main` that changes the build scripts, every Monday (Debian point releases and security updates), and by hand ([build-roots.yml](../.github/workflows/build-roots.yml), with an optional `ref`). Native runners: arm64 roots on arm64, amd64 roots on x86. A second run on the same day and commit publishes nothing new.
 
-Before a root is published, [check-root.sh](check-root.sh) tests it: kernel and initramfs in `boot/netboot/`; the initramfs holds `nfs`, `nfsv3`, `overlay` and the network drivers (arm64: `genet` for the Pi 4 (the module of the bcmgenet driver), `smsc95xx` and `lan78xx` for the Pi 3, `macb`, `rp1_pci` and `irq_bcm2712_mip` (the MSI controller of its PCIe link to the RP1) for the Pi 5 when the kernel has them; amd64: `e1000`, `e1000e`, `r8169`, `igb`, `virtio_net`), a driver built into the kernel counts; empty `/etc/machine-id`, and no `/var/lib/dbus/machine-id`, `/etc/hostname` or `/root/.ssh/authorized_keys`. It runs by hand as well: `sudo sh check-root.sh <root dir> <arch>`.
+Before a root is published, [check-root.sh](check-root.sh) tests it: kernel and initramfs in `boot/netboot/`; the initramfs holds `nfs`, `nfsv3`, `overlay` and the network drivers (arm64: `genet` for the Pi 4 (the module of the bcmgenet driver), `smsc95xx` and `lan78xx` for the Pi 3, `macb`, `rp1_pci` and `irq_bcm2712_mip` (the MSI controller of its PCIe link to the RP1) for the Pi 5 when the kernel has them; amd64: `e1000`, `e1000e`, `r8169`, `igb`, `virtio_net`), a driver built into the kernel counts; `iw`, `wpa_supplicant` and `regulatory.db` present; empty `/etc/machine-id`, and no `/var/lib/dbus/machine-id`, `/etc/hostname` or `/root/.ssh/authorized_keys`. It runs by hand as well: `sudo sh check-root.sh <root dir> <arch>`.
 
 ## Tested releases and retention
 

@@ -248,6 +248,7 @@ Debian 13 installed with debootstrap from Debian's archive, unmodified packages;
 | No SSH key, no root password, empty `/etc/machine-id`, no D-Bus machine ID, no `/etc/hostname` | One published root for everyone and for many machines at once: personal settings come at boot (systemd credential `ssh.authorized_keys.root`), every machine makes its own ID and takes its name from the kernel command line | Build script; checked by `check-root.sh` |
 | `overlayroot` and `busybox` installed | `overlayroot=tmpfs` lays a RAM layer over the shared read-only root; its initramfs script needs busybox's tools | Build script |
 | arm64: `firmware-brcm80211` (non-free-firmware) | The Pis' Wi-Fi chips need it; without it there is no `wlan0` | Build script |
+| `iw`, `wpasupplicant`, `wireless-regdb` installed | A minimal debootstrap root has no Wi-Fi tools: `wlan0` came up on a Pi 5 but could not be scanned or joined; without the regulatory database the kernel stays in the world domain | Build script; checked by `check-root.sh` |
 
 ## Fedora CoreOS (coreos-stage)
 

@@ -90,6 +90,12 @@ for m in $optional; do
   else echo "warn: kernel $kver has no $m; the machines that need it get no network"; fi
 done
 
+for f in usr/sbin/iw usr/sbin/wpa_supplicant; do
+  if [ -x "$ROOT/$f" ]; then ok "/$f present"; else fail "/$f missing (Wi-Fi tools)"; fi
+done
+if ls "$ROOT"/usr/lib/firmware/regulatory.db* >/dev/null 2>&1 || ls "$ROOT"/lib/firmware/regulatory.db* >/dev/null 2>&1; then ok "regulatory.db present"
+else fail "regulatory.db missing (wireless-regdb)"; fi
+
 if [ -f "$ROOT/etc/machine-id" ] && [ ! -s "$ROOT/etc/machine-id" ]; then ok "/etc/machine-id empty"
 else fail "/etc/machine-id missing or not empty"; fi
 for f in var/lib/dbus/machine-id etc/hostname root/.ssh/authorized_keys; do
