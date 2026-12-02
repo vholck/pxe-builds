@@ -52,7 +52,7 @@ The full list, with the reason and the evidence for each item, is [UPSTREAM.md](
 
 **UEFI firmware for the Pis** ([details](UPSTREAM.md#edk2-uefi-firmware-rpi-uefi-build))
 - Network boot on the Pi 3 (iPXE's USB Ethernet driver inside the firmware) and the Pi 5 (a new driver for the RP1 Ethernet; about 30 MB/s after a receive ring fix).
-- Pi 3, Pi 4 and Pi 5: Trusted Firmware-A built from the LTS line (with the CVE-2025-10263 workaround for the Pi 5 and the fix that lets a Pi 3 or Pi 4 restart a stopped CPU) instead of the ports' older copies, so CPU hotplug and kexec work.
+- Pi 3, Pi 4 and Pi 5: Trusted Firmware-A built from the upstream release v2.16.0 (with the CVE-2025-10263 workaround for the Pi 5 and the fix that lets a Pi 3 or Pi 4 restart a stopped CPU) instead of the ports' older copies, so CPU hotplug and kexec work.
 - Pi 5: console and diagnostics on the GPIO header.
 - Headless behaviour: reset when nothing boots, PXE before local disks before HTTP boot, no IPv6 boot options waiting minutes for a router.
 - Pi 4: the device tree is now found (the address in `config.txt` pointed inside the firmware image).
