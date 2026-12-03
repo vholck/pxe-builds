@@ -114,14 +114,94 @@ async function githubBranches(e) {
   return { value: Object.fromEntries(list.map((b) => [b.name, b.commit.sha.slice(0, 10)])) };
 }
 
-async function githubCommits(e) {
+// Every commit since the last run is reported with its whole message and the
+// number of files it changes, not only the newest head: a branch often moves
+// by several commits a day, and a commit's first line rarely names all it does
+// (raspberrypi/firmware puts one line per kernel change in a single commit).
+// With 'paths' (a regex on file paths) each commit also says which of the
+// files it changes match, so a commit that touches what a build takes stands
+// out from one that does not.
+const COMMITS_LISTED = 30;
+
+async function githubCommits(e, old) {
   const list = await ghApi(`/repos/${e.repo}/commits?sha=${encodeURIComponent(e.branch)}&per_page=1`);
   const c = list[0];
-  return {
-    value: { head: c.sha.slice(0, 10) },
-    label: `${e.repo} ${e.branch} at ${c.sha.slice(0, 10)} ${c.commit.committer.date.slice(0, 10)} "${short(c.commit.message.split('\n')[0], 70)}"`,
+  const head = c.sha.slice(0, 10);
+  const now = {
+    value: { head },
+    label: `${e.repo} ${e.branch} at ${head} ${c.commit.committer.date.slice(0, 10)}`,
     link: c.html_url,
   };
+  if (!old || !old.head || old.head === head) return now;
+  const cmp = await ghApi(`/repos/${e.repo}/compare/${old.head}...${c.sha}`);
+  if (!cmp || cmp.status === 'diverged' || cmp.status === 'behind') {
+    now.rewritten = cmp ? cmp.status : 'old head not found';
+    return now;
+  }
+  now.link = cmp.html_url;
+  now.total = cmp.total_commits;
+  const re = e.paths ? new RegExp(e.paths) : null;
+  // compare lists oldest first; keep the newest COMMITS_LISTED
+  const picked = cmp.commits.slice(-COMMITS_LISTED);
+  now.commits = [];
+  for (const k of picked) {
+    // the files of one commit come 300 to a page (GitHub serves 3000 at most)
+    const files = [];
+    for (let page = 1; page <= 10; page++) {
+      const full = await ghApi(`/repos/${e.repo}/commits/${k.sha}?per_page=300&page=${page}`);
+      const got = (full.files || []).map((f) => f.filename);
+      files.push(...got);
+      if (got.length < 300) break;
+    }
+    let matched = re ? files.filter((f) => re.test(f)) : null;
+    // GitHub lists 3000 files of a commit at most; past that, compare the
+    // folders the 'paths' regex names (entry 'path_dirs') between the commit
+    // and its parent, by blob hash: exact, whatever the commit's size
+    let capped = files.length >= 3000;
+    if (re && capped && e.path_dirs && k.parents.length) {
+      const changed = new Set(matched);
+      for (const dir of e.path_dirs) {
+        const [a, b] = await Promise.all([k.parents[0].sha, k.sha].map((ref) => ghApi(`/repos/${e.repo}/contents/${dir}?ref=${ref}`)));
+        const before = Object.fromEntries((a || []).map((x) => [x.path, x.sha]));
+        for (const x of b || []) if (re.test(x.path) && before[x.path] !== x.sha) changed.add(x.path);
+        for (const p of Object.keys(before)) if (re.test(p) && !(b || []).some((x) => x.path === p)) changed.add(p);
+      }
+      matched = [...changed];
+      capped = false;
+    }
+    now.commits.push({
+      sha: k.sha.slice(0, 10),
+      date: k.commit.committer.date.slice(0, 10),
+      message: k.commit.message.trim(),
+      files: files.length,
+      capped,
+      matched,
+    });
+  }
+  return now;
+}
+
+function commitLines(e, now) {
+  if (now.rewritten) return [`**history rewritten** (${now.rewritten}): the old head is not an ancestor any more; read the branch by hand`];
+  if (!now.commits) return [`new commits: ${now.label}`];
+  const lines = [];
+  const hits = now.commits.filter((k) => k.matched && k.matched.length).length;
+  let head = `${now.total} new commit(s)`;
+  if (e.paths) head += `, ${hits} change files matching \`${e.paths}\``;
+  if (now.total > now.commits.length) head += `; only the newest ${now.commits.length} are listed, the rest on the compare page`;
+  lines.push(head);
+  for (const k of now.commits.slice().reverse()) {
+    // 3000 is the most files GitHub lists for one commit: past it a match can be missing
+    const big = k.capped ? '3000 or more files (GitHub lists no more: check the commit by hand)' : '3000 or more files (watched folders compared with the parent)';
+    let l = `\`${k.sha}\` ${k.date}, ${k.files >= 3000 ? big : `${k.files} file(s)`}`;
+    if (k.matched) {
+      const m = k.matched.slice(0, 8).map((f) => `\`${f}\``).join(', ') + (k.matched.length > 8 ? ` and ${k.matched.length - 8} more` : '');
+      l += k.matched.length ? `, **matching: ${m}**` : ', none matching';
+    }
+    const msg = k.message.split('\n').map((m) => `  > ${m}`).join('\n');
+    lines.push(`${l}\n${msg}`);
+  }
+  return lines;
 }
 
 async function githubFile(e) {
@@ -218,7 +298,7 @@ function diff(e, old, now) {
       for (const k of Object.keys(v)) if (!(k in old)) lines.push(`new: ${k}`);
       break;
     case 'github-commits':
-      if (old.head !== v.head) lines.push(`new commits: ${now.label}`);
+      if (old.head !== v.head) lines.push(...commitLines(e, now));
       break;
     case 'github-file':
       if (old.missing !== v.missing) lines.push(v.missing ? 'file is gone' : 'file exists again');
@@ -289,7 +369,7 @@ for (const e of cfg.watch) {
   if (!handler) throw new Error(`unknown type ${e.type} in entry ${e.id}`);
   const t0 = Date.now();
   try {
-    const now = await handler(e);
+    const now = await handler(e, oldState[e.id]);
     console.error(`${e.id}: ok (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
     newState[e.id] = now.value;
     results.push({ e, now });

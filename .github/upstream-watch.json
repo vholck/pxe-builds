@@ -1,5 +1,5 @@
 {
-  "_comment": "Watch list for .github/workflows/upstream-watch.yml. One entry per thing to follow; 'row' names the UPSTREAM-TRACKING.md row it belongs to. Types: patchwork-series, patchwork-search, github-item, github-search, github-branches, github-commits, github-file, github-tags, github-releases (optional 'match': regex on the tag), web-index ('url' and 'match': every match of the regex on that page). Add an entry with every new tracker row.",
+  "_comment": "Watch list for .github/workflows/upstream-watch.yml. One entry per thing to follow; 'row' names the UPSTREAM-TRACKING.md row it belongs to. Types: patchwork-series, patchwork-search, github-item, github-search, github-branches, github-commits (every new commit with its full message; optional 'paths': regex on file paths, each commit names the files it changes that match), github-file, github-tags, github-releases (optional 'match': regex on the tag), web-index ('url' and 'match': every match of the regex on that page). Add an entry with every new tracker row.",
   "watch": [
     { "id": "uboot-series-rpi5-pcie", "type": "patchwork-series", "server": "https://patchwork.ozlabs.org", "series": 506901, "row": "U-Boot rpi5 RP1 set" },
     { "id": "uboot-series-rpi5-almost-complete", "type": "patchwork-series", "server": "https://patchwork.ozlabs.org", "series": 525225, "row": "U-Boot rpi5 RP1 set" },
@@ -77,7 +77,7 @@
     { "id": "linux-series-bcm2712-dma-audio", "type": "patchwork-series", "server": "https://patchwork.kernel.org", "series": 1219724, "row": "Linux device trees pin (RPI_DT_TAG)" },
     { "id": "linux-series-bcm2712-d0-rtc", "type": "patchwork-series", "server": "https://patchwork.kernel.org", "series": 1199289, "row": "Linux device trees pin (RPI_DT_TAG)" },
     { "id": "linux-arm-search-pwm-fan", "type": "patchwork-search", "server": "https://patchwork.kernel.org", "project": "linux-arm-kernel", "q": "pwm-fan", "row": "Linux device trees pin (RPI_DT_TAG)" },
-    { "id": "rpi-firmware-master", "type": "github-commits", "repo": "raspberrypi/firmware", "branch": "master", "row": "Raspberry Pi firmware pin" },
+    { "id": "rpi-firmware-master", "type": "github-commits", "repo": "raspberrypi/firmware", "branch": "master", "paths": "^boot/(bootcode[.]bin|start4?[.]elf|fixup4?[.]dat|bcm271[0-2][0-9a-z-]*[.]dtb|overlays/(miniuart-bt|vc4-kms-v3d(-pi[45])?|upstream-pi4|bcm2712d0)[.]dtbo)$", "path_dirs": ["boot", "boot/overlays"], "paths_from": "the blob, tree and overlay lists in rpi-uboot-build/build.sh and rpi-uefi-build/build.sh: keep in step", "row": "Raspberry Pi firmware pin" },
     { "id": "curl-releases", "type": "github-releases", "repo": "curl/curl", "row": "curl image pin" },
     { "id": "nix-releases", "type": "github-releases", "repo": "NixOS/nix", "row": "nixos/nix image pin" },
     { "id": "roots-releases", "type": "github-releases", "repo": "vholck/pxe-builds", "match": "^root-", "row": "Debian roots (roots-build): new builds of this repository's own roots, to test and pin (roots-build/README.md, Tested releases)" },
