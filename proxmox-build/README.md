@@ -9,6 +9,8 @@ Image: `ghcr.io/vholck/pxe-builds/proxmox` (tags: the commit SHA and `latest`). 
 
 Proxmox publishes no network-bootable arm64 installer for the Raspberry Pi; this is for x86-64 machines, BIOS and UEFI.
 
+To run Proxmox VE from an iSCSI disk instead of installing it onto a local one, use the base disk of [iscsi-build](../iscsi-build/README.md#proxmox-ve-on-an-iscsi-disk-get-proxmox-iscsi-disk.sh): the installer finds no hard disk when iPXE has attached an iSCSI disk (`sanhook`).
+
 ## Stage mode
 
 `PROXMOX_MODE=stage`. Runs once and exits (0 also when nothing is pinned).

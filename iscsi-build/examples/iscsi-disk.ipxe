@@ -8,23 +8,26 @@
 # boot.ipxe runs it before Matchbox and the menu. (A Matchbox profile has only
 # a kernel, initrds and arguments: it cannot say sanboot.)
 #
-# The disk: disks/debian-<mac>.raw in the iscsi data directory, e.g. made with
+# The disk: disks/<os>-<mac>.raw in the iscsi data directory, e.g. made with
 #   docker exec <iscsi container> iscsi-disk copy debian debian-02-00-00-00-00-01
-# For another base or name scheme, change the target name below.
+# <os> is "debian" unless the variable os is set before this script runs
+# (set os proxmox, for a disk made from get-proxmox-iscsi-disk.sh's base), or
+# change it below. For another name scheme, change the target name.
 #
 # Root path: iscsi:<server>:<protocol>:<port>:<LUN>:<target>. LUN 1: tgt's
 # LUN 0 is its controller, and iPXE's default LUN 0 fails with an
 # input/output error. ${next-server} is the boot server (dnsmasq's address);
 # write the address instead if your DHCP setup gives another one.
 # The OS on the disk must bring its own iSCSI client that takes over from the
-# firmware table iPXE leaves (iBFT); get-debian-iscsi-disk.sh prepares Debian
-# so.
+# firmware table iPXE leaves (iBFT); get-debian-iscsi-disk.sh and
+# get-proxmox-iscsi-disk.sh prepare their systems so.
 
-echo Booting from iSCSI disk debian-${netX/mac:hexhyp} on ${next-server}
-sanboot iscsi:${next-server}:::1:iqn.2026-11.pxe.stack:debian-${netX/mac:hexhyp} || goto failed
+isset ${os} || set os debian
+echo Booting from iSCSI disk ${os}-${netX/mac:hexhyp} on ${next-server}
+sanboot iscsi:${next-server}:::1:iqn.2026-11.pxe.stack:${os}-${netX/mac:hexhyp} || goto failed
 
 :failed
-echo sanboot failed: is there a disk debian-${netX/mac:hexhyp} (iscsi-disk list)?
+echo sanboot failed: is there a disk ${os}-${netX/mac:hexhyp} (iscsi-disk list)?
 echo Going on with the normal boot in 5 seconds
 sleep 5
 exit 1

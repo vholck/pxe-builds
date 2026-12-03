@@ -210,16 +210,46 @@ Then `docker exec <container> iscsi-disk copy raspios raspios-<mac>`.
 
 Tested 2026-11-28 on a Raspberry Pi 5 (8 GB) under U-Boot: login prompt on the serial console after about 15 s of Linux, SSH, root on `sdb2` with transport `iscsi`, the session taken over by iscsid, one address (the one iPXE got, renewed by networkd), `running` with no failed units; a file written before a restart was there after it. On a Raspberry Pi 4 (8 GB) under U-Boot and under UEFI, 2026-11-29, with `kernel8.img`, `initramfs8` and `8250.nr_uarts=1`: the same results, console and login prompt on the serial port, 4 CPUs, picture on HDMI up to the login prompt with the KMS driver (`dtoverlay=vc4-kms-v3d-pi4`, set by [rpi-uboot-build](../rpi-uboot-build/); under UEFI the port's `upstream-pi4` overlay brings it). Not tested: Pi 3, the display on the Pi 5.
 
+## Proxmox VE on an iSCSI disk: get-proxmox-iscsi-disk.sh
+
+[get-proxmox-iscsi-disk.sh](get-proxmox-iscsi-disk.sh) prepares Proxmox VE 9 as a base disk for x86-64 machines (UEFI and BIOS) that run the hypervisor from an iSCSI disk: for a machine without a local disk, or to keep the hypervisor's system off it. It needs `get-debian-iscsi-disk.sh` next to it and only Docker on the host:
+
+```sh
+ROOT_PASSWORD_HASH=$(openssl passwd -6) sh get-proxmox-iscsi-disk.sh <data dir> <ssh public key file> [name]
+```
+
+It writes `<data dir>/iscsi/base/<name>.raw` (default `proxmox`). This is Proxmox's own way for Debian ("Install Proxmox VE on Debian 13 Trixie" in the Proxmox wiki): `get-debian-iscsi-disk.sh` makes the Debian 13 base disk, and the script adds Proxmox's archive key (checked against its published sha256), the `pve-no-subscription` repository, the Proxmox kernel instead of Debian's, `proxmox-ve`, postfix (local mail only), chrony and open-iscsi. Proxmox's own installer cannot be used here: with a disk attached by iPXE (`sanhook`), it finds no hard disk.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DISK_SIZE` | `32G` | Size of the disk (sparse). VMs, containers and ISOs on the storage `local` (`/var/lib/vz`) are on it too, unless the machine has a local disk or other storage. |
+| `ROOT_PASSWORD_HASH` | _(empty)_ | Root's password, a hash from `openssl passwd -6`: for the web interface (`https://<machine>:8006`, realm "Linux PAM") and the console. Without it, log in with SSH and run `passwd` first. SSH stays key-only. |
+
+The disk holds nothing of a node: no cluster database, certificates, SSH host keys, machine ID or hostname. Each copy becomes its own node at its first boot, named after its disk like the Debian disk (`proxmox-02-00-00-00-00-01`), with its own keys and certificates. The base takes about 5.6 GB on the host; copies share its blocks where the host file system has reflinks.
+
+**The network.** The root disk is reached through the network card, so the card must never lose its address. Proxmox's usual bridge, `vmbr0` in `/etc/network/interfaces` with the card as its port, does exactly that while ifupdown2 sets it up (at boot and at "Apply Configuration"), and the root disk goes with it. The disk therefore has:
+
+- **`vmbr0` made in the initramfs**, once the root disk is mounted: a bridge with the card's MAC address; the card becomes its port and its address and routes move to `vmbr0` in one step. The iSCSI connection goes on through the bridge.
+- **systemd-networkd** leaves that card alone (`Unmanaged=yes`, by its MAC address) and keeps `vmbr0`'s address, renewing the lease with the card's MAC address as client identity, as iPXE asked for it. These are runtime files the initramfs writes in `/run/systemd/network/`. With `Bridge=vmbr0` instead, networkd would take the card out of the bridge (it adds cards only to bridges of its own `.netdev` files), and the root disk would be lost about 45 seconds later. Other cards are plain DHCP cards.
+- **`vmbr0` in `/etc/network/interfaces`**, written at every boot with this machine's card, without `auto` and with method `manual`: Proxmox lists the bridge for VMs and containers, and ifupdown2 never sets it up or takes it down. Do not change `vmbr0` in the web interface or set it to autostart; a changed `vmbr0` stanza is replaced at the next boot. Other bridges, VLANs and bonds on other cards are made as usual.
+- **`/etc/hosts`** gets the node's name and address at every boot, before `pve-cluster` starts: Proxmox needs the node name to resolve to the node's address.
+
+The repositories that need a subscription (`enterprise.proxmox.com`) are off, so `apt update` works without one. Updates come from `pve-no-subscription`, kernels included: update in the machine as on any Proxmox host.
+
+Then make each machine's disk, e.g. `docker exec <container> iscsi-disk copy proxmox proxmox-02-00-00-00-00-01`, and boot it with [iscsi-disk.ipxe](examples/iscsi-disk.ipxe) and `set os proxmox` before it. The machine needs the RAM Proxmox needs (2 GB at least, plus the guests).
+
+Tested 2026-12-03 in x86-64 VMs (QEMU/KVM, 8 GB, virtio network card) under UEFI and BIOS, each from a fresh copy of the base, Proxmox VE 9.3 (`pve-manager` 9.3.1, kernel 7.0.14-31-pve): `running` with no failed units, node named after the disk, its own host keys and machine ID, the web interface answers, `vmbr0` holds iPXE's address and renews it; `ifreload -a`, and a new bridge applied through Proxmox's API (as "Apply Configuration" does), left the root disk and `vmbr0` alone; a VM's network card joined `vmbr0`; `apt update` without errors; clean power-off; at the second boot `/etc/hosts` and `/etc/network/interfaces` were unchanged, and a bridge made in Proxmox was kept. Not tested: a real PC, a cluster of such nodes.
+
 ## iPXE examples
 
 Two iPXE scripts in [examples/](examples/). Both find the disk by the machine's MAC address (lower-case, with hyphens), so the same script works for every machine. They use `${next-server}` as the target's address and the default `ISCSI_IQN`; change both if yours differ. Run them from your iPXE boot flow, for example as the per-machine script `ipxe/hosts/<mac>.ipxe` that the boot script of [ipxe-build](../ipxe-build/README.md) chains.
 
 | Script | What it does |
 |---|---|
-| [iscsi-disk.ipxe](examples/iscsi-disk.ipxe) | Boots the disk `debian-<mac>` with `sanboot`. If that fails, it returns so the normal boot goes on. |
+| [iscsi-disk.ipxe](examples/iscsi-disk.ipxe) | Boots the disk `<os>-<mac>` with `sanboot` (`os` is `debian` unless set before, e.g. `set os proxmox`). If that fails, it returns so the normal boot goes on. |
 | [iscsi-install.ipxe](examples/iscsi-install.ipxe) | Attaches the disk `<os>-<mac>` (`set os fcos`) with `sanhook` and boots it. If the disk is empty, it chains `ipxe/matchbox.ipxe` from the TFTP server, which must hand the machine to a Matchbox you run yourself, whose profile starts an installer that installs onto the attached disk. The `ipxe-build` image writes `ipxe/matchbox.ipxe` when it runs with `MATCHBOX_ENABLED=1`. For systems that install themselves from a live system, such as Fedora CoreOS. |
 
-The OS on the disk must bring its own iSCSI client that takes over from the iBFT; `get-debian-iscsi-disk.sh` prepares Debian that way.
+The OS on the disk must bring its own iSCSI client that takes over from the iBFT; `get-debian-iscsi-disk.sh` and `get-proxmox-iscsi-disk.sh` prepare their systems that way.
 
 ## Differences from upstream
 
