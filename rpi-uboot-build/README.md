@@ -124,6 +124,8 @@ CPU3: failed to come online
 
 and a kernel started with kexec runs on 1 of 4 CPUs, because kexec takes the other CPUs offline first. That affects kexec-based reboots and updates, kdump and installers that kexec. The stub is Raspberry Pi's own fork of Trusted Firmware-A; a fix is under review there (see [UPSTREAM-TRACKING.md](../UPSTREAM-TRACKING.md)). Upstream Trusted Firmware-A needs [patch `0008`](patches/README.md) in U-Boot to work.
 
+**No runtime console on the Pi 4.** The Pi 4's Trusted Firmware-A is built with `RPI3_RUNTIME_UART=-1` (upstream's default there is `0`; the Pi 3 platform's is `-1`), here and in the UEFI image. Before a reset, Trusted Firmware-A waits until its runtime console has sent everything, with no time limit, and that console is the UART on GPIO 14/15 at boot. When the OS has given that UART to another device, the reset can wait forever: with `dtoverlay=miniuart-bt` (the UEFI image's setting) it is the PL011, which Linux on the upstream tree hands to the Bluetooth chip with RTS/CTS flow control. After a kexec the chip stops answering, and a restart then hung after `reboot: Restarting system` until the power was cut (Fedora CoreOS under UEFI, about one restart in five without a display connected). Trusted Firmware-A now prints nothing after the boot; its crash console still works. The Pi 5 keeps its runtime console: it is the debug UART, which the OS does not give to another device.
+
 **Tested on a Pi 4** (8 GB, Rev 1.5, 2026-11-29) with this build, Fedora CoreOS 45 live (Linux 7.2.11) with the upstream tree loaded by iPXE `fdt`:
 
 | | Built-in stub | Trusted Firmware-A |

@@ -414,12 +414,20 @@ if [ -n "${armstub_choice}" ]; then
   sed -i '/^trusted_firmware=/d' "$GENERIC/${MODEL}.txt"
   if [ "${armstub_choice}" = tfa ]; then
     tfa_patches=$(cd /tfa-patches 2>/dev/null && ls ./*.patch 2>/dev/null | sed 's|^\./||' | tr '\n' ' ')
-    tfa_id="$(cd /build/arm-trusted-firmware && echo "$(git describe --tags --exact-match 2>/dev/null || echo untagged) $(git rev-parse HEAD)") patches: ${tfa_patches:-none}"
-    # rebuilt when the pinned release or its patches change
+    # The Pi 4 gets no runtime console (RPI3_RUNTIME_UART=-1), as under UEFI
+    # (rpi-uefi-build/build.sh): PSCI SYSTEM_RESET flushes that console with
+    # no time limit, so a UART the OS has given to another device (the PL011
+    # with flow control to the Bluetooth chip, with miniuart-bt) can stop the
+    # reset. Here it is the mini UART, the OS's own console; the same build
+    # keeps both firmwares alike.
+    tfa_flags=
+    [ "${MODEL}" = rpi4 ] && tfa_flags="RPI3_RUNTIME_UART=-1"
+    tfa_id="$(cd /build/arm-trusted-firmware && echo "$(git describe --tags --exact-match 2>/dev/null || echo untagged) $(git rev-parse HEAD)") patches: ${tfa_patches:-none} flags: ${tfa_flags:-none}"
+    # rebuilt when the pinned release, its patches or the flags change
     if [ ! -f "$GENERIC/bl31-${MODEL}.bin" ] || [ "$(cat "$GENERIC/bl31-${MODEL}.id" 2>/dev/null)" != "${tfa_id}" ]; then
       rm -rf /build/arm-trusted-firmware/build
       make -C /build/arm-trusted-firmware ARCH=aarch64 CROSS_COMPILE="${CROSS_COMPILE}" \
-        PLAT="${MODEL}" DEBUG=0 -j"$(nproc)" bl31
+        PLAT="${MODEL}" DEBUG=0 ${tfa_flags} -j"$(nproc)" bl31
       cp "/build/arm-trusted-firmware/build/${MODEL}/release/bl31.bin" "$GENERIC/bl31-${MODEL}.bin"
       echo "${tfa_id}" > "$GENERIC/bl31-${MODEL}.id"
     fi

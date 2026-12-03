@@ -417,6 +417,16 @@ dtoverlay=vc4-kms-v3d'
     else
       # The device tree address is the one EDK2 uses (fdt_base above); the
       # prebuilt Pi 4 BL31 was built for 0x1F0000, where the tree no longer is.
+      # The Pi 4 gets no runtime console (RPI3_RUNTIME_UART=-1, the Pi 3
+      # platform's default). PSCI SYSTEM_RESET flushes the runtime console
+      # with no time limit before it resets, and that console is the UART on
+      # GPIO 14/15 at boot: under UEFI the PL011 (miniuart-bt in config.txt).
+      # An OS on the upstream device tree gives the PL011 to the Bluetooth
+      # chip with RTS/CTS flow control; when the chip holds CTS with bytes in
+      # the FIFO (it stops answering after a kexec), the reset never came.
+      local runtime_uart=
+      [ "$model" = rpi4 ] && runtime_uart="RPI3_RUNTIME_UART=-1"
+      # shellcheck disable=SC2086  # empty for the Pi 5
       make -C "$SRC/arm-trusted-firmware" \
         CROSS_COMPILE="$GCC_AARCH64_PREFIX" \
         PLAT="$model" \
@@ -425,6 +435,7 @@ dtoverlay=vc4-kms-v3d'
         SUPPORT_VFP=1 \
         SMC_PCI_SUPPORT=1 \
         DEBUG=0 \
+        $runtime_uart \
         all > "/tmp/build-${model}-tfa.log" 2>&1 || { tail -40 "/tmp/build-${model}-tfa.log"; die "${model}: Trusted Firmware-A build failed (log above)"; }
       [ -s "$tfa_out/bl31.bin" ] || die "${model}: Trusted Firmware-A built but bl31.bin is missing"
       # the firmware image keeps 0x20000 bytes for it (BL33 starts there)
