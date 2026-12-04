@@ -117,6 +117,7 @@ docker exec <container> nfs-root <command> ...
 | Command | What it does |
 |---|---|
 | `list` | Lists the clean roots (`/ro`) and the machine roots (`/rw`); layered ones with their clean root and the size of their changes. |
+| `list --json` | The same, the versions and the connected NFS clients, as one JSON object (see [Status file](#status-file-statusjson)). |
 | `create <clean> <name>` | Copies `/ro/<clean>` to `/rw/<name>`. Fails if `<name>` exists. |
 | `create --layered <clean> <name>` | Makes `/rw/<name>` without a copy: an overlay of the clean root and a layer that holds only this machine's changes. |
 | `reset <clean> <name>` | Deletes `/rw/<name>` and makes it again from `/ro/<clean>`, as a copy or layered as it was. |
@@ -154,7 +155,38 @@ For each machine, `rebase` copies the paths of its keep list aside, makes the ro
 
 A machine root can have its own list in `/etc/nfs-root.keep`, which replaces the default: one absolute path per line, `*` allowed, `#` starts a comment (for example add `/var/lib/postgresql` or `/etc/myapp`). Keep the identity lines in it, or the machine gets a new machine ID and new SSH host keys. Do not keep a package manager's database (`/var/lib/dpkg`, `/var/lib/apt`, `/lib/apk`) or anything else that describes the installed system: it would no longer match the new one. Accounts are part of the system: create users in the clean root, so that their IDs match the kept `/home`. The kept paths are copied aside to `/srv/nfs/.rebase/<name>` first and that copy is removed when the new root is ready; if a rebase stops halfway, the copy stays there and a new rebase of that machine refuses to start until it is removed. The idea is the same as Fedora's `readonly-root` state list or NixOS's impermanence: name what is kept, and let everything else come from the system; here it is applied on the server when the system changes, so the machines need nothing installed for it.
 
-The entrypoint also uses `nfs-root mount-layers` (mount every layered root and write its exports) and `nfs-root mount-current` (see below); they are not meant to be run by hand.
+The entrypoint also uses `nfs-root mount-layers` (mount every layered root and write its exports), `nfs-root mount-current` (see below) and `nfs-root write-status` (see the next section); they are not meant to be run by hand.
+
+## Status file: status.json
+
+The container keeps the output of `nfs-root list --json` in `status.json` at the top of the directory mounted at `/srv/nfs`, for monitoring and web pages that read the directory without running commands in the container. It is written at start, every 30 seconds while the server runs (once while `NFS_ENABLED` is not `1`), and after every `nfs-root` command that changes roots, also one that failed halfway. Each write goes to a temporary file in the same directory that is then renamed, so a reader never sees half a file; mode 644, owner `PUID:PGID`. A failure to write it is ignored: it never stops or holds up the server.
+
+```json
+{"updated": "2026-12-01T10:00:00Z",
+ "clean": [{"name": "debian-arm64", "versioned": true, "current": "debian-arm64@20261201-1a2b3c4",
+            "versions": ["debian-arm64@20261201-1a2b3c4", "debian-arm64@20261115-9f8e7d6"],
+            "mounted_below": ["debian-arm64@20261115-9f8e7d6"]}],
+ "machine": [{"name": "web1", "layered_on": "debian-arm64@20261115-9f8e7d6", "changes_bytes": 52428800},
+             {"name": "web2", "layered_on": null, "changes_bytes": null}],
+ "clients": [{"ip": "192.0.2.50", "nfsv3": false, "nfsv4": true, "last_seen": "2026-12-01T09:59:41Z"}]}
+```
+
+| Field | Meaning |
+|---|---|
+| `updated` | When the file was written (UTC). |
+| `clean[].name` | A clean root in `/ro`. |
+| `clean[].versioned` | `true` for a [versioned clean root](#versioned-clean-roots). |
+| `clean[].current` | The version `<name>@current` points to; `null` if not versioned. |
+| `clean[].versions` | All complete versions, newest first; `[]` if not versioned. |
+| `clean[].mounted_below` | Earlier versions still mounted below the current one until the container restarts. |
+| `machine[].name` | A machine root in `/rw`. |
+| `machine[].layered_on` | The clean root (version) a layered root is made on; `null` for a copy. |
+| `machine[].changes_bytes` | Space used by a layered root's changes, in bytes; `null` for a copy or if it cannot be read. Measured with `du` at most every 5 minutes per root and reused in between, since `du` over a large layer is slow. |
+| `clients[].ip` | Address of an NFS client the server knows (IPv4-mapped addresses as plain IPv4; the server's own loopback left out). |
+| `clients[].nfsv3`, `clients[].nfsv4` | Whether the client used NFSv3, or NFSv4.0, 4.1 or 4.2. |
+| `clients[].last_seen` | The client's last request (UTC). |
+
+The clients come from Ganesha's DBus interface (`ShowClients`); `clients` is `[]` when the server is not running. Names made by `nfs-root` need no escaping; in a name made by hand, control characters are written as `?`.
 
 ## Versioned clean roots
 

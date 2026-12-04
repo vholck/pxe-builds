@@ -4,6 +4,8 @@
 #   docker exec <nfs container> nfs-root <command> ...
 #
 #   list                   the clean roots (/ro) and the machine roots (/rw)
+#   list --json            the same and the connected NFS clients, as one JSON
+#                          object (also kept in /srv/nfs/status.json)
 #   create <clean> <name>  copy /ro/<clean> to /rw/<name> (fails if it exists)
 #   create --layered <clean> <name>
 #                          /rw/<name> without a copy: the clean root plus a
@@ -55,6 +57,11 @@ set -eu
 DATA=/srv/nfs
 LAYERS=$DATA/layers
 LAYERS_CONF=/etc/ganesha/layers.conf
+STATUS=$DATA/status.json
+# Sizes of the layers' changes for list --json: du over a large layer is
+# slow, so a figure is reused for CHANGES_MAX_AGE seconds
+CACHE=/run/nfs-root
+CHANGES_MAX_AGE=300
 
 die() { echo "nfs-root: $*" >&2; exit 1; }
 
@@ -198,6 +205,7 @@ delete_root() {
   check_name "$1"
   dst=$DATA/rw/$1
   rm -rf "$dst.partial" "$LAYERS/$1.partial"
+  rm -f "$CACHE/changes.$1"
   if is_layered "$1"; then
     # Export away first, so the server lets go of the mount
     mv "$LAYERS/$1/base" "$LAYERS/$1/base.deleted"
@@ -352,6 +360,14 @@ versions_of() {
   done | sort -rn | cut -d' ' -f2
 }
 
+# Is a version still mounted on /ro/<clean> below the current one (the
+# current version is the top mount there, not one below)
+mounted_below() {
+  [ "$(readlink "$DATA/ro/${1%%@*}@current" 2>/dev/null)" != "$1" ] &&
+    awk -v v="/ro/$1" -v m="$DATA/ro/${1%%@*}" \
+      '$5 == m && substr($4, length($4) - length(v) + 1) == v { f = 1 } END { exit !f }' /proc/self/mountinfo 2>/dev/null
+}
+
 # Is a version in use: a layered root's base, still mounted on /ro/<clean>
 # (an earlier current version stays mounted below the newer one until the
 # next start; its directory cannot be deleted before), or files of it open
@@ -362,10 +378,7 @@ version_in_use() {
     vu_l=${b%/base}
     [ "$(cat "$b")" = "$1" ] && { echo "layered root ${vu_l##*/}"; return 0; }
   done
-  # (the current version is the top mount there, not one below)
-  if [ "$(readlink "$DATA/ro/${1%%@*}@current" 2>/dev/null)" != "$1" ] &&
-    awk -v v="/ro/$1" -v m="$DATA/ro/${1%%@*}" \
-      '$5 == m && substr($4, length($4) - length(v) + 1) == v { f = 1 } END { exit !f }' /proc/self/mountinfo; then
+  if mounted_below "$1"; then
     echo "mounted below the current version until the nfs service restarts"; return 0
   fi
   pid=$(pidof ganesha.nfsd || true)
@@ -379,15 +392,154 @@ version_in_use() {
   return 1
 }
 
+# Clean roots (/ro), one name per line: plain directories, not the versions
+# (<clean>@<version>) or unfinished copies (.partial)
+clean_roots() {
+  for cr_d in "$DATA/ro"/*; do
+    [ -d "$cr_d" ] && [ ! -L "$cr_d" ] || continue
+    cr_n=${cr_d##*/}
+    case "$cr_n" in *@*|*.partial) continue ;; esac
+    printf '%s\n' "$cr_n"
+  done
+}
+
+# Machine roots (/rw), one name per line
+machine_roots() {
+  for mr_d in "$DATA/rw"/*; do
+    [ -d "$mr_d" ] || continue
+    printf '%s\n' "${mr_d##*/}"
+  done
+}
+
+# Bytes used by a layered root's changes (its upper layer); a figure younger
+# than CHANGES_MAX_AGE seconds is taken from the cache. Prints nothing if
+# the size cannot be read.
+changes_bytes() {
+  cb_f=$CACHE/changes.$1
+  if [ -f "$cb_f" ] && [ $(($(date +%s) - $(stat -c %Y "$cb_f"))) -lt "$CHANGES_MAX_AGE" ]; then
+    cat "$cb_f"; return 0
+  fi
+  cb_v=$(du -sB1 "$LAYERS/$1/upper" 2>/dev/null | cut -f1)
+  case "$cb_v" in ''|*[!0-9]*) return 0 ;; esac
+  { mkdir -p "$CACHE" && echo "$cb_v" > "$cb_f.$$" && mv -f "$cb_f.$$" "$cb_f"; } 2>/dev/null || rm -f "$cb_f.$$"
+  echo "$cb_v"
+}
+
+# A JSON string. Names checked by check_name need no escaping; directories
+# made by hand may have any name: quotes and backslashes are escaped, control
+# characters become '?'.
+json_str() {
+  printf '"%s"' "$(printf '%s' "$1" | tr '\001-\037' '?' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
+}
+
+# Lines of text as a JSON array of strings
+json_array() {
+  ja_s=
+  printf '['
+  while IFS= read -r ja_l; do
+    printf '%s%s' "$ja_s" "$(json_str "$ja_l")"; ja_s=', '
+  done
+  printf ']'
+}
+
+# The NFS clients the server knows, one per line: "<address> <NFSv3 0|1>
+# <NFSv4 0|1> <last seen, seconds since 1970>". Asked over ganesha's DBus
+# interface; nothing if the server is not up. The reply of ShowClients: a
+# struct (time), then an array with one struct per client: its address, a
+# struct of (protocol name, boolean) pairs, a number, a struct of (state
+# kind, count) pairs, and a struct (seconds, nanoseconds) of its last request.
+nfs_clients() {
+  dbus-send --system --print-reply --reply-timeout=2000 --dest=org.ganesha.nfsd \
+    /org/ganesha/nfsd/ClientMgr org.ganesha.nfsd.clientmgr.ShowClients 2>/dev/null |
+  awk '
+    $1 == "array" && $2 == "[" { d++; if (d == 1) arr = 1; next }
+    $1 == "struct" && $2 == "{" {
+      d++
+      if (arr && d == 2) { ip = ""; v3 = 0; v4 = 0; ts = "" }
+      if (arr && d == 3) { str = 0; nu = 0 }
+      next
+    }
+    $1 == "}" {
+      if (arr && d == 3 && !str && nu == 2) ts = first
+      if (arr && d == 2 && ip != "" && ip != "127.0.0.1" && ip != "::1" && ts != "") print ip, v3, v4, ts
+      d--; next
+    }
+    $1 == "]" { d--; if (d == 0) arr = 0; next }
+    !arr { next }
+    d == 2 && $1 == "string" && ip == "" { ip = $2; gsub(/"/, "", ip); sub(/^::ffff:/, "", ip); next }
+    d == 3 && $1 == "string" { str = 1; name = $2; gsub(/"/, "", name); next }
+    d == 3 && $1 == "boolean" && $2 == "true" {
+      if (name == "NFSv3") v3 = 1
+      if (name ~ /^NFSv4[012]$/) v4 = 1
+      next
+    }
+    d == 3 && $1 == "uint64" { nu++; if (nu == 1) first = $2; next }
+  ' || true
+}
+
+json_bool() { if [ "$1" = 1 ]; then printf true; else printf false; fi; }
+
+# list --json: the facts of list and versions, and the NFS clients
+list_json() {
+  printf '{"updated": "%s", "clean": [' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  lj_s=
+  clean_roots | while IFS= read -r lj_n; do
+    printf '%s{"name": %s, ' "$lj_s" "$(json_str "$lj_n")"; lj_s=', '
+    if [ -L "$DATA/ro/$lj_n@current" ]; then
+      printf '"versioned": true, "current": %s, "versions": %s, "mounted_below": %s}' \
+        "$(json_str "$(readlink "$DATA/ro/$lj_n@current")")" \
+        "$(versions_of "$lj_n" | json_array)" \
+        "$(versions_of "$lj_n" | while IFS= read -r lj_v; do if mounted_below "$lj_v"; then echo "$lj_v"; fi; done | json_array)"
+    else
+      printf '"versioned": false, "current": null, "versions": [], "mounted_below": []}'
+    fi
+  done
+  printf '], "machine": ['
+  lj_s=
+  machine_roots | while IFS= read -r lj_n; do
+    printf '%s{"name": %s, ' "$lj_s" "$(json_str "$lj_n")"; lj_s=', '
+    if is_layered "$lj_n"; then
+      lj_c=$(changes_bytes "$lj_n")
+      printf '"layered_on": %s, "changes_bytes": %s}' "$(json_str "$(cat "$LAYERS/$lj_n/base")")" "${lj_c:-null}"
+    else
+      printf '"layered_on": null, "changes_bytes": null}'
+    fi
+  done
+  printf '], "clients": ['
+  lj_s=
+  nfs_clients | while read -r lj_ip lj_v3 lj_v4 lj_t; do
+    printf '%s{"ip": %s, "nfsv3": %s, "nfsv4": %s, "last_seen": "%s"}' "$lj_s" "$(json_str "$lj_ip")" \
+      "$(json_bool "$lj_v3")" "$(json_bool "$lj_v4")" "$(date -u -d "@$lj_t" +%Y-%m-%dT%H:%M:%SZ)"
+    lj_s=', '
+  done
+  printf ']}\n'
+}
+
+# Write list --json to /srv/nfs/status.json: a temporary file in the same
+# directory, renamed over it, so a reader never sees half a file.
+write_status() {
+  ws_t=$DATA/.status.json.$$
+  if (list_json) > "$ws_t" 2>/dev/null && chmod 644 "$ws_t"; then
+    chown "${PUID:-500}:${PGID:-500}" "$ws_t" 2>/dev/null || true
+    mv -f "$ws_t" "$STATUS" && return 0
+  fi
+  rm -f "$ws_t"
+  return 1
+}
+
 cmd=${1:-}
 [ $# -gt 0 ] && shift
+# Commands that change roots write status.json again when they end, also when
+# they fail halfway; a failure to write it does not change their result.
+case "$cmd" in
+  create|reset|rebase|prune|save|delete) trap 'write_status || true' EXIT ;;
+esac
 case "$cmd" in
   list)
+    if [ "${1:-}" = --json ]; then list_json; exit 0; fi
     echo "clean roots (/ro):"
-    for d in "$DATA/ro"/*; do
-      [ -d "$d" ] && [ ! -L "$d" ] || continue
-      n=${d##*/}
-      case "$n" in *@*|*.partial) continue ;; esac
+    clean_roots | while IFS= read -r n; do
+      d=$DATA/ro/$n
       if [ -L "$d@current" ]; then
         echo "  $n  (versioned, now $(readlink "$d@current"); see versions)"
       else
@@ -395,9 +547,7 @@ case "$cmd" in
       fi
     done
     echo "machine roots (/rw):"
-    for d in "$DATA/rw"/*; do
-      [ -d "$d" ] || continue
-      n=${d##*/}
+    machine_roots | while IFS= read -r n; do
       if is_layered "$n"; then
         echo "  $n  (layered on /ro/$(cat "$LAYERS/$n/base"), changes: $(du -sh "$LAYERS/$n/upper" | cut -f1))"
       else
@@ -476,6 +626,9 @@ case "$cmd" in
       mount_layer "${l##*/}" || true
     done
     write_layer_exports ;;
+  write-status)
+    # For start.sh, every 30 s: list --json to /srv/nfs/status.json
+    write_status || die "cannot write $STATUS" ;;
   save)
     [ $# -eq 2 ] || die "usage: nfs-root save <name> <clean>"
     check_name "$1"; check_name "$2"
