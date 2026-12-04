@@ -1,0 +1,751 @@
+package main
+
+import (
+	"net/url"
+	"path"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// How the log is turned into machines and boots.
+//
+// Joining TFTP (client IP, no MAC) to DHCP (MAC, no IP): a TFTP request is
+// given to the MAC whose binding to that IP is the latest one that started no
+// later than 10 s after the request and was confirmed within 12 h before it.
+// Bindings come from, strongest first: the neighbour table (/proc/net/arp,
+// valid from when it was read), a DHCP request to port 4011 (IP and MAC in
+// one line), a request for ipxe/hosts/<mac>.ipxe or coreos/ignition/<mac>.ign
+// (MAC in the path), a Raspberry Pi's <serial>/ folder once the serial is
+// known for a MAC (from Matchbox's labels or an earlier join), and last, when
+// none of these is known: exactly one MAC got a ProxyDHCP answer from 60 s
+// before to 5 s after the request (with two or more the request stays
+// unjoined and is listed under its address). A TFTP request that cannot be
+// joined is retried for 2 minutes of log time, then listed by address.
+//
+// Boots: the events of one MAC, in time order, grouped as described in
+// README.md ("Boots and stages"): a new boot starts after 15 minutes without
+// an event, or at a DHCP request from firmware (not from iPXE) when the boot
+// so far has already gone further than that firmware step.
+
+const (
+	bindAhead     = 10 * time.Second
+	bindValid     = 12 * time.Hour
+	windowBefore  = 60 * time.Second
+	windowAfter   = 5 * time.Second
+	pendingMax    = 2 * time.Minute
+	bootGap       = 15 * time.Minute
+	romRepeat     = 20 * time.Second
+	firmwareGap   = 60 * time.Second
+	eventsPerBoot = 300
+	maxBindings   = 2000
+	maxUnknown    = 200
+)
+
+// Event is one line of a boot's timeline.
+type Event struct {
+	T     time.Time `json:"t"`
+	Stage int       `json:"stage,omitempty"`
+	Src   string    `json:"src"` // dhcp, tftp, matchbox, status
+	Text  string    `json:"text"`
+}
+
+// Boot is one start of a machine, as far as the logs show it.
+type Boot struct {
+	Start    time.Time `json:"start"`
+	End      time.Time `json:"end"`
+	IP       string    `json:"ip,omitempty"`
+	Platform string    `json:"platform,omitempty"`
+	Firmware string    `json:"firmware,omitempty"`
+	PiModel  string    `json:"pi_model,omitempty"`
+	Stage    int       `json:"stage"`
+	Chain    string    `json:"chain,omitempty"` // the default chain target dnsmasq named to iPXE
+	Chained  string    `json:"chained,omitempty"`
+	HostRan  bool      `json:"host_script_ran,omitempty"`
+	MBAsked  bool      `json:"matchbox_asked,omitempty"`
+	MBMatch  *bool     `json:"matchbox_matched,omitempty"`
+	Default  bool      `json:"default_chained,omitempty"`
+	Markers  []string  `json:"markers,omitempty"`
+	Root     string    `json:"root,omitempty"`
+	Events   []Event   `json:"events"`
+	Dropped  int       `json:"events_dropped,omitempty"`
+}
+
+// Machine is one MAC this instance has heard from.
+type Machine struct {
+	MAC        string            `json:"mac"`
+	Name       string            `json:"name,omitempty"`
+	Note       string            `json:"note,omitempty"`
+	NamedAt    time.Time         `json:"named_at,omitzero"`
+	Serial     string            `json:"serial,omitempty"`
+	Platform   string            `json:"platform,omitempty"`
+	Firmware   string            `json:"firmware,omitempty"`
+	PiModel    string            `json:"pi_model,omitempty"`
+	FirstSeen  time.Time         `json:"first_seen,omitzero"`
+	LastSeen   time.Time         `json:"last_seen,omitzero"`
+	IP         string            `json:"ip,omitempty"`
+	Labels     map[string]string `json:"matchbox_labels,omitempty"`
+	LabelsSeen time.Time         `json:"matchbox_labels_seen,omitzero"`
+	Boots      []*Boot           `json:"-"`
+}
+
+// Binding: an IP address was used by a MAC.
+type Binding struct {
+	IP   string    `json:"ip"`
+	MAC  string    `json:"mac"`
+	From time.Time `json:"from"`
+	Last time.Time `json:"last"`
+	Src  string    `json:"src"`
+}
+
+// Address: TFTP requests of an IP that could not be joined to a MAC.
+type Address struct {
+	IP       string    `json:"ip"`
+	First    time.Time `json:"first"`
+	Last     time.Time `json:"last"`
+	Requests int       `json:"requests"`
+	Paths    []string  `json:"recent_paths"`
+}
+
+type mbRecent struct {
+	T   time.Time
+	MAC string
+}
+
+// Engine holds the machines and everything learnt from the logs.
+type Engine struct {
+	mu           sync.RWMutex
+	Machines     map[string]*Machine
+	Unknown      map[string]*Address
+	Bindings     []Binding
+	Serials      map[string]string // Pi serial (8 hex digits) -> MAC
+	Logs         map[string]*TailState
+	DefaultChain string
+	BootsCap     int
+	ProductName  string
+
+	recentDHCP []DHCPEvent
+	recentMB   []mbRecent
+	pending    []item
+	dirtyM     bool
+	dirtyH     bool
+}
+
+func newEngine(bootsCap int) *Engine {
+	return &Engine{Machines: map[string]*Machine{}, Unknown: map[string]*Address{},
+		Serials: map[string]string{}, Logs: map[string]*TailState{}, BootsCap: bootsCap}
+}
+
+// item is one parsed log event of any kind.
+type item struct {
+	T    time.Time
+	Seq  int64 // order of the log lines, for events in the same second
+	dhcp *DHCPEvent
+	tftp *TFTPEvent
+	mb   *MatchboxEvent
+}
+
+func (e *Engine) machine(mac string, t time.Time) *Machine {
+	m := e.Machines[mac]
+	if m == nil {
+		m = &Machine{MAC: mac, FirstSeen: t}
+		e.Machines[mac] = m
+		e.dirtyM = true
+	}
+	if m.FirstSeen.IsZero() || t.Before(m.FirstSeen) {
+		m.FirstSeen = t
+	}
+	return m
+}
+
+// bind records that ip was used by mac at t.
+func (e *Engine) bind(ip, mac string, t time.Time, src string) {
+	if ip == "" || mac == "" {
+		return
+	}
+	for i := len(e.Bindings) - 1; i >= 0; i-- {
+		b := &e.Bindings[i]
+		if b.IP != ip {
+			continue
+		}
+		if b.MAC == mac {
+			if t.Sub(b.Last) > time.Minute || t.Before(b.From) {
+				e.dirtyH = true
+			}
+			if t.After(b.Last) {
+				b.Last = t
+			}
+			if t.Before(b.From) {
+				b.From = t
+			}
+			return
+		}
+		if !t.After(b.From) {
+			// an older binding of another MAC: keep looking
+			continue
+		}
+		break
+	}
+	e.Bindings = append(e.Bindings, Binding{IP: ip, MAC: mac, From: t, Last: t, Src: src})
+	sort.SliceStable(e.Bindings, func(i, j int) bool { return e.Bindings[i].From.Before(e.Bindings[j].From) })
+	if len(e.Bindings) > maxBindings {
+		e.Bindings = e.Bindings[len(e.Bindings)-maxBindings:]
+	}
+	e.dirtyH = true
+}
+
+// lookup returns the MAC that used ip at t.
+func (e *Engine) lookup(ip string, t time.Time) string {
+	best := -1
+	for i, b := range e.Bindings {
+		if b.IP != ip || b.From.After(t.Add(bindAhead)) || t.After(b.Last.Add(bindValid)) {
+			continue
+		}
+		if best < 0 || b.From.After(e.Bindings[best].From) {
+			best = i
+		}
+	}
+	if best < 0 {
+		return ""
+	}
+	return e.Bindings[best].MAC
+}
+
+// ipOf returns the latest IP bound to mac.
+func (e *Engine) ipOf(mac string) (string, time.Time) {
+	var ip string
+	var last time.Time
+	for _, b := range e.Bindings {
+		if b.MAC == mac && !b.Last.Before(last) {
+			ip, last = b.IP, b.Last
+		}
+	}
+	return ip, last
+}
+
+// byWindow: the single MAC that got a ProxyDHCP answer near t, if exactly one.
+func (e *Engine) byWindow(t time.Time) string {
+	macs := map[string]bool{}
+	for _, d := range e.recentDHCP {
+		if d.T.Before(t.Add(-windowBefore)) || d.T.After(t.Add(windowAfter)) {
+			continue
+		}
+		macs[d.MAC] = true
+	}
+	if len(macs) != 1 {
+		return ""
+	}
+	for m := range macs {
+		return m
+	}
+	return ""
+}
+
+// Ingest takes one batch of parsed events (any order) at wall time now.
+// final=true joins or gives up every pending TFTP request (tests, shutdown).
+func (e *Engine) Ingest(items []item, now time.Time, final bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	// strong bindings first, so that a request is joined by a later line of
+	// the same batch (the host script request comes milliseconds after
+	// boot.ipxe)
+	for _, it := range items {
+		switch {
+		case it.dhcp != nil && it.dhcp.Port4011 && it.dhcp.IP != "":
+			e.bind(it.dhcp.IP, it.dhcp.MAC, it.T, "port 4011")
+		case it.tftp != nil:
+			in := classifyTFTP(it.tftp)
+			if in.hostsMAC != "" {
+				e.bind(it.tftp.IP, in.hostsMAC, it.T, "path")
+			}
+		case it.mb != nil && it.mb.MAC != "":
+			if s := it.mb.Labels["serial"]; len(s) >= 8 {
+				ser := strings.ToLower(s[len(s)-8:])
+				if isHex(ser) && e.Serials[ser] != it.mb.MAC {
+					e.Serials[ser] = it.mb.MAC
+					e.dirtyH = true
+				}
+			}
+		}
+	}
+	items = append(items, e.pending...)
+	e.pending = nil
+	sortItems(items)
+	var newest time.Time
+	for _, it := range items {
+		if it.T.After(newest) {
+			newest = it.T
+		}
+	}
+	for _, it := range items {
+		switch {
+		case it.dhcp != nil:
+			e.recentDHCP = append(e.recentDHCP, *it.dhcp)
+			e.addDHCP(it.dhcp)
+		case it.mb != nil:
+			e.addMatchbox(it.mb)
+		case it.tftp != nil:
+			if !e.addTFTP(it.tftp) {
+				if !final && newest.Sub(it.T) < pendingMax {
+					e.pending = append(e.pending, it)
+				} else {
+					e.addUnknown(it.tftp)
+				}
+			}
+		}
+	}
+	// forget old in-memory helpers
+	cut := newest.Add(-10 * time.Minute)
+	if now.After(newest) {
+		cut = now.Add(-10 * time.Minute)
+	}
+	e.recentDHCP = filterDHCP(e.recentDHCP, cut)
+	var mb []mbRecent
+	for _, r := range e.recentMB {
+		if r.T.After(cut) {
+			mb = append(mb, r)
+		}
+	}
+	e.recentMB = mb
+}
+
+func sortItems(items []item) {
+	sort.SliceStable(items, func(i, j int) bool {
+		if !items[i].T.Equal(items[j].T) {
+			return items[i].T.Before(items[j].T)
+		}
+		return items[i].Seq < items[j].Seq
+	})
+}
+
+func filterDHCP(in []DHCPEvent, cut time.Time) []DHCPEvent {
+	out := in[:0]
+	for _, d := range in {
+		if d.T.After(cut) {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func isHex(s string) bool {
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return s != ""
+}
+
+// startKind tells whether an event may start a new boot.
+type startKind int
+
+const (
+	skNone     startKind = iota
+	skROM                // Pi boot ROM
+	skFirmware           // PC firmware, or a Pi's U-Boot or UEFI firmware
+)
+
+// boot returns the boot an event at t belongs to, starting a new one when
+// the grouping rule says so.
+func (e *Engine) boot(m *Machine, t time.Time, sk startKind) *Boot {
+	var cur *Boot
+	if n := len(m.Boots); n > 0 {
+		cur = m.Boots[n-1]
+	}
+	if cur != nil && t.Before(cur.End) {
+		// late event (a TFTP request joined after a retry): the boot it falls in
+		for i := len(m.Boots) - 1; i >= 0; i-- {
+			if !t.Before(m.Boots[i].Start) || i == 0 {
+				return m.Boots[i]
+			}
+		}
+	}
+	start := cur == nil || t.Sub(cur.End) > bootGap
+	if !start && cur != nil {
+		switch sk {
+		case skROM:
+			// A Pi 3's boot ROM loads bootcode.bin, which asks DHCP again
+			// in the same way: that is still the same boot.
+			start = (cur.Stage >= StFirmware && !onlyBootcode(cur)) || t.Sub(cur.End) > romRepeat
+		case skFirmware:
+			start = cur.Stage >= StIPXE || t.Sub(cur.End) > firmwareGap
+		}
+	}
+	if start {
+		cur = &Boot{Start: t, End: t}
+		m.Boots = append(m.Boots, cur)
+		if e.BootsCap > 0 && len(m.Boots) > e.BootsCap {
+			m.Boots = m.Boots[len(m.Boots)-e.BootsCap:]
+		}
+	}
+	return cur
+}
+
+// onlyBootcode: the boot has fetched no firmware file but bootcode.bin.
+func onlyBootcode(b *Boot) bool {
+	for _, e := range b.Events {
+		if e.Stage >= StFirmware && !strings.Contains(e.Text, "bootcode.bin") {
+			return false
+		}
+	}
+	return true
+}
+
+func (b *Boot) add(ev Event) {
+	if len(b.Events) >= eventsPerBoot {
+		b.Dropped++
+	} else {
+		i := sort.Search(len(b.Events), func(i int) bool { return b.Events[i].T.After(ev.T) })
+		b.Events = append(b.Events, Event{})
+		copy(b.Events[i+1:], b.Events[i:])
+		b.Events[i] = ev
+	}
+	if ev.T.After(b.End) {
+		b.End = ev.T
+	}
+	if ev.T.Before(b.Start) {
+		b.Start = ev.T
+	}
+	if ev.Stage > b.Stage {
+		b.Stage = ev.Stage
+	}
+}
+
+func (e *Engine) touch(m *Machine, b *Boot, t time.Time) {
+	if t.After(m.LastSeen) {
+		m.LastSeen = t
+	}
+	if b.Platform != "" && (m.Platform != b.Platform || m.Firmware != b.Firmware && b.Firmware != "" || m.PiModel != b.PiModel && b.PiModel != "") {
+		m.Platform = b.Platform
+		if b.Firmware != "" {
+			m.Firmware = b.Firmware
+		}
+		if b.PiModel != "" {
+			m.PiModel = b.PiModel
+		}
+		e.dirtyM = true
+	}
+	e.dirtyH = true
+}
+
+func (e *Engine) addDHCP(d *DHCPEvent) {
+	k := classifyDHCP(d, e.ProductName)
+	m := e.machine(d.MAC, d.T)
+	sk := skNone
+	switch {
+	case k.rom:
+		sk = skROM
+	case !k.ipxe:
+		sk = skFirmware
+	}
+	b := e.boot(m, d.T, sk)
+	st := StDHCP
+	if k.ipxe {
+		st = StIPXE
+		if d.Bootfile != "" {
+			b.Chain = d.Bootfile
+			e.DefaultChain = d.Bootfile
+		}
+	}
+	if k.platform != "" {
+		if b.Platform == "" || (k.platform == PfPi && b.Platform != PfPi) {
+			b.Platform = k.platform
+		}
+	}
+	if k.firmware != "" && b.Firmware == "" {
+		b.Firmware = k.firmware
+	}
+	if d.IP != "" && b.IP == "" {
+		b.IP = d.IP
+	}
+	b.add(Event{T: d.T, Stage: st, Src: "dhcp", Text: k.desc})
+	e.touch(m, b, d.T)
+}
+
+func (e *Engine) addTFTP(t *TFTPEvent) bool {
+	in := classifyTFTP(t)
+	mac := e.lookup(t.IP, t.T)
+	if mac == "" && in.serial != "" {
+		if m := e.Serials[in.serial]; m != "" {
+			mac = m
+			e.bind(t.IP, mac, t.T, "pi serial")
+		}
+	}
+	if mac == "" {
+		if m := e.byWindow(t.T); m != "" {
+			mac = m
+			e.bind(t.IP, mac, t.T, "time")
+		}
+	}
+	if mac == "" {
+		return false
+	}
+	m := e.machine(mac, t.T)
+	if in.serial != "" {
+		if m.Serial != in.serial {
+			m.Serial = in.serial
+			e.dirtyM = true
+		}
+		if e.Serials[in.serial] == "" {
+			e.Serials[in.serial] = mac
+		}
+	}
+	if m.IP != t.IP {
+		m.IP = t.IP
+		e.dirtyM = true
+	}
+	b := e.boot(m, t.T, skNone)
+	if b.IP == "" {
+		b.IP = t.IP
+	}
+	if in.platform != "" {
+		if b.Platform == "" || in.platform == PfPi && b.Platform == PfARM64 {
+			b.Platform = in.platform
+		}
+	}
+	if in.firmware != "" && b.Firmware == "" {
+		b.Firmware = in.firmware
+	}
+	if b.Platform == PfPi && b.Firmware == "" && t.Path == "ipxe/snponly-arm64.efi" && t.Result == "sent" {
+		b.Firmware = FwUEFI
+	}
+	if in.piModel != "" && b.PiModel == "" {
+		b.PiModel = in.piModel
+	}
+	switch in.decided {
+	case "host script":
+		b.HostRan = true
+	case "Matchbox":
+		b.MBAsked = true
+	}
+	if in.marker != "" {
+		b.Markers = append(b.Markers, in.marker)
+		in.desc = "marker: " + markerText(in.marker)
+	}
+	if b.Chain != "" && t.Result == "sent" && chainPath(b.Chain) == t.Path {
+		b.Default = true
+		in.desc = "default chain target " + t.Path
+	}
+	if in.stage == StChain && t.Result == "sent" {
+		b.Chained = t.Path
+	}
+	b.add(Event{T: t.T, Stage: in.stage, Src: "tftp", Text: in.desc})
+	e.touch(m, b, t.T)
+	return true
+}
+
+// chainPath is the TFTP path of a tftp:// chain target ("" otherwise).
+func chainPath(chain string) string {
+	u, err := url.Parse(chain)
+	if err != nil || u.Scheme != "tftp" {
+		return ""
+	}
+	return strings.TrimPrefix(path.Clean(u.Path), "/")
+}
+
+func (e *Engine) addMatchbox(ev *MatchboxEvent) {
+	switch {
+	case ev.Path == "/ipxe" && ev.MAC != "":
+		m := e.machine(ev.MAC, ev.T)
+		m.Labels = ev.Labels
+		m.LabelsSeen = ev.T
+		e.dirtyM = true
+		b := e.boot(m, ev.T, skNone)
+		b.MBAsked = true
+		matched := ev.Matched
+		b.MBMatch = &matched
+		text := "Matchbox: no matching group"
+		st := StDecision
+		if matched {
+			text = "Matchbox answered with a profile"
+			e.recentMB = append(e.recentMB, mbRecent{ev.T, ev.MAC})
+		}
+		if b.Platform == "" {
+			switch ev.Labels["arch"] {
+			case "arm64":
+				b.Platform = PfARM64
+			case "x86_64":
+				b.Platform = PfX86UEFI
+			case "i386":
+				b.Platform = PfX86BIOS
+			}
+		}
+		b.add(Event{T: ev.T, Stage: st, Src: "matchbox", Text: text})
+		e.touch(m, b, ev.T)
+	case ev.MAC != "":
+		m := e.machine(ev.MAC, ev.T)
+		b := e.boot(m, ev.T, skNone)
+		b.add(Event{T: ev.T, Stage: StKernel, Src: "matchbox", Text: "Matchbox " + ev.Path})
+		e.touch(m, b, ev.T)
+	case strings.HasPrefix(ev.Path, "/assets/"):
+		// no MAC or address in the line: given to the one machine that got
+		// a profile from Matchbox in the 5 minutes before, if exactly one
+		macs := map[string]bool{}
+		for _, r := range e.recentMB {
+			if !r.T.After(ev.T) && ev.T.Sub(r.T) <= 5*time.Minute {
+				macs[r.MAC] = true
+			}
+		}
+		if len(macs) != 1 {
+			return
+		}
+		for mac := range macs {
+			m := e.machine(mac, ev.T)
+			b := e.boot(m, ev.T, skNone)
+			b.add(Event{T: ev.T, Stage: StKernel, Src: "matchbox", Text: "Matchbox " + ev.Path + " (by time: the only machine served then)"})
+			e.touch(m, b, ev.T)
+		}
+	}
+}
+
+func (e *Engine) addUnknown(t *TFTPEvent) {
+	a := e.Unknown[t.IP]
+	if a == nil {
+		if len(e.Unknown) >= maxUnknown {
+			var oldest string
+			for ip, x := range e.Unknown {
+				if oldest == "" || x.Last.Before(e.Unknown[oldest].Last) {
+					oldest = ip
+				}
+			}
+			delete(e.Unknown, oldest)
+		}
+		a = &Address{IP: t.IP, First: t.T}
+		e.Unknown[t.IP] = a
+	}
+	a.Requests++
+	if t.T.After(a.Last) {
+		a.Last = t.T
+	}
+	a.Paths = append(a.Paths, t.Path)
+	if len(a.Paths) > 10 {
+		a.Paths = a.Paths[len(a.Paths)-10:]
+	}
+	e.dirtyH = true
+}
+
+// Observe applies what the nfs and iscsi status files show to the last boot
+// of each machine whose address is known.
+func (e *Engine) Observe(nfs *NFSStatus, iscsi *ISCSIStatus) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, m := range e.Machines {
+		if len(m.Boots) == 0 {
+			continue
+		}
+		b := m.Boots[len(m.Boots)-1]
+		ip := b.IP
+		if ip == "" {
+			ip = m.IP
+		}
+		if ip == "" {
+			continue
+		}
+		if nfs != nil {
+			for _, c := range nfs.Clients {
+				if c.IP != ip || c.LastSeen.Before(b.Start) {
+					continue
+				}
+				v := "NFSv4"
+				if c.NFSv3 && !c.NFSv4 {
+					v = "NFSv3"
+				}
+				text := "NFS client seen (" + v + ")"
+				if b.Root != text {
+					b.Root = text
+					b.add(Event{T: c.LastSeen, Stage: StRoot, Src: "status", Text: text + ", last request " + c.LastSeen.Format("15:04:05")})
+					e.dirtyH = true
+				}
+			}
+		}
+		if iscsi != nil {
+			for _, d := range iscsi.Disks {
+				for _, c := range d.Connected {
+					if c.IP != ip {
+						continue
+					}
+					text := "iSCSI disk " + d.Name + " connected"
+					if b.Root != text {
+						t := iscsi.Updated
+						if t.Before(b.End) {
+							t = b.End
+						}
+						b.Root = text
+						b.add(Event{T: t, Stage: StRoot, Src: "status", Text: text + " (" + c.Initiator + ")"})
+						e.dirtyH = true
+					}
+				}
+			}
+		}
+	}
+}
+
+// Learn the neighbour table: valid from now.
+func (e *Engine) LearnARP(entries []arpEntry, now time.Time) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, a := range entries {
+		e.bind(a.IP, a.MAC, now, "neighbour table")
+	}
+}
+
+// decidedText: what the boot's log says decided it.
+func (b *Boot) decidedText() string {
+	var s string
+	switch {
+	case b.Default || (b.Stage >= StChain && !b.HostRan && (b.MBMatch == nil || !*b.MBMatch)):
+		s = "default"
+		if b.MBMatch != nil && !*b.MBMatch {
+			s += " (no Matchbox group)"
+		}
+		if b.HostRan {
+			s += ", after the host script returned"
+		}
+	case b.MBMatch != nil && *b.MBMatch:
+		s = "Matchbox profile"
+		if b.HostRan {
+			s += ", after the host script returned"
+		}
+	case b.HostRan:
+		s = "host script"
+	case b.MBAsked:
+		s = "Matchbox asked"
+	}
+	return s
+}
+
+// gotTo: the furthest stage, in words, with the last marker.
+func (b *Boot) gotTo() string {
+	s := stageNames[b.Stage]
+	switch b.Stage {
+	case StDecision:
+		switch {
+		case b.MBMatch != nil && *b.MBMatch:
+			s = "Matchbox profile served"
+		case b.MBMatch != nil:
+			s = "Matchbox asked, no group"
+		case b.HostRan:
+			s = "host script ran"
+		case b.MBAsked:
+			s = "Matchbox asked"
+		}
+	case StChain:
+		if b.Default {
+			s = "default chain loaded"
+		} else if b.Chained != "" {
+			s = "chained " + path.Base(b.Chained)
+		}
+	case StFirmware:
+		if b.Firmware != "" {
+			s = "firmware files (" + b.Firmware + ")"
+		}
+	case StRoot:
+		s = b.Root
+	}
+	if n := len(b.Markers); n > 0 {
+		s += "; " + markerText(b.Markers[n-1])
+	}
+	return s
+}

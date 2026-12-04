@@ -1,0 +1,31 @@
+# Web pages and JSON API that show a network-boot deployment (UI_ENABLED=1).
+# One static Go binary, standard library only. Built by
+# .github/workflows/build-ui.yml for linux/amd64 and linux/arm64; by hand:
+#   docker build -t local/pxe-ui ui-build
+#   docker buildx build --platform linux/amd64,linux/arm64 -t <name> ui-build
+#
+# The builder runs on the build machine's own architecture and cross-compiles
+# (Go needs no emulator for that); the final image has no RUN step, so a
+# multi-architecture build needs no QEMU either.
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine3.24 AS build
+ARG TARGETOS=linux
+ARG TARGETARCH
+ARG VERSION=dev
+WORKDIR /src
+COPY go.mod ./
+COPY . .
+RUN go vet ./... \
+ && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o /out/pxe-ui . \
+ && mkdir -p /out/data
+
+# scratch: the binary is static and needs no shell, CA certificates or time
+# zone data (it talks plain HTTP to Matchbox on 127.0.0.1 and shows UTC).
+# It starts as root only to give a root-owned /data to PUID:PGID, then
+# switches to PUID:PGID before it opens its port or reads the deployment.
+FROM scratch
+COPY --from=build /out/pxe-ui /pxe-ui
+COPY --from=build /out/data /data
+EXPOSE 8081
+HEALTHCHECK --interval=60s --timeout=5s --start-period=20s CMD ["/pxe-ui", "healthcheck"]
+ENTRYPOINT ["/pxe-ui"]

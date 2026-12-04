@@ -1,0 +1,21 @@
+{{define "content"}}{{$d := .Data}}
+<h1>iSCSI disks</h1>
+{{if $d.Note}}<p class="note">{{$d.Note}}</p>{{else}}
+<p class="sub">From the iscsi service's status file, updated {{ts $d.Updated}} ({{age $d.Updated}}). "Connected" is observed by the target; "configured for" comes from what decides each machine's boot.</p>
+<h2>Disks</h2>
+{{if $d.Disks}}<table class="list">
+<thead><tr><th>Disk</th><th>Size, used</th><th>Target</th><th>Connected</th><th>Configured for</th></tr></thead>
+<tbody>{{range $d.Disks}}<tr>
+ <td data-label="Disk"><code>{{.Name}}</code></td>
+ <td data-label="Size">{{bytes .Size}}, {{bytes .Used}} used</td>
+ <td data-label="Target">{{if .Target}}<code>{{.Target}}</code>{{else}}not published{{end}}</td>
+ <td data-label="Connected">{{range .Connected}}<div>{{with .Machine}}<a href="/machines/{{.MAC}}">{{name .Name .MAC}}</a>{{else}}{{.IP}}{{end}} <span class="sub">{{.Initiator}}</span></div>{{else}}–{{end}}</td>
+ <td data-label="Configured for">{{range .ConfiguredFor}}<a href="/machines/{{.MAC}}">{{name .Name .MAC}}</a> {{else}}–{{end}}</td>
+</tr>{{end}}</tbody></table>{{else}}<p>None.</p>{{end}}
+<h2>Bases</h2>
+{{if $d.Bases}}<table class="list">
+<thead><tr><th>Base</th><th>Size</th><th>Used on the host</th></tr></thead>
+<tbody>{{range $d.Bases}}<tr><td data-label="Base"><code>{{.Name}}</code></td><td data-label="Size">{{bytes .Size}}</td><td data-label="Used">{{bytes .Used}}</td></tr>{{end}}</tbody></table>{{else}}<p>None.</p>{{end}}
+{{end}}
+{{if $d.Missing}}<h2>Configured but not on the target</h2><ul>{{range $r, $ms := $d.Missing}}<li><code>{{$r}}</code>: {{range $ms}}<a href="/machines/{{.MAC}}">{{name .Name .MAC}}</a> {{end}}</li>{{end}}</ul>{{end}}
+{{end}}

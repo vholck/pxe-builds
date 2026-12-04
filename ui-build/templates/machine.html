@@ -1,0 +1,47 @@
+{{define "content"}}{{$d := .Data}}
+<h1>{{name $d.Name $d.MAC}} <code class="h">{{$d.MAC}}</code></h1>
+<dl class="facts">
+ <dt>Platform</dt><dd>{{$d.Platform}}</dd>
+ {{if $d.Serial}}<dt>Pi serial</dt><dd><code>{{$d.Serial}}</code>{{if $d.UEFIDir}} · <code>{{$d.UEFIDir.Serial}}/</code> in the TFTP root: {{$d.UEFIDir.Firmware}}{{if $d.UEFIDir.Model}} (Pi {{$d.UEFIDir.Model}}){{end}}, made {{$d.UEFIDir.Made}}{{else}} · no <code>{{$d.Serial}}/</code> directory: the shared U-Boot files{{end}}</dd>{{end}}
+ <dt>Last address</dt><dd>{{if $d.IP}}{{$d.IP}}{{else}}–{{end}}</dd>
+ <dt>Seen</dt><dd>first {{ts $d.FirstSeen}}, last {{ts $d.LastSeen}} ({{age $d.LastSeen}})</dd>
+</dl>
+
+<form class="name" method="post" action="/machines/{{$d.MAC}}/name">
+ <label>Name <input name="name" value="{{$d.Name}}" maxlength="64"></label>
+ <label>Note <input name="note" value="{{$d.Note}}" maxlength="500"></label>
+ <button>Save on {{.Instance.Name}}</button>
+</form>
+
+<h2>What decides its boot</h2>
+<p><b>{{$d.Decision.By}}</b>: {{$d.Decision.What}}</p>
+<ol class="steps">
+{{range $d.Decision.Steps}}<li class="s-{{.State}}">{{.Text}}</li>{{end}}
+</ol>
+{{with $d.Decision.Uses}}{{if or .NFSRoots .Disks}}<p>Configured to use (from the script or profile, not observed):
+{{range .NFSRoots}} NFS root <a href="/roots"><code>{{.}}</code></a>{{end}}{{range .Disks}} iSCSI disk <a href="/disks"><code>{{.}}</code></a>{{end}}</p>{{end}}{{end}}
+<p class="sub">Matchbox labels: {{range $k, $v := $d.Decision.Labels}}<code>{{$k}}={{$v}}</code> {{end}}<br>From {{$d.Decision.LabelsFrom}}.</p>
+
+{{if $d.Decision.HostScriptHas}}
+<h3>Host script <code>ipxe/hosts/{{$d.MAC}}.ipxe</code></h3>
+<pre>{{$d.Decision.HostScript}}</pre>
+{{end}}
+{{if $d.Preview}}
+<h3>What Matchbox answers now</h3>
+<p class="sub"><code>{{$d.Preview.URL}}</code>: {{if $d.Preview.Error}}no answer ({{$d.Preview.Error}}){{else}}HTTP {{$d.Preview.Status}}{{if eq $d.Preview.Status 404}}: no matching group or profile, so boot.ipxe goes on to the default{{end}}{{end}}</p>
+{{if and $d.Preview.Body (eq $d.Preview.Status 200)}}<pre>{{$d.Preview.Body}}</pre>{{end}}
+{{end}}
+
+<h2>Boots</h2>
+{{if not $d.Boots}}<p>No boot recorded.</p>{{end}}
+{{range $i, $b := $d.Boots}}
+<details class="boot"{{if eq $i 0}} open{{end}}>
+ <summary><b>{{ts $b.Start}}</b> <span class="sub">{{age $b.Start}}</span> · {{$b.Platform}}{{if $b.IP}} · {{$b.IP}}{{end}} · got to <span class="st st{{$b.Stage}}">{{$b.GotTo}}</span>{{if $b.Decided}} · decided: {{$b.Decided}}{{end}}</summary>
+ {{if $b.Chain}}<p class="sub">Default chain target named by dnsmasq: <code>{{$b.Chain}}</code></p>{{end}}
+ <table class="events">
+ {{range $b.Events}}<tr class="src-{{.Src}}"><td class="t">{{clock .T}}</td><td class="o">{{offset .T $b.Start}}</td><td class="src">{{.Src}}</td><td>{{.Text}}</td></tr>{{end}}
+ </table>
+ {{if $b.Dropped}}<p class="sub">{{$b.Dropped}} more events not kept.</p>{{end}}
+</details>
+{{end}}
+{{end}}

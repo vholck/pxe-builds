@@ -1,0 +1,75 @@
+:root {
+  --bg: #ffffff; --fg: #1b1d21; --muted: #5d6470; --line: #d9dde3; --head: #f2f4f7;
+  --link: #0b5cad; --code: #f2f4f7; --ok: #1d7a3a; --warn: #9a5b00; --bad: #b3261e;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15171b; --fg: #e3e6ea; --muted: #9aa2ad; --line: #30353d; --head: #1e2127;
+    --link: #7ab4ff; --code: #22262d; --ok: #5fc27a; --warn: #e2a64a; --bad: #ff8a80;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+a { color: var(--link); }
+code, pre { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; font-size: 12.5px; }
+code { background: var(--code); padding: 0 .25em; border-radius: 3px; overflow-wrap: anywhere; }
+pre { background: var(--code); padding: .6em .8em; overflow-x: auto; border-radius: 4px; margin: .4em 0 1em; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: .3em 1.2em; padding: .5em 16px; }
+.bar a { color: inherit; text-decoration: none; }
+.bar .inst { font-weight: 700; font-size: 1.15em; letter-spacing: .02em; }
+.bar nav { display: flex; flex-wrap: wrap; gap: .2em .9em; }
+.bar nav a { opacity: .85; padding: .1em 0; border-bottom: 2px solid transparent; }
+.bar nav a[aria-current] { opacity: 1; border-bottom-color: currentColor; }
+.bar .peers { margin-left: auto; font-size: .9em; opacity: .9; }
+.bar .peers a { text-decoration: underline; }
+main { padding: 0 16px 1em; max-width: 1400px; }
+h1 { font-size: 1.35em; margin: .7em 0 .4em; }
+h1 .h { font-size: .6em; vertical-align: middle; }
+h2 { font-size: 1.1em; margin: 1.4em 0 .4em; }
+h3 { font-size: 1em; margin: 1.1em 0 .3em; }
+.sub { color: var(--muted); font-size: .9em; }
+.note { border-left: 3px solid var(--warn); padding: .3em .7em; background: var(--head); }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; vertical-align: top; padding: .3em .55em; border-bottom: 1px solid var(--line); }
+thead th { background: var(--head); font-weight: 600; white-space: nowrap; }
+td.paths { font-size: .9em; overflow-wrap: anywhere; }
+.k-host-script { color: var(--warn); }
+.k-matchbox { color: var(--ok); }
+.st { white-space: normal; }
+.st1, .st2 { color: var(--bad); }
+.st3, .st4 { color: var(--warn); }
+.st5, .st6, .st7, .st8 { color: var(--ok); }
+dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: .15em 1em; margin: .3em 0 1em; }
+dl.facts dt { color: var(--muted); }
+dl.facts dd { margin: 0; }
+form.name { display: flex; flex-wrap: wrap; gap: .5em 1em; align-items: end; margin: .5em 0 1em; }
+form.name label { display: flex; flex-direction: column; font-size: .9em; color: var(--muted); }
+form.name input { font: inherit; padding: .25em .4em; min-width: 14em; background: var(--bg); color: var(--fg);
+  border: 1px solid var(--line); border-radius: 3px; }
+form.name button { font: inherit; padding: .3em .8em; cursor: pointer; }
+ol.steps { margin: .3em 0 .8em; padding-left: 1.6em; }
+ol.steps li.s-decides { font-weight: 600; }
+ol.steps li.s-passed, ol.steps li.s-off { color: var(--muted); }
+details.boot, details.image { border: 1px solid var(--line); border-radius: 4px; margin: .4em 0; padding: .3em .6em; }
+details summary { cursor: pointer; }
+table.events td { padding: .1em .45em; border: 0; font-size: .92em; }
+table.events td.t, table.events td.o { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
+table.events td.src { color: var(--muted); font-size: .85em; }
+table.events tr.src-matchbox td:last-child { color: var(--ok); }
+table.events tr.src-status td:last-child { color: var(--ok); font-weight: 600; }
+.info pre { margin-top: .1em; }
+footer { color: var(--muted); font-size: .85em; padding: 1em 16px 2em; border-top: 1px solid var(--line); margin-top: 2em; }
+
+/* phones: each table row becomes a block, each cell labelled */
+@media (max-width: 760px) {
+  table.list thead { display: none; }
+  table.list, table.list tbody, table.list tr, table.list td { display: block; width: 100%; }
+  table.list tr { border-bottom: 1px solid var(--line); padding: .35em 0; }
+  table.list td { border: 0; padding: .1em 0 .1em 7.5em; position: relative; min-height: 1.4em; }
+  table.list td::before { content: attr(data-label); position: absolute; left: 0; width: 7em;
+    color: var(--muted); font-size: .85em; }
+  table.events td.src { display: none; }
+  .bar .peers { margin-left: 0; }
+}

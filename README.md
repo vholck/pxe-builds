@@ -26,6 +26,7 @@ All images are public: `ghcr.io/vholck/pxe-builds/<name>`, tagged with the commi
 | `iscsi` | [iscsi-build/](iscsi-build/) | Runs tgt with one target per disk image, with a helper to make, copy and reset disks |
 | `smb` | [smb-build/](smb-build/) | Runs Samba with one read-only share for installation media, for Windows Setup started from Windows PE over the network |
 | `proxmox` | [proxmox-build/](proxmox-build/) | Stage mode: downloads a pinned Proxmox VE ISO, checks it and prepares kernel, initrd and ISO for network boot with your answer URL (into an HTTP server's directory). Answer mode: answers the automated installer with the answer file for that machine's MAC address |
+| `ui` | [ui-build/](ui-build/) | Optional: web pages and a JSON API that show the deployment: the machines that boot from it and how far each boot got, what decides each machine's boot, NFS roots, iSCSI disks, deployed versions. Reads the data directories and the logs of dnsmasq and Matchbox, writes only its own data; no Docker socket |
 | `roots-stage` | [roots-build/](roots-build/) | Downloads one pinned root file system (`debian-arm64`, `debian-amd64`: release assets `root-<name>-<tag>`, built weekly), checks it and unpacks it as `ro/<name>@<tag>` into the NFS server's directory, then points `ro/<name>@current` at it |
 
 A stage image deletes only the files listed in its own manifest (`build-info/<image>/published-files`), so files you add to the TFTP root stay: a script `ipxe/hosts/<mac>.ipxe` for one machine, Ignition configs in `coreos/ignition/`, a hand-made `<serial>/` directory for one Pi. `build-info/` also records exactly what was built: source commits, patches, settings.
@@ -68,7 +69,7 @@ What exists upstream for each change, and when it can be dropped, is tracked in 
 
 ## Using the images
 
-[examples/compose/](examples/compose/) is a complete deployment: dnsmasq as ProxyDHCP and TFTP server next to your router's DHCP, fed by the stage images, with optional Matchbox, NFS and iSCSI. Copy it, fill in `.env` from `.env.example`, and run `docker compose up -d`.
+[examples/compose/](examples/compose/) is a complete deployment: dnsmasq as ProxyDHCP and TFTP server next to your router's DHCP, fed by the stage images, with optional Matchbox, NFS, iSCSI and web pages that show it all (`ui`). Copy it, fill in `.env` from `.env.example`, and run `docker compose up -d`.
 
 The boot flow it gives:
 

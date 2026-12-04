@@ -1,0 +1,31 @@
+{{define "content"}}{{$d := .Data}}
+<h1>Machines</h1>
+{{if $d.LogState}}<p class="note">{{$d.LogState}}</p>{{end}}
+{{if $d.Machines}}
+<table class="list">
+<thead><tr><th>Machine</th><th>MAC</th><th>Platform, firmware</th><th>Boots</th><th>Decided by</th><th>Last boot</th><th>Got to</th></tr></thead>
+<tbody>
+{{range $d.Machines}}<tr>
+ <td data-label="Machine"><a href="/machines/{{.MAC}}">{{name .Name .MAC}}</a>{{if .Note}}<div class="sub">{{.Note}}</div>{{end}}</td>
+ <td data-label="MAC"><code>{{.MAC}}</code>{{if .IP}}<div class="sub">{{.IP}}</div>{{end}}</td>
+ <td data-label="Platform">{{.Platform}}{{if .Serial}}<div class="sub">serial {{.Serial}}</div>{{end}}</td>
+ <td data-label="Boots">{{.Decision.What}}</td>
+ <td data-label="Decided by" class="k-{{.Decision.Kind}}">{{.Decision.By}}</td>
+ <td data-label="Last boot">{{if .LastBoot}}{{short .LastBoot.Start}}<div class="sub">{{age .LastBoot.Start}}</div>{{else}}–{{end}}</td>
+ <td data-label="Got to">{{if .LastBoot}}<span class="st st{{.LastBoot.Stage}}">{{.LastBoot.GotTo}}</span>{{else}}–{{end}}</td>
+</tr>{{end}}
+</tbody>
+</table>
+<p class="sub">"Boots" and "Decided by" are what the files decide now (host script, Matchbox group, default); "Got to" is how far the last boot got in the logs. A row opens the machine's page.</p>
+{{end}}
+{{if $d.Unknown}}
+<h2>Addresses without a known MAC</h2>
+<p class="sub">TFTP requests that could not be joined to a MAC address (no neighbour-table entry, no request that names the MAC, and no single ProxyDHCP answer close in time).</p>
+<table class="list">
+<thead><tr><th>Address</th><th>Requests</th><th>Last</th><th>Recent files</th></tr></thead>
+<tbody>
+{{range $d.Unknown}}<tr><td data-label="Address"><code>{{.IP}}</code></td><td data-label="Requests">{{.Requests}}</td><td data-label="Last">{{short .Last}} <span class="sub">{{age .Last}}</span></td><td data-label="Files" class="paths">{{join .Paths ", "}}</td></tr>{{end}}
+</tbody>
+</table>
+{{end}}
+{{end}}

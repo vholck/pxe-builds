@@ -1,0 +1,440 @@
+package main
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+// Boot sequences of the four platform kinds, modelled on real dnsmasq logs
+// of this stack (order, classes, tags and files as they appear), with
+// invented MACs, serials and addresses.
+
+const (
+	macBIOS  = "52:54:00:00:00:10"
+	macUEFI  = "52:54:00:00:00:11"
+	macPi4   = "dc:a6:32:00:00:01" // Pi 4 under U-Boot, serial 10000000abcdef01
+	macPi5   = "2c:cf:67:00:00:02" // Pi 5 under UEFI, serial 100000009abcdef0
+	serPi4   = "abcdef01"
+	serPi5   = "9abcdef0"
+	ipBIOS   = "192.0.2.50"
+	ipUEFI   = "192.0.2.51"
+	ipPi4    = "192.0.2.71"
+	ipPi5    = "192.0.2.72"
+	chainURI = "tftp://192.0.2.10/ipxe/netbootxyz.ipxe"
+)
+
+// x86 BIOS: firmware request and its port 4011 request, ipxe.kpxe, iPXE,
+// boot.ipxe, no host script, no Matchbox, the netboot.xyz menu, which ends
+// after five minutes by leaving iPXE.
+var seqBIOS = []string{
+	"Dec  3 20:00:00 dnsmasq-dhcp[1]: 100 available DHCP subnet: 192.0.2.1/255.255.255.0",
+	"Dec  3 20:00:00 dnsmasq-dhcp[1]: 100 vendor class: PXEClient:Arch:00000:UNDI:002001",
+	"Dec  3 20:00:00 dnsmasq-dhcp[1]: 100 PXE(eth0) " + macBIOS + " proxy",
+	"Dec  3 20:00:00 dnsmasq-dhcp[1]: 100 tags: pxearch0, eth0",
+	"Dec  3 20:00:00 dnsmasq-dhcp[1]: 101 vendor class: PXEClient:Arch:00000:UNDI:002001",
+	"Dec  3 20:00:00 dnsmasq-dhcp[1]: 101 PXE(eth0) " + ipBIOS + " " + macBIOS + " ipxe/ipxe.kpxe",
+	"Dec  3 20:00:00 dnsmasq-dhcp[1]: 101 bootfile name: ipxe/ipxe.kpxe",
+	"Dec  3 20:00:01 dnsmasq-tftp[1]: sent @ipxe/ipxe.kpxe to " + ipBIOS,
+	"Dec  3 20:00:03 dnsmasq-dhcp[1]: 102 available DHCP subnet: 192.0.2.1/255.255.255.0",
+	"Dec  3 20:00:03 dnsmasq-dhcp[1]: 102 vendor class: PXEClient:Arch:00000:UNDI:003001",
+	"Dec  3 20:00:03 dnsmasq-dhcp[1]: 102 user class: iPXE-mod",
+	"Dec  3 20:00:03 dnsmasq-dhcp[1]: 102 PXE(eth0) " + macBIOS + " proxy",
+	"Dec  3 20:00:03 dnsmasq-dhcp[1]: 102 tags: custom, pxearch0, eth0",
+	"Dec  3 20:00:03 dnsmasq-dhcp[1]: 102 bootfile name: " + chainURI,
+	"Dec  3 20:00:04 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to " + ipBIOS,
+	"Dec  3 20:00:04 dnsmasq-tftp[1]: file @ipxe/hosts/52-54-00-00-00-10.ipxe not found for " + ipBIOS,
+	"Dec  3 20:00:04 dnsmasq-tftp[1]: sent @ipxe/netbootxyz.ipxe to " + ipBIOS,
+	"Dec  3 20:05:04 dnsmasq-tftp[1]: file @ipxe/log/chain-ended-leaving-ipxe not found for " + ipBIOS,
+}
+
+// x86-64 UEFI: no port 4011 request (the TFTP requests are joined by time),
+// a host script that boots an iSCSI disk.
+var seqUEFI = []string{
+	"Dec  3 20:10:00 dnsmasq-dhcp[1]: 200 available DHCP subnet: 192.0.2.1/255.255.255.0",
+	"Dec  3 20:10:00 dnsmasq-dhcp[1]: 200 vendor class: PXEClient:Arch:00007:UNDI:003001",
+	"Dec  3 20:10:00 dnsmasq-dhcp[1]: 200 PXE(eth0) " + macUEFI + " proxy",
+	"Dec  3 20:10:00 dnsmasq-dhcp[1]: 200 tags: eth0",
+	"Dec  3 20:10:00 dnsmasq-dhcp[1]: 201 vendor class: PXEClient:Arch:00007:UNDI:003001",
+	"Dec  3 20:10:00 dnsmasq-dhcp[1]: 201 PXE(eth0) " + macUEFI + " proxy",
+	"Dec  3 20:10:00 dnsmasq-dhcp[1]: 201 tags: eth0",
+	"Dec  3 20:10:00 dnsmasq-dhcp[1]: 201 bootfile name: ipxe/snponly-x86_64.efi",
+	"Dec  3 20:10:01 dnsmasq-tftp[1]: sent @ipxe/snponly-x86_64.efi to " + ipUEFI,
+	"Dec  3 20:10:03 dnsmasq-dhcp[1]: 202 vendor class: PXEClient:Arch:00007:UNDI:003001",
+	"Dec  3 20:10:03 dnsmasq-dhcp[1]: 202 user class: iPXE-mod",
+	"Dec  3 20:10:03 dnsmasq-dhcp[1]: 202 PXE(eth0) " + macUEFI + " proxy",
+	"Dec  3 20:10:03 dnsmasq-dhcp[1]: 202 tags: custom, eth0",
+	"Dec  3 20:10:03 dnsmasq-dhcp[1]: 202 bootfile name: " + chainURI,
+	"Dec  3 20:10:03 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to " + ipUEFI,
+	"Dec  3 20:10:03 dnsmasq-tftp[1]: sent @ipxe/hosts/52-54-00-00-00-11.ipxe to " + ipUEFI,
+}
+
+// Pi 4 under U-Boot: boot ROM request (delayed reply), firmware files from
+// the root after the <serial>/ folder is not found, U-Boot's request,
+// snponly-arm64-rpi.efi, iPXE, boot.ipxe, Matchbox (answers with a profile),
+// a kernel from Matchbox's assets; later the NFS server sees it.
+var seqPi4 = []string{
+	"Dec  3 20:20:00 dnsmasq-dhcp[1]: 300 available DHCP subnet: 192.0.2.1/255.255.255.0",
+	"Dec  3 20:20:00 dnsmasq-dhcp[1]: 300 vendor class: PXEClient:Arch:00000:UNDI:002001",
+	"Dec  3 20:20:00 dnsmasq-dhcp[1]: 300 PXE(eth0) " + macPi4 + " proxy",
+	"Dec  3 20:20:00 dnsmasq-dhcp[1]: 300 tags: pxearch0, pi, eth0",
+	"Dec  3 20:20:00 dnsmasq-dhcp[1]: 300 reply delay: 2",
+	"Dec  3 20:20:02 dnsmasq-tftp[1]: file @" + serPi4 + "/start4.elf not found for " + ipPi4,
+	"Dec  3 20:20:02 dnsmasq-tftp[1]: sent @start4.elf to " + ipPi4,
+	"Dec  3 20:20:02 dnsmasq-tftp[1]: sent @config.txt to " + ipPi4,
+	"Dec  3 20:20:03 dnsmasq-tftp[1]: sent @fixup4.dat to " + ipPi4,
+	"Dec  3 20:20:03 dnsmasq-tftp[1]: sent @rpi/bcm2711-rpi-4-b.dtb to " + ipPi4,
+	"Dec  3 20:20:03 dnsmasq-tftp[1]: sent @rpi/overlays/vc4-kms-v3d-pi4.dtbo to " + ipPi4,
+	"Dec  3 20:20:04 dnsmasq-tftp[1]: sent @rpi/bl31-rpi4.bin to " + ipPi4,
+	"Dec  3 20:20:04 dnsmasq-tftp[1]: sent @rpi/u-boot-rpi4.bin to " + ipPi4,
+	"Dec  3 20:20:09 dnsmasq-dhcp[1]: 301 available DHCP subnet: 192.0.2.1/255.255.255.0",
+	"Dec  3 20:20:09 dnsmasq-dhcp[1]: 301 vendor class: PXEClient",
+	"Dec  3 20:20:09 dnsmasq-dhcp[1]: 301 PXE(eth0) " + macPi4 + " proxy",
+	"Dec  3 20:20:09 dnsmasq-dhcp[1]: 301 tags: pi, eth0",
+	"Dec  3 20:20:09 dnsmasq-tftp[1]: sent @ipxe/snponly-arm64-rpi.efi to " + ipPi4,
+	"Dec  3 20:20:10 dnsmasq-dhcp[1]: 302 vendor class: PXEClient:Arch:00011:UNDI:003010",
+	"Dec  3 20:20:10 dnsmasq-dhcp[1]: 302 user class: iPXE-mod",
+	"Dec  3 20:20:10 dnsmasq-dhcp[1]: 302 PXE(eth0) " + macPi4 + " proxy",
+	"Dec  3 20:20:10 dnsmasq-dhcp[1]: 302 tags: custom, pi, eth0",
+	"Dec  3 20:20:10 dnsmasq-dhcp[1]: 302 bootfile name: " + chainURI,
+	"Dec  3 20:20:10 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to " + ipPi4,
+	"Dec  3 20:20:10 dnsmasq-tftp[1]: file @ipxe/hosts/dc-a6-32-00-00-01.ipxe not found for " + ipPi4,
+	"Dec  3 20:20:10 dnsmasq-tftp[1]: sent @ipxe/matchbox.ipxe to " + ipPi4,
+}
+
+var mbPi4 = []string{
+	`time="2026-12-03T20:20:10Z" level=info msg="HTTP GET /ipxe?mac=dc-a6-32-00-00-01&uuid=30303031-3030-3030-6162-636465663031&serial=10000000abcdef01&hostname=&domain=localdomain&arch=arm64"`,
+	`time="2026-12-03T20:20:11Z" level=info msg="HTTP GET /assets/debian/vmlinuz"`,
+}
+
+// Pi 5 under UEFI: boot ROM, <serial>/config.txt and RPI_EFI.fd, the UEFI
+// firmware's request, snponly-arm64.efi, iPXE, Matchbox without a group,
+// the default menu; then the Pi starts again.
+var seqPi5 = []string{
+	"Dec  3 20:30:00 dnsmasq-dhcp[1]: 400 available DHCP subnet: 192.0.2.1/255.255.255.0",
+	"Dec  3 20:30:00 dnsmasq-dhcp[1]: 400 vendor class: PXEClient:Arch:00000:UNDI:002001",
+	"Dec  3 20:30:00 dnsmasq-dhcp[1]: 400 PXE(eth0) " + macPi5 + " proxy",
+	"Dec  3 20:30:00 dnsmasq-dhcp[1]: 400 tags: pxearch0, pi, eth0",
+	"Dec  3 20:30:02 dnsmasq-tftp[1]: sent @" + serPi5 + "/config.txt to " + ipPi5,
+	"Dec  3 20:30:02 dnsmasq-tftp[1]: failed sending @" + serPi5 + "/RPI_EFI.fd to " + ipPi5,
+	"Dec  3 20:30:03 dnsmasq-tftp[1]: sent @" + serPi5 + "/RPI_EFI.fd to " + ipPi5,
+	"Dec  3 20:30:03 dnsmasq-tftp[1]: sent @" + serPi5 + "/bcm2712-rpi-5-b.dtb to " + ipPi5,
+	"Dec  3 20:30:12 dnsmasq-dhcp[1]: 401 vendor class: PXEClient:Arch:00011:UNDI:003000",
+	"Dec  3 20:30:12 dnsmasq-dhcp[1]: 401 PXE(eth0) " + macPi5 + " proxy",
+	"Dec  3 20:30:12 dnsmasq-dhcp[1]: 401 tags: pi, eth0",
+	"Dec  3 20:30:20 dnsmasq-dhcp[1]: 402 vendor class: PXEClient:Arch:00011:UNDI:003000",
+	"Dec  3 20:30:20 dnsmasq-dhcp[1]: 402 PXE(eth0) " + macPi5 + " proxy",
+	"Dec  3 20:30:20 dnsmasq-dhcp[1]: 402 tags: pi, eth0",
+	"Dec  3 20:30:20 dnsmasq-dhcp[1]: 402 bootfile name: ipxe/snponly-arm64.efi",
+	"Dec  3 20:30:21 dnsmasq-tftp[1]: sent @ipxe/snponly-arm64.efi to " + ipPi5,
+	"Dec  3 20:30:25 dnsmasq-dhcp[1]: 403 vendor class: PXEClient:Arch:00011:UNDI:003010",
+	"Dec  3 20:30:25 dnsmasq-dhcp[1]: 403 user class: iPXE-mod",
+	"Dec  3 20:30:25 dnsmasq-dhcp[1]: 403 PXE(eth0) " + macPi5 + " proxy",
+	"Dec  3 20:30:25 dnsmasq-dhcp[1]: 403 tags: custom, pi, eth0",
+	"Dec  3 20:30:25 dnsmasq-dhcp[1]: 403 bootfile name: " + chainURI,
+	"Dec  3 20:30:25 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to " + ipPi5,
+	"Dec  3 20:30:25 dnsmasq-tftp[1]: file @ipxe/hosts/2c-cf-67-00-00-02.ipxe not found for " + ipPi5,
+	"Dec  3 20:30:25 dnsmasq-tftp[1]: sent @ipxe/matchbox.ipxe to " + ipPi5,
+	"Dec  3 20:30:25 dnsmasq-tftp[1]: sent @ipxe/netbootxyz.ipxe to " + ipPi5,
+	// a restart: the boot ROM again
+	"Dec  3 20:33:00 dnsmasq-dhcp[1]: 404 available DHCP subnet: 192.0.2.1/255.255.255.0",
+	"Dec  3 20:33:00 dnsmasq-dhcp[1]: 404 vendor class: PXEClient:Arch:00000:UNDI:002001",
+	"Dec  3 20:33:00 dnsmasq-dhcp[1]: 404 PXE(eth0) " + macPi5 + " proxy",
+	"Dec  3 20:33:00 dnsmasq-dhcp[1]: 404 tags: pxearch0, pi, eth0",
+	"Dec  3 20:33:02 dnsmasq-tftp[1]: sent @" + serPi5 + "/config.txt to " + ipPi5,
+}
+
+var mbPi5 = []string{
+	`time="2026-12-03T20:30:25Z" level=info msg="HTTP GET /ipxe?mac=2c-cf-67-00-00-02&uuid=00d03115-0000-0000-1000-00009abcdef0&serial=100000009ABCDEF0&hostname=&domain=localdomain&arch=arm64"`,
+	`time="2026-12-03T20:30:25Z" level=info msg="No matching profile" labels="map[arch:arm64 mac:2c:cf:67:00:00:02]"`,
+}
+
+const nfsStatusPi4 = `{"updated": "2026-12-03T20:21:30Z", "clean": [{"name": "debian-arm64", "versioned": true, "current": "debian-arm64@20261202-0000000", "versions": ["debian-arm64@20261202-0000000"], "mounted_below": []}],
+ "machine": [{"name": "debian-dc-a6-32-00-00-01", "layered_on": null, "changes_bytes": null}],
+ "clients": [{"ip": "192.0.2.71", "nfsv3": true, "nfsv4": false, "last_seen": "2026-12-03T20:21:25Z"}]}`
+
+const iscsiStatusUEFI = `{"updated": "2026-12-03T20:11:00Z", "bases": [{"name": "debian", "size": 4294967296, "used": 1000}],
+ "disks": [{"name": "debian-52-54-00-00-00-11", "size": 4294967296, "used": 2000, "target": "iqn.2026-11.pxe.stack:debian-52-54-00-00-00-11",
+   "connected": [{"initiator": "iqn.2026-11.pxe.stack:client-52-54-00-00-00-11", "ip": "192.0.2.51"}]}]}`
+
+const hostScriptUEFI = "#!ipxe\n# iSCSI disk of this machine\nsanboot iscsi:${next-server}:::1:iqn.2026-11.pxe.stack:debian-${mac:hexhyp} ||\n"
+
+const groupPi4 = `{"id": "debian-nfs-pi4", "name": "Debian over NFS", "profile": "debian-nfs-aarch64", "selector": {"mac": "DC:A6:32:00:00:01"}}`
+const profileNFS = `{"id": "debian-nfs-aarch64", "name": "Debian 13 arm64, root on NFS",
+ "boot": {"kernel": "nfs://${next-server}/rw/debian-${mac:hexhyp}/boot/vmlinuz", "initrd": ["nfs://${next-server}/rw/debian-${mac:hexhyp}/boot/initrd.img"],
+ "args": ["root=/dev/nfs", "nfsroot=${next-server}:/rw/debian-${mac:hexhyp},vers=3,tcp,nolock", "rw"]}}`
+
+// fullDeployment writes the four sequences, Matchbox, the status files and
+// the host script, and reads everything once.
+func fullDeployment(t *testing.T) (*deployment, *App) {
+	t.Helper()
+	d := newDeployment(t)
+	var all []string
+	all = append(all, seqBIOS...)
+	all = append(all, seqUEFI...)
+	all = append(all, seqPi4...)
+	all = append(all, seqPi5...)
+	d.write(t, "log/dnsmasq.log", fileLog(all...))
+	d.write(t, "log/matchbox.log", strings.Join(append(append([]string{}, mbPi4...), mbPi5...), "\n")+"\n")
+	d.write(t, "tftp/ipxe/matchbox.ipxe", "#!ipxe\n")
+	d.write(t, "tftp/ipxe/hosts/52-54-00-00-00-11.ipxe", hostScriptUEFI)
+	d.write(t, "matchbox/groups/debian-nfs-pi4.json", groupPi4)
+	d.write(t, "matchbox/profiles/debian-nfs-aarch64.json", profileNFS)
+	d.write(t, "nfs/status.json", nfsStatusPi4)
+	d.write(t, "iscsi/status.json", iscsiStatusUEFI)
+	d.write(t, "tftp/"+serPi5+"/.rpi-uefi-stage", "rpi5\n")
+	d.write(t, "tftp/"+serPi5+"/rpi5-uefi.txt", "model=rpi5\nbuilt=2026-12-01T00:00:00Z\n")
+	d.write(t, "tftp/"+serPi5+"/RPI_EFI.fd", "")
+	a := d.app(t, mustTime("2026-12-03T21:00:00Z"))
+	newPoller(a).once(true)
+	return d, a
+}
+
+func lastBoot(t *testing.T, a *App, mac string) (*Machine, *Boot) {
+	t.Helper()
+	m := a.eng.Machines[mac]
+	if m == nil {
+		t.Fatalf("machine %s not seen; have %v", mac, keys(a.eng.Machines))
+	}
+	if len(m.Boots) == 0 {
+		t.Fatalf("%s has no boots", mac)
+	}
+	return m, m.Boots[len(m.Boots)-1]
+}
+
+func keys(m map[string]*Machine) []string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}
+
+func TestBootsPerPlatform(t *testing.T) {
+	_, a := fullDeployment(t)
+	if len(a.eng.Machines) != 4 {
+		t.Fatalf("machines %v", keys(a.eng.Machines))
+	}
+
+	m, b := lastBoot(t, a, macBIOS)
+	if len(m.Boots) != 1 || b.Platform != PfX86BIOS || b.IP != ipBIOS || b.Stage != StChain || !b.Default {
+		t.Errorf("BIOS boot %+v", b)
+	}
+	if got := b.gotTo(); !strings.Contains(got, "default chain loaded") || !strings.Contains(got, "left iPXE") {
+		t.Errorf("BIOS got to %q", got)
+	}
+	if b.decidedText() != "default" {
+		t.Errorf("BIOS decided %q", b.decidedText())
+	}
+
+	m, b = lastBoot(t, a, macUEFI)
+	if len(m.Boots) != 1 || b.Platform != PfX86UEFI || b.IP != ipUEFI || !b.HostRan {
+		t.Errorf("UEFI boot %+v", b)
+	}
+	if b.Stage != StRoot || !strings.Contains(b.Root, "debian-52-54-00-00-00-11") {
+		t.Errorf("UEFI: iSCSI connection not seen: stage %d root %q", b.Stage, b.Root)
+	}
+	if b.decidedText() != "host script" {
+		t.Errorf("UEFI decided %q", b.decidedText())
+	}
+
+	m, b = lastBoot(t, a, macPi4)
+	if len(m.Boots) != 1 || b.Platform != PfPi || b.Firmware != FwUBoot || b.PiModel != "4" {
+		t.Errorf("Pi 4 boot %s/%s/%s, %d boots", b.Platform, b.Firmware, b.PiModel, len(m.Boots))
+	}
+	if m.Serial != serPi4 {
+		t.Errorf("Pi 4 serial %q", m.Serial)
+	}
+	if b.MBMatch == nil || !*b.MBMatch || b.decidedText() != "Matchbox profile" {
+		t.Errorf("Pi 4 Matchbox: %v %q", b.MBMatch, b.decidedText())
+	}
+	if b.Stage != StRoot || !strings.Contains(b.Root, "NFS") {
+		t.Errorf("Pi 4: NFS client not seen: %d %q", b.Stage, b.Root)
+	}
+	foundAsset := false
+	for _, e := range b.Events {
+		if strings.Contains(e.Text, "/assets/debian/vmlinuz") && e.Stage == StKernel {
+			foundAsset = true
+		}
+	}
+	if !foundAsset {
+		t.Errorf("Pi 4: Matchbox asset not given to the boot: %+v", b.Events)
+	}
+
+	m, b = lastBoot(t, a, macPi5)
+	if len(m.Boots) != 2 {
+		t.Fatalf("Pi 5: %d boots, want 2 (restart by the boot ROM)", len(m.Boots))
+	}
+	first := m.Boots[0]
+	if first.Platform != PfPi || first.Firmware != FwUEFI || first.PiModel != "5" || first.Stage != StChain || !first.Default {
+		t.Errorf("Pi 5 first boot %+v", first)
+	}
+	if first.MBMatch == nil || *first.MBMatch {
+		t.Errorf("Pi 5: Matchbox should have had no group")
+	}
+	if !strings.HasPrefix(first.decidedText(), "default (no Matchbox group)") {
+		t.Errorf("Pi 5 decided %q", first.decidedText())
+	}
+	if b.Stage != StFirmware {
+		t.Errorf("Pi 5 second boot stage %d", b.Stage)
+	}
+	if m.Serial != serPi5 || a.eng.Serials[serPi5] != macPi5 {
+		t.Errorf("Pi 5 serial %q / %q", m.Serial, a.eng.Serials[serPi5])
+	}
+	if len(a.eng.Unknown) != 0 {
+		t.Errorf("unjoined addresses: %+v", a.eng.Unknown)
+	}
+}
+
+func TestDecisions(t *testing.T) {
+	_, a := fullDeployment(t)
+	v := a.machinesView()
+	got := map[string]Decision{}
+	for _, r := range v.Machines {
+		got[r.MAC] = r.Decision
+	}
+	if d := got[macUEFI]; d.Kind != "host-script" || len(d.Uses.Disks) != 1 || d.Uses.Disks[0] != "debian-52-54-00-00-00-11" {
+		t.Errorf("UEFI decision %+v", d)
+	}
+	if d := got[macPi4]; d.Kind != "matchbox" || d.Group != "debian-nfs-pi4" || d.Profile != "debian-nfs-aarch64" ||
+		len(d.Uses.NFSRoots) != 1 || d.Uses.NFSRoots[0] != "rw/debian-dc-a6-32-00-00-01" {
+		t.Errorf("Pi 4 decision %+v", d)
+	}
+	if d := got[macPi5]; d.Kind != "default" || !strings.Contains(d.What, "netboot.xyz") {
+		t.Errorf("Pi 5 decision %+v", d)
+	}
+	if d := got[macBIOS]; d.Kind != "default" || !strings.HasPrefix(d.LabelsFrom, "assumed") || d.Labels["arch"] != "i386" {
+		t.Errorf("BIOS decision %+v", d)
+	}
+	// without Matchbox the group does not count
+	a.cfg.Matchbox = "off"
+	for _, r := range a.machinesView().Machines {
+		if r.MAC == macPi4 && r.Decision.Kind != "default" {
+			t.Errorf("Matchbox off, Pi 4 decided by %s", r.Decision.By)
+		}
+	}
+	// the roots page links the configured root to the machine
+	a.cfg.Matchbox = "on"
+	rv := a.rootsView()
+	if len(rv.Roots) != 1 || len(rv.Roots[0].ConfiguredFor) != 1 || rv.Roots[0].ConfiguredFor[0].MAC != macPi4 {
+		t.Errorf("roots %+v", rv.Roots)
+	}
+	if len(rv.Clients) != 1 || rv.Clients[0].Machine == nil || rv.Clients[0].Machine.MAC != macPi4 {
+		t.Errorf("NFS client not linked: %+v", rv.Clients)
+	}
+	dv := a.disksView()
+	if len(dv.Disks) != 1 || len(dv.Disks[0].Connected) != 1 || dv.Disks[0].Connected[0].Machine == nil ||
+		dv.Disks[0].Connected[0].Machine.MAC != macUEFI || len(dv.Disks[0].ConfiguredFor) != 1 {
+		t.Errorf("disks %+v", dv.Disks)
+	}
+}
+
+func TestJoinByNeighbourTable(t *testing.T) {
+	d := newDeployment(t)
+	d.write(t, "proc/net/arp", "IP address       HW type     Flags       HW address            Mask     Device\n"+
+		"192.0.2.60       0x1         0x2         52:54:00:00:00:20     *        eth0\n"+
+		"192.0.2.61       0x1         0x0         00:00:00:00:00:00     *        eth0\n")
+	now := mustTime("2026-12-03T21:00:00Z")
+	a := d.app(t, now)
+	p := newPoller(a)
+	p.once(true)
+	// a TFTP request after the table was read, without any DHCP line
+	d.write(t, "log/dnsmasq.log", fileLog("Dec  3 21:00:05 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to 192.0.2.60",
+		"Dec  3 21:00:05 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to 192.0.2.61"))
+	p.once(true)
+	if m := a.eng.Machines["52:54:00:00:00:20"]; m == nil || len(m.Boots) != 1 || m.Boots[0].Stage != StBoot {
+		t.Fatalf("not joined by the neighbour table: %+v", m)
+	}
+	if a.eng.Unknown["192.0.2.61"] == nil {
+		t.Errorf("incomplete neighbour entry was used")
+	}
+}
+
+func TestJoinAmbiguousWindowAndAddressReuse(t *testing.T) {
+	d := newDeployment(t)
+	d.write(t, "log/dnsmasq.log", fileLog(
+		// two machines answered in the same second: the TFTP request of an
+		// unknown address stays unjoined
+		"Dec  3 21:00:00 dnsmasq-dhcp[1]: 1 vendor class: PXEClient:Arch:00007:UNDI:003001",
+		"Dec  3 21:00:00 dnsmasq-dhcp[1]: 1 PXE(eth0) 52:54:00:00:00:30 proxy",
+		"Dec  3 21:00:00 dnsmasq-dhcp[1]: 2 vendor class: PXEClient:Arch:00007:UNDI:003001",
+		"Dec  3 21:00:00 dnsmasq-dhcp[1]: 2 PXE(eth0) 52:54:00:00:00:31 proxy",
+		"Dec  3 21:00:01 dnsmasq-tftp[1]: sent @ipxe/snponly-x86_64.efi to 192.0.2.90",
+		// one address, two machines one after the other (port 4011 lines)
+		"Dec  3 21:10:00 dnsmasq-dhcp[1]: 3 vendor class: PXEClient:Arch:00000:UNDI:002001",
+		"Dec  3 21:10:00 dnsmasq-dhcp[1]: 3 PXE(eth0) 192.0.2.80 52:54:00:00:00:40 ipxe/ipxe.kpxe",
+		"Dec  3 21:10:01 dnsmasq-tftp[1]: sent @ipxe/ipxe.kpxe to 192.0.2.80",
+		"Dec  3 21:40:00 dnsmasq-dhcp[1]: 4 vendor class: PXEClient:Arch:00000:UNDI:002001",
+		"Dec  3 21:40:00 dnsmasq-dhcp[1]: 4 PXE(eth0) 192.0.2.80 52:54:00:00:00:41 ipxe/ipxe.kpxe",
+		"Dec  3 21:40:01 dnsmasq-tftp[1]: sent @ipxe/ipxe.kpxe to 192.0.2.80",
+		// a request naming the MAC in its path joins the address
+		"Dec  3 21:50:00 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to 192.0.2.95",
+		"Dec  3 21:50:00 dnsmasq-tftp[1]: file @ipxe/hosts/52-54-00-00-00-50.ipxe not found for 192.0.2.95",
+	))
+	a := d.app(t, mustTime("2026-12-03T22:00:00Z"))
+	newPoller(a).once(true)
+	if u := a.eng.Unknown["192.0.2.90"]; u == nil || u.Requests != 1 {
+		t.Errorf("ambiguous request joined: %+v", a.eng.Unknown)
+	}
+	for _, mac := range []string{"52:54:00:00:00:40", "52:54:00:00:00:41"} {
+		m := a.eng.Machines[mac]
+		if m == nil || len(m.Boots) != 1 || m.Boots[0].Stage != StIPXE {
+			t.Errorf("%s: %+v", mac, m)
+		}
+	}
+	if m := a.eng.Machines["52:54:00:00:00:50"]; m == nil || len(m.Boots) != 1 || m.Boots[0].Stage != StBoot {
+		t.Errorf("boot.ipxe before the host script request not joined: %+v", m)
+	}
+}
+
+func TestHistorySurvivesRestartAndCap(t *testing.T) {
+	d, a := fullDeployment(t)
+	a.save()
+	// a new process on the same data directory, the log file gone (rotated
+	// away twice): the boots are still there
+	d.write(t, "log/dnsmasq.log", "")
+	b := d.app(t, mustTime("2026-12-03T22:00:00Z"))
+	newPoller(b).once(true)
+	if m := b.eng.Machines[macPi5]; m == nil || len(m.Boots) != 2 {
+		t.Fatalf("history lost: %+v", m)
+	}
+	// cap: at most BootsCap boots per machine
+	e := newEngine(3)
+	m := e.machine(macBIOS, time.Time{})
+	t0 := mustTime("2026-12-03T00:00:00Z")
+	for i := 0; i < 10; i++ {
+		e.boot(m, t0.Add(time.Duration(i)*time.Hour), skFirmware)
+	}
+	if len(m.Boots) != 3 || !m.Boots[0].Start.Equal(t0.Add(7*time.Hour)) {
+		t.Fatalf("cap: %d boots, first %v", len(m.Boots), m.Boots[0].Start)
+	}
+}
+
+// Pi 3 under U-Boot: the boot ROM loads bootcode.bin from the root, and
+// bootcode.bin asks DHCP again before it loads start.elf: one boot, not two.
+func TestPi3BootcodeIsOneBoot(t *testing.T) {
+	d := newDeployment(t)
+	d.write(t, "log/dnsmasq.log", fileLog(
+		"Dec  4 00:33:16 dnsmasq-dhcp[1]: 1 vendor class: PXEClient:Arch:00000:UNDI:002001",
+		"Dec  4 00:33:16 dnsmasq-dhcp[1]: 1 PXE(eth0) b8:27:eb:00:00:03 proxy",
+		"Dec  4 00:33:16 dnsmasq-dhcp[1]: 1 tags: pxearch0, pi, eth0",
+		"Dec  4 00:33:18 dnsmasq-tftp[1]: file @bootsig.bin not found for 192.0.2.73",
+		"Dec  4 00:33:18 dnsmasq-tftp[1]: sent @bootcode.bin to 192.0.2.73",
+		"Dec  4 00:33:23 dnsmasq-dhcp[1]: 2 vendor class: PXEClient:Arch:00000:UNDI:002001",
+		"Dec  4 00:33:23 dnsmasq-dhcp[1]: 2 PXE(eth0) b8:27:eb:00:00:03 proxy",
+		"Dec  4 00:33:23 dnsmasq-dhcp[1]: 2 tags: pxearch0, pi, eth0",
+		"Dec  4 00:33:25 dnsmasq-tftp[1]: file @12345678/start.elf not found for 192.0.2.73",
+		"Dec  4 00:33:27 dnsmasq-tftp[1]: sent @start.elf to 192.0.2.73",
+		"Dec  4 00:33:29 dnsmasq-tftp[1]: sent @rpi/u-boot-rpi3.bin to 192.0.2.73",
+		"Dec  4 00:33:36 dnsmasq-dhcp[1]: 3 vendor class: PXEClient",
+		"Dec  4 00:33:36 dnsmasq-dhcp[1]: 3 PXE(eth0) b8:27:eb:00:00:03 proxy",
+		"Dec  4 00:33:36 dnsmasq-dhcp[1]: 3 tags: pi, eth0",
+		"Dec  4 00:33:43 dnsmasq-tftp[1]: sent @ipxe/snponly-arm64-rpi.efi to 192.0.2.73",
+	))
+	a := d.app(t, mustTime("2026-12-04T01:00:00Z"))
+	newPoller(a).once(true)
+	m, b := lastBoot(t, a, "b8:27:eb:00:00:03")
+	if len(m.Boots) != 1 || b.PiModel != "3" || b.Firmware != FwUBoot || b.Stage != StIPXE || m.Serial != "12345678" {
+		t.Fatalf("%d boots, last %+v, serial %q", len(m.Boots), b, m.Serial)
+	}
+}

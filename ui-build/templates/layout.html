@@ -1,0 +1,30 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Instance.Name}} · {{.Title}} · PXE</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="bar" style="background:{{.Instance.Colour}};color:{{textcolour .Instance.Colour}}">
+ <a class="inst" href="/">{{.Instance.Name}}</a>
+ <nav>
+  <a href="/"{{if eq .Nav "machines"}} aria-current="page"{{end}}>Machines</a>
+  <a href="/roots"{{if eq .Nav "roots"}} aria-current="page"{{end}}>Roots</a>
+  <a href="/disks"{{if eq .Nav "disks"}} aria-current="page"{{end}}>Disks</a>
+  <a href="/deployed"{{if eq .Nav "deployed"}} aria-current="page"{{end}}>Deployed</a>
+ </nav>
+ {{if .Instance.Peers}}<span class="peers">other instances:{{range .Instance.Peers}} <a href="{{.URL}}">{{.Name}}</a>{{end}}</span>{{end}}
+</header>
+<main>
+{{template "content" .}}
+</main>
+<footer>
+ Instance <b>{{.Instance.Name}}</b> · pxe-ui {{.Instance.Version}} · page made {{ts .Now}}.
+ All times are UTC with their age; the pages use no JavaScript, so they cannot show your time zone.
+ Read-only view of the deployment; the only thing saved is a machine's name and note.
+ The same data as JSON: <a href="/api/v1/instance">/api/v1/…</a>
+</footer>
+</body>
+</html>{{end}}

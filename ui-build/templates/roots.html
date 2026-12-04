@@ -1,0 +1,34 @@
+{{define "content"}}{{$d := .Data}}
+<h1>NFS roots</h1>
+{{if $d.Note}}<p class="note">{{$d.Note}}</p>{{else}}
+<p class="sub">From the nfs service's status file, updated {{ts $d.Updated}} ({{age $d.Updated}}). "Configured for" comes from what decides each machine's boot (its host script or Matchbox profile); the NFS server does not tell which root a client has mounted, only which clients it serves.</p>
+<h2>Machine roots <code>/rw</code></h2>
+{{if $d.Roots}}<table class="list">
+<thead><tr><th>Root</th><th>Kind</th><th>Changes</th><th>Configured for</th></tr></thead>
+<tbody>{{range $d.Roots}}<tr>
+ <td data-label="Root"><code>rw/{{.Name}}</code></td>
+ <td data-label="Kind">{{if .LayeredOn}}layered on <code>{{.LayeredOn}}</code>{{else}}copy{{end}}</td>
+ <td data-label="Changes">{{if .LayeredOn}}{{bytes .ChangesBytes}}{{else}}–{{end}}</td>
+ <td data-label="Configured for">{{range .ConfiguredFor}}<a href="/machines/{{.MAC}}">{{name .Name .MAC}}</a> {{else}}–{{end}}</td>
+</tr>{{end}}</tbody></table>{{else}}<p>None.</p>{{end}}
+<h2>Clean and shared roots <code>/ro</code></h2>
+{{if $d.Clean}}<table class="list">
+<thead><tr><th>Root</th><th>Current version</th><th>Versions</th><th>Configured for</th></tr></thead>
+<tbody>{{range $d.Clean}}<tr>
+ <td data-label="Root"><code>ro/{{.Name}}</code></td>
+ <td data-label="Current">{{if .Versioned}}<code>{{.Current}}</code>{{else}}not versioned{{end}}</td>
+ <td data-label="Versions">{{len .Versions}}{{if .MountedBelow}}; still mounted below: {{join .MountedBelow ", "}}{{end}}</td>
+ <td data-label="Configured for">{{range .ConfiguredFor}}<a href="/machines/{{.MAC}}">{{name .Name .MAC}}</a> {{else}}–{{end}}</td>
+</tr>{{end}}</tbody></table>{{else}}<p>None.</p>{{end}}
+<h2>NFS clients</h2>
+{{if $d.Clients}}<table class="list">
+<thead><tr><th>Address</th><th>Machine</th><th>Protocol</th><th>Last request</th></tr></thead>
+<tbody>{{range $d.Clients}}<tr>
+ <td data-label="Address"><code>{{.IP}}</code></td>
+ <td data-label="Machine">{{with .Machine}}<a href="/machines/{{.MAC}}">{{name .Name .MAC}}</a>{{else}}not known{{end}}</td>
+ <td data-label="Protocol">{{if .NFSv4}}NFSv4{{end}}{{if and .NFSv3 .NFSv4}} and {{end}}{{if .NFSv3}}NFSv3{{end}}{{if not (or .NFSv3 .NFSv4)}}none recorded{{end}}</td>
+ <td data-label="Last request">{{ts .LastSeen}} <span class="sub">{{age .LastSeen}}</span></td>
+</tr>{{end}}</tbody></table>{{else}}<p>No clients (or the server is not running).</p>{{end}}
+{{end}}
+{{if $d.Missing}}<h2>Configured but not on the server</h2><ul>{{range $r, $ms := $d.Missing}}<li><code>{{$r}}</code>: {{range $ms}}<a href="/machines/{{.MAC}}">{{name .Name .MAC}}</a> {{end}}</li>{{end}}</ul>{{end}}
+{{end}}
