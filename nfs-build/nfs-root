@@ -446,7 +446,7 @@ json_array() {
 # <NFSv4 0|1> <last seen, seconds since 1970>". Asked over ganesha's DBus
 # interface; nothing if the server is not up. The reply of ShowClients: a
 # struct (time), then an array with one struct per client: its address, a
-# struct of (protocol name, boolean) pairs, a number, a struct of (state
+# struct of structs (protocol name, boolean), a number, a struct of (state
 # kind, count) pairs, and a struct (seconds, nanoseconds) of its last request.
 nfs_clients() {
   dbus-send --system --print-reply --reply-timeout=2000 --dest=org.ganesha.nfsd \
@@ -467,8 +467,8 @@ nfs_clients() {
     $1 == "]" { d--; if (d == 0) arr = 0; next }
     !arr { next }
     d == 2 && $1 == "string" && ip == "" { ip = $2; gsub(/"/, "", ip); sub(/^::ffff:/, "", ip); next }
-    d == 3 && $1 == "string" { str = 1; name = $2; gsub(/"/, "", name); next }
-    d == 3 && $1 == "boolean" && $2 == "true" {
+    d >= 3 && $1 == "string" { str = 1; name = $2; gsub(/"/, "", name); next }
+    d >= 3 && $1 == "boolean" && $2 == "true" {
       if (name == "NFSv3") v3 = 1
       if (name ~ /^NFSv4[012]$/) v4 = 1
       next
