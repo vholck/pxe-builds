@@ -13,11 +13,11 @@
 </tr>{{end}}</tbody></table>{{else}}<p>None.</p>{{end}}
 <h2>Clean and shared roots <code>/ro</code></h2>
 {{if $d.Clean}}<table class="list">
-<thead><tr><th>Root</th><th>Current version</th><th>Versions</th><th>Configured for</th></tr></thead>
+<thead><tr><th>Root</th><th>Current version</th><th>Other versions on the server</th><th>Configured for</th></tr></thead>
 <tbody>{{range $d.Clean}}<tr>
  <td data-label="Root"><code>ro/{{.Name}}</code></td>
  <td data-label="Current">{{if .Versioned}}<code>{{.Current}}</code>{{else}}not versioned{{end}}</td>
- <td data-label="Versions">{{len .Versions}}{{if .MountedBelow}}; still mounted below: {{join .MountedBelow ", "}}{{end}}</td>
+ <td data-label="Other versions">{{$cur := .Current}}{{$n := 0}}{{range .Versions}}{{if ne . $cur}}{{if $n}}, {{end}}<code>{{.}}</code>{{$n = 1}}{{end}}{{end}}{{if not $n}}–{{end}}{{if .MountedBelow}}; still mounted below: {{join .MountedBelow ", "}}{{end}}</td>
  <td data-label="Configured for">{{range .ConfiguredFor}}<a href="/machines/{{.MAC}}">{{name .Name .MAC}}</a> {{else}}–{{end}}</td>
 </tr>{{end}}</tbody></table>{{else}}<p>None.</p>{{end}}
 <h2>NFS clients</h2>

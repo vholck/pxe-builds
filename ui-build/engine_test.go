@@ -149,7 +149,7 @@ var mbPi5 = []string{
 	`time="2026-12-03T20:30:25Z" level=info msg="No matching profile" labels="map[arch:arm64 mac:2c:cf:67:00:00:02]"`,
 }
 
-const nfsStatusPi4 = `{"updated": "2026-12-03T20:21:30Z", "clean": [{"name": "debian-arm64", "versioned": true, "current": "debian-arm64@20261202-0000000", "versions": ["debian-arm64@20261202-0000000"], "mounted_below": []}],
+const nfsStatusPi4 = `{"updated": "2026-12-03T20:21:30Z", "clean": [{"name": "debian-arm64", "versioned": true, "current": "debian-arm64@20261202-0000000", "versions": ["debian-arm64@20261202-0000000", "debian-arm64@20261201-1111111"], "mounted_below": []}],
  "machine": [{"name": "debian-dc-a6-32-00-00-01", "layered_on": null, "changes_bytes": null}],
  "clients": [{"ip": "192.0.2.71", "nfsv3": true, "nfsv4": false, "last_seen": "2026-12-03T20:21:25Z"}]}`
 

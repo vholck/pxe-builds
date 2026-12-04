@@ -276,12 +276,17 @@ func bootView(b *Boot, withEvents bool) *BootView {
 	return v
 }
 
-// snapshot copies the machines under the read lock.
+// snapshot copies the machines under the read lock. Machines in UI_HIDE_MACS
+// are left out here, so no page and no API answer shows them; the engine
+// still records them, so their requests are not taken for another machine's.
 func (a *App) snapshot() ([]Machine, []*Address, string) {
 	a.eng.mu.RLock()
 	defer a.eng.mu.RUnlock()
 	ms := make([]Machine, 0, len(a.eng.Machines))
 	for _, m := range a.eng.Machines {
+		if a.cfg.HideMACs[m.MAC] {
+			continue
+		}
 		c := *m
 		c.Boots = make([]*Boot, len(m.Boots))
 		for i, b := range m.Boots {
@@ -684,6 +689,7 @@ type InstanceView struct {
 	Port     int         `json:"port"`
 	Clients  string      `json:"clients"`
 	Matchbox string      `json:"matchbox"`
+	Hidden   []string    `json:"hidden_macs"`
 	Sources  []SourceRow `json:"sources"`
 }
 
@@ -691,6 +697,11 @@ func (a *App) instanceView() InstanceView {
 	p := a.cfg.Paths
 	v := InstanceView{Name: a.cfg.Instance, Colour: a.cfg.Colour, Peers: a.cfg.Peers, Version: a.version,
 		Started: a.started, Port: a.cfg.Port, Clients: a.cfg.ClientsText}
+	v.Hidden = []string{}
+	for m := range a.cfg.HideMACs {
+		v.Hidden = append(v.Hidden, m)
+	}
+	sort.Strings(v.Hidden)
 	v.Matchbox = "off"
 	if a.matchboxOn() {
 		v.Matchbox = "on"

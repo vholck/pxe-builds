@@ -270,6 +270,7 @@ services:
       UI_INSTANCE_COLOUR: ${UI_INSTANCE_COLOUR:-}
       UI_PEERS: ${UI_PEERS:-}
       UI_CLIENTS: ${UI_CLIENTS:-}
+      UI_HIDE_MACS: ${UI_HIDE_MACS:-}
       LAN_SUBNET: ${LAN_SUBNET:?set LAN_SUBNET in .env}
       MATCHBOX_ENABLED: ${MATCHBOX_ENABLED:-0}
     volumes:

@@ -41,7 +41,8 @@ type Config struct {
 	Peers        []Peer
 	Clients      []netip.Prefix
 	ClientsText  string
-	Matchbox     string // "on", "off" or "auto" (from ipxe/matchbox.ipxe in the TFTP root)
+	HideMACs     map[string]bool // machines left out of every page and API answer
+	Matchbox     string          // "on", "off" or "auto" (from ipxe/matchbox.ipxe in the TFTP root)
 	MatchboxURL  string
 	PUID, PGID   int
 	Paths        Paths
@@ -121,6 +122,11 @@ func loadConfig(getenv func(string) string) (Config, error) {
 		return c, err
 	}
 	c.Clients = cl
+	hide, err := parseHideMACs(getenv("UI_HIDE_MACS"))
+	if err != nil {
+		return c, err
+	}
+	c.HideMACs = hide
 	return c, nil
 }
 
@@ -134,6 +140,20 @@ func parsePeers(s string) ([]Peer, error) {
 			return nil, fmt.Errorf("UI_PEERS: %q is not name=http(s)://...", item)
 		}
 		out = append(out, Peer{Name: name, URL: url})
+	}
+	return out, nil
+}
+
+// parseHideMACs reads MAC addresses separated by commas or spaces
+// (aa:bb:cc:dd:ee:ff or aa-bb-cc-dd-ee-ff, any case).
+func parseHideMACs(s string) (map[string]bool, error) {
+	out := map[string]bool{}
+	for _, item := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' || r == ';' }) {
+		m := normMAC(item)
+		if m == "" {
+			return nil, fmt.Errorf("UI_HIDE_MACS: %q is not a MAC address", item)
+		}
+		out[m] = true
 	}
 	return out, nil
 }

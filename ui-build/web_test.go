@@ -185,3 +185,60 @@ func TestConfig(t *testing.T) {
 		t.Errorf("defaults %+v", c2)
 	}
 }
+
+// UI_HIDE_MACS: a hidden machine is on no page and in no API answer, and its
+// requests do not turn up under "unknown addresses" or another machine.
+func TestHideMACs(t *testing.T) {
+	_, a := fullDeployment(t)
+	h := a.handler()
+	unknownBefore := len(a.machinesView().Unknown)
+	bootsBefore := map[string]int{}
+	for _, r := range a.machinesView().Machines {
+		bootsBefore[r.MAC] = r.BootCount
+	}
+	hide, err := parseHideMACs(strings.ToUpper(strings.ReplaceAll(macBIOS, ":", "-")) + ", " + macPi4)
+	if err != nil || len(hide) != 2 {
+		t.Fatalf("%v %v", hide, err)
+	}
+	a.cfg.HideMACs = hide
+	for _, p := range []string{"/", "/roots", "/disks", "/deployed", "/api/v1/machines", "/api/v1/roots", "/api/v1/disks", "/api/v1/deployed"} {
+		body := do(t, h, "GET", p, lanClient, nil, nil).Body.String()
+		if strings.Contains(body, macBIOS) || strings.Contains(body, macPi4) {
+			t.Errorf("%s shows a hidden machine", p)
+		}
+	}
+	for _, p := range []string{"/machines/" + macBIOS, "/api/v1/machines/" + macPi4 + "?preview=0"} {
+		if w := do(t, h, "GET", p, lanClient, nil, nil); w.Code != 404 {
+			t.Errorf("%s: %d", p, w.Code)
+		}
+	}
+	v := a.machinesView()
+	if len(v.Machines) != len(bootsBefore)-2 || len(v.Unknown) != unknownBefore {
+		t.Errorf("%d machines of %d, %d unknown of %d", len(v.Machines), len(bootsBefore), len(v.Unknown), unknownBefore)
+	}
+	for _, r := range v.Machines {
+		if r.BootCount != bootsBefore[r.MAC] {
+			t.Errorf("%s: %d boots, %d before", r.MAC, r.BootCount, bootsBefore[r.MAC])
+		}
+	}
+	if body := do(t, h, "GET", "/api/v1/instance", lanClient, nil, nil).Body.String(); !strings.Contains(body, macBIOS) || !strings.Contains(body, "hidden_macs") {
+		t.Errorf("instance does not list the setting: %s", body)
+	}
+	if _, err := parseHideMACs("02:00:00:00:00:01 nonsense"); err == nil {
+		t.Errorf("bad MAC accepted")
+	}
+	if c, err := loadConfig(func(k string) string {
+		return map[string]string{"LAN_SUBNET": "192.0.2.0/24", "UI_HIDE_MACS": "02:00:00:00:00:01"}[k]
+	}); err != nil || !c.HideMACs["02:00:00:00:00:01"] {
+		t.Errorf("%v %v", c.HideMACs, err)
+	}
+}
+
+// The roots page names the versions kept beside the current one.
+func TestRootsPageNamesOtherVersions(t *testing.T) {
+	_, a := fullDeployment(t)
+	body := do(t, a.handler(), "GET", "/roots", lanClient, nil, nil).Body.String()
+	if !strings.Contains(body, "<code>debian-arm64@20261201-1111111</code>") || strings.Count(body, "debian-arm64@20261202-0000000") != 1 {
+		t.Errorf("roots page:\n%s", body)
+	}
+}
