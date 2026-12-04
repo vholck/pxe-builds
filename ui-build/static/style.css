@@ -59,7 +59,7 @@ table.events td.t, table.events td.o { white-space: nowrap; color: var(--muted);
 table.events td.src { color: var(--muted); font-size: .85em; }
 table.events tr.src-matchbox td:last-child { color: var(--ok); }
 table.events tr.src-status td:last-child { color: var(--ok); font-weight: 600; }
-.info pre { margin-top: .1em; }
+.info pre { margin-top: .1em; white-space: pre-wrap; overflow-wrap: anywhere; }
 footer { color: var(--muted); font-size: .85em; padding: 1em 16px 2em; border-top: 1px solid var(--line); margin-top: 2em; }
 
 /* phones: each table row becomes a block, each cell labelled */
