@@ -292,7 +292,7 @@ func healthcheck() int {
 	}
 	port := os.Getenv("UI_PORT")
 	if port == "" {
-		port = "8081"
+		port = "8082"
 	}
 	c := http.Client{Timeout: 3 * time.Second}
 	resp, err := c.Get("http://127.0.0.1:" + port + "/healthz")

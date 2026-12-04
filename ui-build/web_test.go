@@ -181,7 +181,7 @@ func TestConfig(t *testing.T) {
 		}
 	}
 	c2, _ := loadConfig(func(k string) string { return map[string]string{"LAN_SUBNET": "192.0.2.0/24"}[k] })
-	if c2.Port != 8081 || c2.Matchbox != "auto" || !clientAllowed(c2.Clients, "192.0.2.200:1") || clientAllowed(c2.Clients, "192.0.3.1:1") {
+	if c2.Port != 8082 || c2.Matchbox != "auto" || !clientAllowed(c2.Clients, "192.0.2.200:1") || clientAllowed(c2.Clients, "192.0.3.1:1") {
 		t.Errorf("defaults %+v", c2)
 	}
 }

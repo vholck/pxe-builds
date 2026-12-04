@@ -265,7 +265,6 @@ services:
     environment:
       <<: *user_env
       UI_ENABLED: "1"
-      # not 8081 here: proxmox-answer has that port in the same network
       UI_PORT: ${UI_PORT:-8082}
       UI_INSTANCE_NAME: ${UI_INSTANCE_NAME:-pxe}
       UI_INSTANCE_COLOUR: ${UI_INSTANCE_COLOUR:-}

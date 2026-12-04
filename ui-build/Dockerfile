@@ -26,6 +26,6 @@ RUN go vet ./... \
 FROM scratch
 COPY --from=build /out/pxe-ui /pxe-ui
 COPY --from=build /out/data /data
-EXPOSE 8081
+EXPOSE 8082
 HEALTHCHECK --interval=60s --timeout=5s --start-period=20s CMD ["/pxe-ui", "healthcheck"]
 ENTRYPOINT ["/pxe-ui"]

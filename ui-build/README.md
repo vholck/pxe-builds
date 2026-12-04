@@ -97,7 +97,7 @@ The image has a health check (`/pxe-ui healthcheck`, a request to `/healthz`).
 | Variable | Default | Meaning |
 |---|---|---|
 | `UI_ENABLED` | `0` | `1` starts the service. Any other value only logs that and sleeps. |
-| `UI_PORT` | `8081` | TCP port of the pages and the API. Not 8080 (Matchbox). In a network shared with the proxmox answer server, which also defaults to 8081, set another one. |
+| `UI_PORT` | `8082` | TCP port of the pages and the API. Not 8080 (Matchbox) and not 8081 (the proxmox answer server), which may share the network. |
 | `UI_INSTANCE_NAME` | the container's host name | Name of this deployment, shown in the bar of every page, first in the browser tab's title, and in every API answer. |
 | `UI_INSTANCE_COLOUR` | `#3a6ea5` | Colour of the bar: `#rgb`, `#rrggbb` or a CSS colour name. Anything else is ignored. |
 | `UI_PEERS` | _(empty)_ | Links to the pages of other deployments in the bar: `name=url,name=url` (for example `lab=http://192.0.2.20:8081`). Only links; no data goes from one to the other. |

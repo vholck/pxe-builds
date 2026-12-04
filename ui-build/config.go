@@ -54,7 +54,7 @@ var colourRE = regexp.MustCompile(`^(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|[a-zA-Z]{3,
 func loadConfig(getenv func(string) string) (Config, error) {
 	c := Config{
 		Enabled:      getenv("UI_ENABLED") == "1",
-		Port:         8081,
+		Port:         8082,
 		Instance:     strings.TrimSpace(getenv("UI_INSTANCE_NAME")),
 		Colour:       strings.TrimSpace(getenv("UI_INSTANCE_COLOUR")),
 		MatchboxURL:  strings.TrimRight(strings.TrimSpace(getenv("UI_MATCHBOX_URL")), "/"),
