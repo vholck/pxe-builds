@@ -6,7 +6,7 @@ Web pages and a JSON API that show a network-boot deployment built from these im
 - **A page per machine**: what decides its boot and why (host script, Matchbox group, default, in the order the boot script tries them), what Matchbox would answer it now, its host script, and a timeline of its boots read from the logs. A name and a note can be given to it.
 - **Roots**: the NFS roots (clean roots with their versions, machine roots), the NFS clients, and which machines are configured to use each root.
 - **Disks**: the iSCSI bases and disks, which machine is connected to each, and which machines are configured to use it.
-- **Deployed**: the versions in `build-info/` of the TFTP root, which optional services are on, which Raspberry Pis have their own firmware directory (UEFI), the logs it reads, free disk space.
+- **Deployed**: the versions in `build-info/` of the TFTP root, which optional services are on, which Raspberry Pis have their own firmware directory (UEFI), the ui's own settings (as set and as in effect), the logs it reads, free disk space.
 
 Every page is rendered on the server from the same data the API returns; the pages need no JavaScript. Every page and every API answer carries the instance name, so that two deployments (an everyday one and a test one, say) are not mistaken for each other.
 
@@ -182,7 +182,7 @@ The pages are then at `http://<dnsmasq's address>:8082/`.
 | `/machines/<mac>` | `GET /api/v1/machines/<mac>` | One machine: what decides its boot, its host script, Matchbox's answer for it (add `?preview=0` to the API call to skip asking Matchbox), its boots with every event. |
 | `/roots` | `GET /api/v1/roots` | NFS roots and clients. |
 | `/disks` | `GET /api/v1/disks` | iSCSI bases and disks. |
-| `/deployed` | `GET /api/v1/deployed` | Versions, services, Pis with their own firmware directory, logs, free space. |
+| `/deployed` | `GET /api/v1/deployed` | Versions, services, Pis with their own firmware directory, the ui's own settings (`ui_settings`), logs, free space. |
 | | `GET /api/v1/instance` | The instance: name, colour, peers, version, port, clients, the state of each source directory. |
 | | `GET /healthz` | `{"status": "ok"}`. |
 | | `POST /machines/<mac>/name` | The one write: form fields `name` (up to 64 characters) and `note` (up to 500). Answers with a redirect to the machine's page. |

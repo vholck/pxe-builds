@@ -27,6 +27,13 @@
 </details>
 {{else}}<p>No <code>build-info/</code> in the TFTP root.</p>{{end}}
 
+<h2>Settings of these pages</h2>
+<table class="list">
+<thead><tr><th>Variable</th><th>Set to</th><th>In effect</th></tr></thead>
+<tbody>{{range $d.Settings}}<tr><td data-label="Variable"><code>{{.Name}}</code></td><td data-label="Set to">{{if .Set}}<code>{{.Value}}</code>{{else}}<span class="sub">not set</span>{{end}}</td><td data-label="In effect">{{.Effect}}</td></tr>{{end}}</tbody>
+</table>
+<p class="sub">Only the variables of this ui service. It does not see the settings of the other services (dnsmasq, the stage images, nfs, iscsi); what those record about themselves is under "Images in the TFTP root" and "Services".</p>
+
 <h2>Logs this ui reads</h2>
 <table class="list">
 <thead><tr><th>File</th><th>Size</th><th>Changed</th></tr></thead>

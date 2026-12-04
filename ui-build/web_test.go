@@ -201,7 +201,11 @@ func TestHideMACs(t *testing.T) {
 		t.Fatalf("%v %v", hide, err)
 	}
 	a.cfg.HideMACs = hide
-	for _, p := range []string{"/", "/roots", "/disks", "/deployed", "/api/v1/machines", "/api/v1/roots", "/api/v1/disks", "/api/v1/deployed"} {
+	// the Deployed page names them only as the value of the setting
+	if body := do(t, h, "GET", "/deployed", lanClient, nil, nil).Body.String(); strings.Contains(body, "/machines/"+macBIOS) || strings.Contains(body, "/machines/"+macPi4) {
+		t.Errorf("/deployed links a hidden machine")
+	}
+	for _, p := range []string{"/", "/roots", "/disks", "/api/v1/machines", "/api/v1/roots", "/api/v1/disks"} {
 		body := do(t, h, "GET", p, lanClient, nil, nil).Body.String()
 		if strings.Contains(body, macBIOS) || strings.Contains(body, macPi4) {
 			t.Errorf("%s shows a hidden machine", p)
@@ -240,5 +244,38 @@ func TestRootsPageNamesOtherVersions(t *testing.T) {
 	body := do(t, a.handler(), "GET", "/roots", lanClient, nil, nil).Body.String()
 	if !strings.Contains(body, "<code>debian-arm64@20261201-1111111</code>") || strings.Count(body, "debian-arm64@20261202-0000000") != 1 {
 		t.Errorf("roots page:\n%s", body)
+	}
+}
+
+// The Deployed page shows the ui's own variables, as set and as in effect.
+func TestDeployedShowsOwnSettings(t *testing.T) {
+	_, a := fullDeployment(t)
+	a.cfg.HideMACs = map[string]bool{"02:00:00:00:00:01": true}
+	body := do(t, a.handler(), "GET", "/deployed", lanClient, nil, nil).Body.String()
+	for _, want := range []string{"<code>UI_INSTANCE_NAME</code>", "<code>test-lab</code>", "<code>UI_PORT</code>", ">8082<", "02:00:00:00:00:01", "home=http://192.0.2.200:8081", "not set"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("deployed page lacks %q", want)
+		}
+	}
+	var env struct {
+		Data struct {
+			Settings []SettingRow `json:"ui_settings"`
+		} `json:"data"`
+	}
+	w := do(t, a.handler(), "GET", "/api/v1/deployed", lanClient, nil, nil)
+	if json.Unmarshal(w.Body.Bytes(), &env) != nil || len(env.Data.Settings) != len(settingNames) {
+		t.Fatalf("%d settings: %.300s", len(env.Data.Settings), w.Body.String())
+	}
+	for _, s := range env.Data.Settings {
+		switch s.Name {
+		case "UI_PORT":
+			if s.Set || s.Effect != "8082" {
+				t.Errorf("%+v", s)
+			}
+		case "LAN_SUBNET":
+			if !s.Set || s.Value != "192.0.2.0/24" || s.Effect != "192.0.2.0/24" {
+				t.Errorf("%+v", s)
+			}
+		}
 	}
 }

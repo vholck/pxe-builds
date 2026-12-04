@@ -595,7 +595,62 @@ type SpaceRow struct {
 	Free  uint64 `json:"free_bytes"`
 }
 
+// SettingRow: one of the ui's own variables, as set and as used.
+type SettingRow struct {
+	Name   string `json:"name"`
+	Set    bool   `json:"set"`
+	Value  string `json:"value"`
+	Effect string `json:"in_effect"`
+}
+
+// settings lists the ui's own variables. The settings of the other services
+// are not known to this program.
+func (a *App) settings() []SettingRow {
+	c := a.cfg
+	peers := []string{}
+	for _, p := range c.Peers {
+		peers = append(peers, p.Name+"="+p.URL)
+	}
+	hidden := []string{}
+	for m := range c.HideMACs {
+		hidden = append(hidden, m)
+	}
+	sort.Strings(hidden)
+	orNone := func(s []string) string {
+		if len(s) == 0 {
+			return "none"
+		}
+		return strings.Join(s, ", ")
+	}
+	mb := "off"
+	if a.matchboxOn() {
+		mb = "on"
+	}
+	if c.Matchbox == "auto" {
+		mb += " (from ipxe/matchbox.ipxe in the TFTP root)"
+	}
+	enabled := "off"
+	if c.Enabled {
+		enabled = "on"
+	}
+	effect := map[string]string{
+		"UI_ENABLED": enabled, "UI_PORT": itoa(c.Port), "UI_INSTANCE_NAME": c.Instance, "UI_INSTANCE_COLOUR": c.Colour,
+		"UI_PEERS": orNone(peers), "UI_CLIENTS": c.ClientsText, "LAN_SUBNET": c.Raw["LAN_SUBNET"],
+		"UI_HIDE_MACS": orNone(hidden), "MATCHBOX_ENABLED": mb, "UI_MATCHBOX_URL": c.MatchboxURL,
+		"PUID": itoa(c.PUID), "PGID": itoa(c.PGID),
+	}
+	if c.Raw["UI_CLIENTS"] != "" {
+		effect["LAN_SUBNET"] = "not used: UI_CLIENTS is set"
+	}
+	out := []SettingRow{}
+	for _, n := range settingNames {
+		out = append(out, SettingRow{Name: n, Set: c.Raw[n] != "", Value: c.Raw[n], Effect: effect[n]})
+	}
+	return out
+}
+
 type DeployedView struct {
+	Settings []SettingRow `json:"ui_settings"`
 	Images   []ImageInfo  `json:"images"`
 	Services []ServiceRow `json:"services"`
 	Pis      []SerialRow  `json:"pi_serial_dirs"`
@@ -614,7 +669,7 @@ func ageText(t, now time.Time) string {
 func (a *App) deployedView() DeployedView {
 	p := a.cfg.Paths
 	now := a.now()
-	v := DeployedView{Images: buildInfo(p.TFTP), TFTP: dirState(p.TFTP)}
+	v := DeployedView{Settings: a.settings(), Images: buildInfo(p.TFTP), TFTP: dirState(p.TFTP)}
 	mbHow := "MATCHBOX_ENABLED=" + map[string]string{"on": "1", "off": "0", "auto": " not set: ipxe/matchbox.ipxe in the TFTP root"}[a.cfg.Matchbox]
 	mbState := "off"
 	if a.matchboxOn() {

@@ -47,8 +47,14 @@ type Config struct {
 	PUID, PGID   int
 	Paths        Paths
 	PollSeconds  int
+	Raw          map[string]string // the ui's own variables as set (settingNames), for the Deployed page
 	BootsPerHost int
 }
+
+// settingNames: the variables this program reads, in the order the Deployed
+// page shows them. None of them is a secret.
+var settingNames = []string{"UI_ENABLED", "UI_PORT", "UI_INSTANCE_NAME", "UI_INSTANCE_COLOUR", "UI_PEERS",
+	"UI_CLIENTS", "LAN_SUBNET", "UI_HIDE_MACS", "MATCHBOX_ENABLED", "UI_MATCHBOX_URL", "PUID", "PGID"}
 
 var colourRE = regexp.MustCompile(`^(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|[a-zA-Z]{3,20})$`)
 
@@ -64,6 +70,10 @@ func loadConfig(getenv func(string) string) (Config, error) {
 		Paths:        defaultPaths(),
 		PollSeconds:  5,
 		BootsPerHost: 50,
+	}
+	c.Raw = map[string]string{}
+	for _, n := range settingNames {
+		c.Raw[n] = strings.TrimSpace(getenv(n))
 	}
 	if c.Instance == "" {
 		if h, err := os.Hostname(); err == nil && h != "" {
