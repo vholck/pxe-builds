@@ -5,6 +5,8 @@
 #
 #   list                  the bases and the machine disks: size (apparent and
 #                         used on the host), target name, connected machines
+#   list --json           the same as one JSON object (also kept in
+#                         /srv/iscsi/status.json)
 #   new    <name> <size>  an empty disk (sparse, e.g. 20G), for an OS's own
 #                         installer
 #   copy   <base> <name>  copy base/<base>.raw to the disk <name> (fails if it
@@ -77,9 +79,16 @@ free_tid() {
   echo "$i"
 }
 
+# The machines connected to the target, one per line: "<address>
+# <initiator name>"
+connections() {
+  tgt --op show --mode conn --tid "$1" 2>/dev/null \
+    | awk '$1 == "Initiator:" { i = $2 } $1 == "IP" && $2 == "Address:" { print $3, i; i = "" }'
+}
+
 # Addresses of the machines connected to the target (one per line)
 connected() {
-  tgt --op show --mode conn --tid "$1" 2>/dev/null | awk '$1 == "IP" && $2 == "Address:" { print $3 }'
+  connections "$1" | cut -d' ' -f1
 }
 
 publish() {
@@ -190,6 +199,70 @@ sizes() {
   printf '%s, %s used' "$(du -h --apparent-size "$1" | cut -f1)" "$(du -h "$1" | cut -f1)"
 }
 
+# The same figures in bytes, as JSON fields
+sizes_json() {
+  sj_s=$(du -B1 --apparent-size "$1" 2>/dev/null | cut -f1)
+  sj_u=$(du -B1 "$1" 2>/dev/null | cut -f1)
+  printf '"size": %s, "used": %s' "${sj_s:-null}" "${sj_u:-null}"
+}
+
+# A JSON string. Names checked by check_name need no escaping; files put
+# there by hand may have any name: quotes and backslashes are escaped,
+# control characters become '?'.
+json_str() {
+  printf '"%s"' "$(printf '%s' "$1" | tr '\001-\037' '?' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
+}
+
+# list --json: the facts of list as one JSON object. target is null when the
+# disk is not published (or the service is off).
+list_json() {
+  printf '{"updated": "%s", "bases": [' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  lj_s=
+  for lj_f in "$BASE"/*.raw; do
+    [ -f "$lj_f" ] || continue
+    lj_n=${lj_f##*/}
+    printf '%s{"name": %s, %s}' "$lj_s" "$(json_str "${lj_n%.raw}")" "$(sizes_json "$lj_f")"
+    lj_s=', '
+  done
+  printf '], "disks": ['
+  lj_s=
+  lj_up=0; if tgt_up; then lj_up=1; fi
+  for lj_f in "$DISKS"/*.raw; do
+    [ -f "$lj_f" ] || continue
+    lj_n=${lj_f##*/}; lj_n=${lj_n%.raw}
+    lj_tid=
+    if [ "$lj_up" = 1 ]; then lj_tid=$(tid_of "$IQN:$lj_n"); fi
+    printf '%s{"name": %s, %s, ' "$lj_s" "$(json_str "$lj_n")" "$(sizes_json "$lj_f")"
+    lj_s=', '
+    if [ -n "$lj_tid" ]; then
+      printf '"target": %s, "connected": [' "$(json_str "$IQN:$lj_n")"
+      connections "$lj_tid" | {
+        lj_c=
+        while read -r lj_ip lj_ini; do
+          printf '%s{"initiator": %s, "ip": %s}' "$lj_c" "$(json_str "$lj_ini")" "$(json_str "$lj_ip")"
+          lj_c=', '
+        done
+      }
+      printf ']}'
+    else
+      printf '"target": null, "connected": []}'
+    fi
+  done
+  printf ']}\n'
+}
+
+# Write list --json to /srv/iscsi/status.json: a temporary file in the same
+# directory, renamed over it, so a reader never sees half a file.
+write_status() {
+  ws_t=$DATA/.status.json.$$
+  if (list_json) > "$ws_t" 2>/dev/null && chmod 644 "$ws_t"; then
+    chown "$PUID:$PGID" "$ws_t" 2>/dev/null || true
+    mv -f "$ws_t" "$DATA/status.json" && return 0
+  fi
+  rm -f "$ws_t"
+  return 1
+}
+
 copy_disk() {
   b=$1 n=$2
   check_name "$b"; check_name "$n"
@@ -221,8 +294,14 @@ cmd=${1:-}
 case "$cmd" in
   delete) if [ "${1:-}" = -f ]; then FORCE=1; shift; fi ;;
 esac
+# Commands that change disks write status.json again when they end, also when
+# they fail halfway; a failure to write it does not change their result.
+case "$cmd" in
+  new|copy|reset|delete|save|publish-all) trap 'write_status || true' EXIT ;;
+esac
 case "$cmd" in
   list)
+    if [ "${1:-}" = --json ]; then list_json; exit 0; fi
     echo "bases ($BASE):"
     for f in "$BASE"/*.raw; do
       [ -f "$f" ] || continue
@@ -289,6 +368,9 @@ case "$cmd" in
       publish "$n" || rc=1
     done
     exit "$rc" ;;
+  write-status)
+    # For start.sh, every 30 s: list --json to /srv/iscsi/status.json
+    write_status || die "cannot write $DATA/status.json" ;;
   *)
     awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
     [ -z "$cmd" ] || exit 2 ;;

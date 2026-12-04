@@ -109,6 +109,7 @@ docker exec <container> iscsi-disk <command> ...
 | Command | What it does |
 |---|---|
 | `list` | Lists the bases and the disks: size (apparent and used on the host), target name, connected machines. |
+| `list --json` | The same as one JSON object (see [Status file](#status-file-statusjson)). |
 | `new <name> <size>` | Makes an empty sparse disk (e.g. `20G`), for an OS's own installer, and publishes it. |
 | `copy <base> <name>` | Copies `base/<base>.raw` to the disk `<name>` and publishes it. Fails if the disk exists. |
 | `reset <base> <name>` | Deletes the disk `<name>` and copies it again from `<base>`. |
@@ -124,7 +125,31 @@ A typical cycle: boot a machine from its own disk, install and set up what you w
 - **`delete -f`** does not wait: it closes the connection, and a machine that is still running loses its disk. Such a machine keeps trying to get its disk back, and a new disk made under the same name while it runs is taken over and damaged. That is why `reset` has no `-f`.
 - Changing commands run one at a time (a lock file).
 
-The entrypoint also uses `iscsi-disk publish-all`; it is not meant to be run by hand.
+The entrypoint also uses `iscsi-disk publish-all` and `iscsi-disk write-status`; they are not meant to be run by hand.
+
+## Status file: status.json
+
+The container keeps the output of `iscsi-disk list --json` in `status.json` at the top of the directory mounted at `/srv/iscsi`, for monitoring and web pages that read the directory without running commands in the container. It is written at start, every 30 seconds while tgtd runs (once while `ISCSI_ENABLED` is not `1`), and after every `iscsi-disk` command that changes disks, also one that failed halfway. Each write goes to a temporary file in the same directory that is then renamed, so a reader never sees half a file; mode 644, owner `PUID:PGID`. A failure to write it is ignored: it never stops or holds up the target.
+
+```json
+{"updated": "2026-12-01T10:00:00Z",
+ "bases": [{"name": "debian-13", "size": 21474836480, "used": 1932735283}],
+ "disks": [{"name": "debian-02-00-00-00-00-01", "size": 21474836480, "used": 2147483648,
+            "target": "iqn.2026-11.pxe.stack:debian-02-00-00-00-00-01",
+            "connected": [{"initiator": "iqn.1993-08.org.debian:01:0123456789ab", "ip": "192.0.2.50"}]},
+           {"name": "test", "size": 10737418240, "used": 0, "target": null, "connected": []}]}
+```
+
+| Field | Meaning |
+|---|---|
+| `updated` | When the file was written (UTC). |
+| `bases[].name`, `disks[].name` | The file name without `.raw`. |
+| `size` | Apparent size of the file in bytes (the disk size the machine sees). |
+| `used` | Bytes the sparse file uses on the host (`du`; shared reflink blocks are counted for every file that has them). |
+| `disks[].target` | The iSCSI target name; `null` if the disk is not published or tgtd is not running. |
+| `disks[].connected` | The machines logged in to the target: initiator name and address. A machine that was switched off stays here until tgt drops its connection (up to 75 s). |
+
+Names made by `iscsi-disk` need no escaping; in a name made by hand, control characters are written as `?`.
 
 ## Copies that share the base (reflinks)
 

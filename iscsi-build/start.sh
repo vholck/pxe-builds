@@ -21,9 +21,23 @@ for d in "$DATA" "$DATA/base" "$DATA/disks"; do
   mkdir -p "$d"
   if [ "$(stat -c %u "$d")" = 0 ]; then chown "$PUID:$PGID" "$d"; fi
 done
+# Temporary files of a status.json write that a stop cut short
+rm -f "$DATA"/.status.json.* 2>/dev/null || true
+
+# status.json (iscsi-disk list --json) in the data directory, for monitoring
+# and web pages. In the background and guarded: it never holds up or stops
+# the service. A refresh still running is not started twice.
+status_pid=
+write_status() {
+  if [ -n "$status_pid" ] && kill -0 "$status_pid" 2>/dev/null; then return 0; fi
+  iscsi-disk write-status >/dev/null 2>&1 &
+  status_pid=$!
+}
 
 if [ "${ISCSI_ENABLED:-0}" != 1 ]; then
   echo "[iscsi] ISCSI_ENABLED=${ISCSI_ENABLED:-0}: not started"
+  # Once, in the foreground: no targets, nothing connected
+  iscsi-disk write-status >/dev/null 2>&1 || true
   exec sleep infinity
 fi
 
@@ -93,11 +107,16 @@ iscsi-disk publish-all || echo "[iscsi] some disks were not published (see above
 # The sleep runs in the background and the shell waits for it: a trap runs
 # only after the foreground command ends, so a foreground "sleep 10" held off
 # "docker stop" for up to 10 s. wait returns at once on TERM.
+# status.json is written every third round (30 s); publish-all above has
+# just written it.
+tick=0
 while kill -0 "$pid" 2>/dev/null; do
   sleep 10 &
   sleeper=$!
   wait "$sleeper" || true
   sleeper=
+  tick=$(((tick + 1) % 3))
+  [ "$tick" != 0 ] || write_status
   if ! tail -n +3 /proc/net/dev | grep -qv '^ *lo:'; then
     echo "[iscsi] shared network gone (its container restarted); restarting to rejoin it"
     trap '' TERM INT
