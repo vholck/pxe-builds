@@ -14,6 +14,9 @@
 # (build-info/<image>/published-files), so files you add yourself stay:
 # per-machine iPXE scripts in ipxe/hosts/<mac>.ipxe, Ignition configs in
 # coreos/ignition/, a <serial>/ directory for one Raspberry Pi.
+#
+# Optional services are started with their profile, for example
+#   docker compose --profile matchbox --profile nfs --profile ui up -d
 
 x-user-env: &user_env
   # Owner of the published files on the host
@@ -92,8 +95,24 @@ services:
     # iPXE boot produces (see UPSTREAM.md of pxe-builds)
     image: quay.io/poseidon/dnsmasq:v0.5.0-48-gbbba844
     restart: unless-stopped
-    entrypoint: []
-    command: ["dnsmasq", "-d", "--conf-file=/config/dnsmasq.conf"]
+    # dnsmasq also writes its log into the volume "logs", for the optional ui
+    # service (docker logs keeps working). Above 2 MB the file is moved to
+    # dnsmasq.log.1 and dnsmasq opens a new one (SIGUSR2); both are kept
+    # readable for the ui, which runs as PUID:PGID.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        dnsmasq -d --conf-file=/config/dnsmasq.conf --log-facility=/log/dnsmasq.log &
+        pid=$$!
+        trap 'kill $$pid' TERM INT
+        while kill -0 $$pid 2>/dev/null; do
+          if [ "$$(stat -c %s /log/dnsmasq.log 2>/dev/null || echo 0)" -gt 2000000 ]; then
+            mv -f /log/dnsmasq.log /log/dnsmasq.log.1 && kill -USR2 $$pid
+          fi
+          chmod 644 /log/dnsmasq.log /log/dnsmasq.log.1 2>/dev/null
+          sleep 10 & wait $$!
+        done
+        wait $$pid
     cap_add:
       - NET_ADMIN
     depends_on:
@@ -113,6 +132,9 @@ services:
         source: config
         target: /config
         read_only: true
+      - type: volume
+        source: logs
+        target: /log
 
   # Optional: Matchbox (http://<PXE_LAN_IP>:8080) picks a boot profile per
   # machine; ipxe/boot.ipxe asks it when MATCHBOX_ENABLED=1.
@@ -121,13 +143,33 @@ services:
     restart: unless-stopped
     profiles: [matchbox]
     network_mode: service:dnsmasq
-    command: ["-address=0.0.0.0:8080", "-data-path=/var/lib/matchbox", "-assets-path=/var/lib/matchbox/assets"]
+    # Matchbox's log also goes into the volume "logs" for the ui service
+    # (docker logs keeps working); above 2 MB it is copied to
+    # matchbox.log.1 and emptied.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        mkfifo /tmp/log.fifo 2>/dev/null
+        tee -a /log/matchbox.log < /tmp/log.fifo &
+        /matchbox -address=0.0.0.0:8080 -data-path=/var/lib/matchbox -assets-path=/var/lib/matchbox/assets > /tmp/log.fifo 2>&1 &
+        pid=$$!
+        trap 'kill $$pid' TERM INT
+        while kill -0 $$pid 2>/dev/null; do
+          if [ "$$(stat -c %s /log/matchbox.log 2>/dev/null || echo 0)" -gt 2000000 ]; then
+            cp /log/matchbox.log /log/matchbox.log.1 && truncate -s 0 /log/matchbox.log
+          fi
+          sleep 10 & wait $$!
+        done
+        wait $$pid
     volumes:
       - type: bind
         source: ${MATCHBOX_DIR:-./matchbox}
         bind:
           create_host_path: true
         target: /var/lib/matchbox
+      - type: volume
+        source: logs
+        target: /log
 
   # Optional: NFS server for root file systems on NFS (nfs-build/README.md)
   nfs:
@@ -209,8 +251,40 @@ services:
           create_host_path: true
         target: /srv/proxmox
 
+  # Optional: web pages and JSON API that show this deployment
+  # (ui-build/README.md): the machines that boot from it and how far each
+  # boot got, what decides each machine's boot, the NFS roots, the iSCSI
+  # disks, the deployed versions. http://<PXE_LAN_IP>:<UI_PORT>
+  # It reads the data directories (read-only) and the logs of dnsmasq and
+  # Matchbox (volume "logs"); it writes only into ${UI_DIR}.
+  ui:
+    image: ghcr.io/vholck/pxe-builds/ui:latest
+    restart: unless-stopped
+    profiles: [ui]
+    network_mode: service:dnsmasq
+    environment:
+      <<: *user_env
+      UI_ENABLED: "1"
+      # not 8081 here: proxmox-answer has that port in the same network
+      UI_PORT: ${UI_PORT:-8082}
+      UI_INSTANCE_NAME: ${UI_INSTANCE_NAME:-pxe}
+      UI_INSTANCE_COLOUR: ${UI_INSTANCE_COLOUR:-}
+      UI_PEERS: ${UI_PEERS:-}
+      UI_CLIENTS: ${UI_CLIENTS:-}
+      LAN_SUBNET: ${LAN_SUBNET:?set LAN_SUBNET in .env}
+      MATCHBOX_ENABLED: ${MATCHBOX_ENABLED:-0}
+    volumes:
+      - { type: bind, source: "${TFTP_DIR:-./tftp}", target: /tftp, read_only: true, bind: { create_host_path: true } }
+      - { type: bind, source: "${MATCHBOX_DIR:-./matchbox}", target: /matchbox, read_only: true, bind: { create_host_path: true } }
+      - { type: bind, source: "${NFS_DIR:-./nfs}", target: /nfs, read_only: true, bind: { create_host_path: true } }
+      - { type: bind, source: "${ISCSI_DIR:-./iscsi}", target: /iscsi, read_only: true, bind: { create_host_path: true } }
+      - { type: volume, source: logs, target: /log, read_only: true }
+      - { type: bind, source: "${UI_DIR:-./ui}", target: /data, bind: { create_host_path: true } }
+
 volumes:
   config:
+  # dnsmasq.log and matchbox.log (and their .1), read by the ui service
+  logs:
 
 networks:
   lan:
