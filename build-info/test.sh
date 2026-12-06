@@ -96,6 +96,17 @@ sh "$here/check.sh" --patches "EDK2=$tmp/tfa:." "$good/$b" >"$tmp/out" 2>&1 && f
 grep -q 'no component EDK2' "$tmp/out" || fail "--patches: message for an unknown component"
 sh "$here/check.sh" --patches "U-Boot=$tmp/nowhere:." "$good/$b" >"$tmp/out" 2>&1
 [ $? -eq 2 ] || fail "--patches: a missing directory is wrong use (exit 2)"
+# one component with patches from two roots: given once per root, the lists are joined
+mkdir -p "$tmp/image/rpi4-tfa"
+: >"$tmp/image/rpi4-tfa/0001-model-example.patch"
+jq '.components[2].patches += ["rpi4-tfa/0001-model-example.patch"]' "$good/$b" >"$tmp/two-roots.json"
+sh "$here/check.sh" --patches "Trusted Firmware-A@rpi4=$tmp/tfa:." --patches "Trusted Firmware-A@rpi4=$tmp/image:rpi4-tfa" \
+    "$tmp/two-roots.json" >"$tmp/out" 2>&1 || { cat "$tmp/out" >&2; fail "--patches: two roots of one component refused"; }
+sh "$here/check.sh" --patches "Trusted Firmware-A@rpi4=$tmp/tfa:." "$tmp/two-roots.json" >"$tmp/out" 2>&1 \
+    && fail "--patches: a patch of a root that was not given was accepted"
+grep -q 'lists rpi4-tfa/0001-model-example.patch' "$tmp/out" || { cat "$tmp/out" >&2; fail "--patches: message for a patch of another root"; }
+sh "$here/check.sh" --patches "Trusted Firmware-A@rpi4=$tmp/tfa:." --patches "Trusted Firmware-A@rpi4=$tmp/image:rpi4-tfa" \
+    "$good/$b" >"$tmp/out" 2>&1 && fail "--patches: a patch of the second root missing from the record was accepted"
 
 # 4. what record.sh writes fits, and says what it was given
 # shellcheck source=build-info/record.sh
@@ -180,6 +191,50 @@ if [ "$(id -u)" = 0 ]; then
         [ "$(stat -c %u:%g "$f")" = 1234:1234 ] || fail "record.sh: RECORD_OWNER: $f belongs to $(stat -c %u:%g "$f")"
     done
 fi
+
+# a build in parts: each model saves its components, the end joins them
+fw=3333333333333333333333333333333333333333
+part() {    # part MODEL BUILT EXTRA...: the components of one model
+    record_begin parts
+    record_component "U-Boot" for="$1" version=v2026.10 commit=2222222222222222222222222222222222222222 built="$2"
+    record_patch 0001-first-example.patch
+    [ "$1" != rpi5 ] || record_patch rpi5/0001-pi5-example.patch
+    record_component "Raspberry Pi firmware" for="$1" source=https://github.com/raspberrypi/firmware commit=$fw
+    record_component "Device trees" for="$1" version=v7.3-dts
+    [ "$1" != rpi5 ] || record_option rp1-uart0.dtsi included
+    record_component "Build tool" version=1.0
+    record_save_components "$tmp/parts/generic-$1/record-components.json"
+}
+(
+    set -e
+    part rpi3 2026-12-03T08:00:00Z
+    part rpi4 2026-12-03T08:01:00Z
+    part rpi5 2026-12-03T08:02:00Z
+    record_begin parts
+    record_component "Trusted Firmware-A" for=rpi4 version=v2.16.0
+    record_save_components "$tmp/parts/generic-rpi4/record-tfa.json"
+    record_begin parts
+    for m in rpi3 rpi4 rpi5; do
+        record_join_components "$tmp/parts/generic-$m/record-components.json"
+        [ ! -f "$tmp/parts/generic-$m/record-tfa.json" ] || record_join_components "$tmp/parts/generic-$m/record-tfa.json"
+    done
+    record_join_components "$tmp/parts/generic-rpi4/record-components.json"     # twice: changes nothing
+    record_write_build "$tmp/parts/out"
+) || fail "record.sh: saving or joining components failed"
+sh "$here/check.sh" --patches "U-Boot@rpi3=$tmp/patches:." --patches "U-Boot@rpi5=$tmp/patches:.,rpi5" "$tmp/parts/out/build.json" >"$tmp/out" 2>&1 \
+    || { cat "$tmp/out" >&2; fail "record.sh: the joined record does not fit"; }
+joined() {
+    got=$(jq -c "$1" "$tmp/parts/out/build.json" 2>&1)
+    [ "$got" = "$2" ] || fail "record.sh: joined $1 is $got, expected $2"
+}
+joined '[.components[] | .name + " " + ((.for // []) | join(","))]' \
+    '["U-Boot rpi3","Raspberry Pi firmware rpi3,rpi4,rpi5","Device trees rpi3,rpi4","Build tool ","U-Boot rpi4","Trusted Firmware-A rpi4","U-Boot rpi5","Device trees rpi5"]'
+joined '[.components[] | select(.name == "U-Boot") | .built]' '["2026-12-03T08:00:00Z","2026-12-03T08:01:00Z","2026-12-03T08:02:00Z"]'
+joined '.components[6].patches' '["0001-first-example.patch","rpi5/0001-pi5-example.patch"]'
+(record_begin x && record_join_components "$tmp/none.json") 2>/dev/null && fail "record.sh: joining a missing file succeeded"
+printf '{"name": "U-Boot"}\n' >"$tmp/not-a-list.json"
+(record_begin x && record_join_components "$tmp/not-a-list.json") 2>/dev/null && fail "record.sh: joining a file that is not a list succeeded"
+(RECORD_IMAGE=''; record_save_components "$tmp/x.json") 2>/dev/null && fail "record.sh: record_save_components before record_begin succeeded"
 
 if [ "$failed" -gt 0 ]; then
     echo "build-info/test.sh: $failed failed" >&2

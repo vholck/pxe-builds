@@ -33,6 +33,16 @@
 #
 #   record_install_build /build-info/build.json /srv/data/build-info/nfs
 #
+# A build that runs in parts (one Pi model after the other, a model that is
+# already built skipped) keeps each part's components beside that part's
+# output and joins them at the end:
+#
+#   record_save_components /out/generic-rpi4/record-components.json
+#   ...
+#   record_begin rpi-uboot
+#   record_join_components /out/generic-rpi3/record-components.json /out/generic-rpi4/record-components.json
+#   record_write_build /out/tftp/build-info/rpi-uboot
+#
 # RECORD_OWNER (uid:gid), when set, becomes the owner of the files written
 # and of a directory that had to be made.
 
@@ -157,6 +167,41 @@ record_install_build() {
     [ -n "${1:-}" ] && [ -n "${2:-}" ] || { echo "record_install_build: needs FILE and DIR" >&2; return 1; }
     [ -s "$1" ] || { echo "record_install_build: no file $1" >&2; return 1; }
     _record_put "$2" build.json < "$1"
+}
+
+# record_save_components FILE: writes the components added so far to FILE, a
+# JSON list, for record_join_components to read back.
+record_save_components() {
+    _record_begun record_save_components || return 1
+    [ -n "${1:-}" ] || { echo "record_save_components: no file" >&2; return 1; }
+    case "$1" in
+        */*) _rsc_dir=${1%/*} ;;
+        *) _rsc_dir=. ;;
+    esac
+    printf '%s\n' "$RECORD_COMPONENTS" | _record_put "${_rsc_dir:-/}" "${1##*/}"
+}
+
+# record_join_components FILE...: adds the components saved in each FILE
+# (record_save_components) to the components added so far, in this order.
+# Components that are the same in everything but "for" become one, with the
+# models of both in "for" (the Raspberry Pi firmware fetched for three models
+# from one commit is listed once); an exact copy without "for" is dropped.
+record_join_components() {
+    _record_begun record_join_components || return 1
+    for _rj_file in "$@"; do
+        [ -s "$_rj_file" ] || { echo "record_join_components: no file $_rj_file" >&2; return 1; }
+        _rj_new=$(jq -c --argjson all "$RECORD_COMPONENTS" '
+            if type != "array" or (map(type == "object" and (.name | type) == "string") | all | not)
+            then error("not a list of components") else . end
+            | reduce .[] as $c ($all;
+                ($c | del(.for)) as $k
+                | (first(range(length) as $i | select(.[$i] | del(.for) == $k) | $i) // null) as $i
+                | if $i != null and (.[$i] | has("for")) and ($c | has("for")) then .[$i].for += ($c.for - .[$i].for)
+                  elif $i != null and ((.[$i] | has("for")) | not) and (($c | has("for")) | not) then .
+                  else . + [$c] end)' "$_rj_file") \
+            || { echo "record_join_components: $_rj_file is not a list of components" >&2; return 1; }
+        RECORD_COMPONENTS=$_rj_new
+    done
 }
 
 # record_write_build DIR: writes DIR/build.json (components, and the settings

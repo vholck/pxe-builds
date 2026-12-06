@@ -15,6 +15,7 @@ RUN apt-get update -qq && apt-get install -y -qq \
   gcc \
   gcc-aarch64-linux-gnu \
   git \
+  jq \
   libssl-dev \
   make \
   python3 \
@@ -107,7 +108,9 @@ RUN if [ -n "$RPI5_TFA_TAG" ]; then \
 #    patches/rpi5 puts the result into the firmware image.
 # Set in build.env as UEFI_IPXE_REF.
 # patches/ipxe/*.patch are applied to the iPXE sources first; one that no longer
-# applies fails the build.
+# applies fails the build. /ipxe-patches.applied lists them in the order
+# applied, for the build record (build.sh; it reads the options from
+# config/local/).
 # EFI_DOWNGRADE_UX: the driver only drives the network chip and offers no boot
 # option of its own. Without it, it adds "UEFI PXEv4 (MAC:...)", which runs iPXE
 # inside the firmware, beside the firmware's own "UEFI PXEv4 ... 2": after iPXE
@@ -119,9 +122,11 @@ RUN git init -q /ipxe && cd /ipxe && \
     git remote add origin https://github.com/ipxe/ipxe.git && \
     git fetch -q --depth 1 origin "$UEFI_IPXE_REF" && \
     git checkout -q FETCH_HEAD && \
+    : > /ipxe-patches.applied && \
     for p in /patches-ipxe/*.patch; do \
       [ -f "$p" ] || continue; \
-      git apply --check "$p" && git apply "$p" && echo "applied $(basename "$p")" || exit 1; \
+      git apply --check "$p" && git apply "$p" && echo "applied $(basename "$p")" && \
+        basename "$p" >> /ipxe-patches.applied || exit 1; \
     done && \
     cd src && mkdir -p config/local && \
     printf '%s\n' '#undef USB_EFI' '#define USB_HCD_USBIO' > config/local/usb.h && \
@@ -150,6 +155,10 @@ COPY patches/ /patches/
 # tfa/patches at the repository root, passed as the named build context "tfa"
 # (docker build --build-context tfa=<repo>/tfa ...).
 COPY --from=tfa patches/ /patches/tfa/
+# Functions that write build-info/rpi-uefi/build.json (needs jq): record.sh
+# from build-info/ at the repository root, passed as the named build context
+# "build-info" (docker build --build-context build-info=<repo>/build-info ...).
+COPY --from=build-info record.sh /record.sh
 COPY build.sh /build.sh
 
 ENTRYPOINT ["/bin/bash", "/build.sh"]

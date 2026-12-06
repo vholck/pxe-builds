@@ -76,7 +76,7 @@ Each image records two things about itself, as two small JSON files in `build-in
 | `build.json` | when the image is built; never changed after | every source built into or shipped by the image, with its version, exact commit, the patches applied and the build options that differ from upstream; the commit and CI run of this repository that built it; the build settings from [build.env](build.env) |
 | `settings.json` | each time the container starts | the settings the container runs with, each beside the image's own default |
 
-The [ui](ui-build/) shows them on its Deployed page; on the host, `jq . build-info/<image>/build.json` does the same. The images are being moved to these records one by one: an image that has no `build.json` yet still writes its older files (one fact per file, or `key=value` lines) into the same directory.
+The [ui](ui-build/) shows them on its Deployed page; on the host, `jq . build-info/<image>/build.json` does the same. Every image writes them. The iPXE and Raspberry Pi firmware images still write their older files (one fact per file, or `key=value` lines) into the same directory as well.
 
 ```json
 {

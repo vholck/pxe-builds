@@ -46,6 +46,32 @@ check_armstub UBOOT_RPI5_ARMSTUB "${UBOOT_RPI5_ARMSTUB}"
 # Ready-to-serve tree: copy its contents to the TFTP root.
 TFTP=/out/tftp
 
+# ── build record ──────────────────────────────────────────────────────────────
+# build-info/rpi-uboot/build.json (README.md of the repository, "Build and
+# settings records"). Each model keeps its components beside its build, written
+# with it: generic-<model>/record-components.json (U-Boot, Raspberry Pi
+# firmware, Linux device trees) and record-tfa.json (Trusted Firmware-A). So a
+# model that is skipped because it is already built is still in the record;
+# assemble_tftp joins them. built_by comes from BUILT_BY_* in the environment.
+# shellcheck source=build-info/record.sh
+. /record.sh
+
+# git_component NAME MODEL DIR [ARG...]: a component from the git checkout DIR:
+# its origin, the tag when HEAD is exactly one, and the commit.
+git_component() {
+  local name=$1 model=$2 dir=$3 url tag
+  shift 3
+  url=$(git -C "$dir" remote get-url origin 2>/dev/null || true)
+  tag=$(git -C "$dir" describe --tags --exact-match 2>/dev/null || true)
+  record_component "$name" for="$model" source="${url%.git}" version="$tag" \
+    commit="$(git -C "$dir" rev-parse HEAD)" "$@"
+}
+
+# firmware_ref REF: "commit=REF" for a full commit id, else "version=REF".
+firmware_ref() {
+  if printf '%s' "$1" | grep -Eqx '[0-9a-f]{40}'; then echo "commit=$1"; else echo "version=$1"; fi
+}
+
 build_model() {
   local MODEL=$1
   # Only the Pi 5 sets it (below): no upstream tree is handed over on the others.
@@ -165,7 +191,9 @@ fi
 
 # ${MODEL}.txt is written last, so together with u-boot.bin it marks a completed
 # build; u-boot.bin alone would also match a run whose blob downloads failed.
-if [ -f "$GENERIC/u-boot.bin" ] && [ -f "$GENERIC/${MODEL}.txt" ]; then
+# record-components.json is written just before them: a build from before the
+# build records existed has none and is redone.
+if [ -f "$GENERIC/u-boot.bin" ] && [ -f "$GENERIC/${MODEL}.txt" ] && [ -f "$GENERIC/record-components.json" ]; then
   echo "[rpi-uboot-build] Existing artifacts detected; skipping build."
 else
 
@@ -175,11 +203,13 @@ else
   # model is built from pristine sources plus exactly its own patches.
   git checkout -- .
   git clean -fdq
+  record_begin rpi-uboot
+  git_component "U-Boot" "${MODEL}" /build/u-boot built="$(record_now)"
   # ── source patches ──────────────────────────────────────────────────────────
   # /patches/*.patch for every model, then /patches/<model>/*.patch (see
   # patches/README.md). Applied before the defconfig step because a patch may
   # change the defconfig. A patch that no longer applies fails the build instead
-  # of being skipped silently.
+  # of being skipped silently. Recorded by their path below patches/.
   for p in /patches/*.patch "/patches/${MODEL}"/*.patch; do
     [ -f "$p" ] || continue
     if ! git apply --check "$p"; then
@@ -188,9 +218,15 @@ else
     fi
     git apply --whitespace=nowarn "$p"
     echo "[rpi-uboot-build] applied $(basename "$p")"
+    record_patch "${p#/patches/}"
   done
   make ARCH="${ARCH}" CROSS_COMPILE="${CROSS_COMPILE}" mrproper
   make ARCH="${ARCH}" CROSS_COMPILE="${CROSS_COMPILE}" "${DEFCONFIG}"
+  # The defconfig as it is (with the patches), to record which of the options
+  # set below differ from it.
+  cp .config /tmp/defconfig-${MODEL}.config
+  config_set=""
+  kconfig() { ./scripts/config "$@"; config_set="${config_set} $2"; }
   # SERVERIP_FROM_PROXYDHCP: read serverip from siaddr in the ProxyDHCP reply
   # (yiaddr=0 packet from dnsmasq) instead of the main DHCP reply from the router.
   # patches/0004 keeps the main DHCP reply as the fallback, for a network where
@@ -200,14 +236,14 @@ else
   # NET_LEGACY instead of NET_LWIP: since v2026.10 rpi_arm64_defconfig (the Pi 5 build)
   # selects the lwIP network stack, which has no SERVERIP_FROM_PROXYDHCP. With
   # lwIP U-Boot asks the router for the iPXE file and never gets it.
-  ./scripts/config --disable NET_LWIP
-  ./scripts/config --enable NET_LEGACY
-  ./scripts/config --enable SERVERIP_FROM_PROXYDHCP
-  ./scripts/config --enable BOOTP_SEND_HOSTNAME
+  kconfig --disable NET_LWIP
+  kconfig --enable NET_LEGACY
+  kconfig --enable SERVERIP_FROM_PROXYDHCP
+  kconfig --enable BOOTP_SEND_HOSTNAME
   # client-arch 0xb (11 = ARM64 EFI) so dnsmasq's arm64efi tag fires.
   # rpi_arm64_defconfig defaults to 0x16 (EFI BC) which dnsmasq does not match.
-  ./scripts/config --set-val DHCP_PXE_CLIENTARCH 0xb
-  ./scripts/config --enable PHY_BROADCOM
+  kconfig --set-val DHCP_PXE_CLIENTARCH 0xb
+  kconfig --enable PHY_BROADCOM
   # Full USB keyboard driver chain for RPi4/5 (xHCI — VL805 on PCIe for Pi4, RP1 for Pi5):
   #   CMD_USB      — the `usb start` command, run by the preboot command
   #   USB_XHCI_HCD — xHCI host controller driver
@@ -217,18 +253,25 @@ else
   # in rpi_3_defconfig, "pci enum; usb start;" in rpi_4_defconfig and
   # rpi_arm64_defconfig, the latter extended by patches/rpi5/0014), so the boot
   # commands below do not start it again.
-  ./scripts/config --enable CMD_USB
-  ./scripts/config --enable USB_XHCI_HCD
-  ./scripts/config --enable USB_XHCI_PCI
-  ./scripts/config --enable USB_KEYBOARD
+  kconfig --enable CMD_USB
+  kconfig --enable USB_XHCI_HCD
+  kconfig --enable USB_XHCI_PCI
+  kconfig --enable USB_KEYBOARD
   # Text on a 16-bit framebuffer. The Pi 5 firmware hands over 16 bits per pixel
   # even though U-Boot asks for 32, and rpi_arm64_defconfig leaves 16-bit drawing
   # out: the logo shows, but all text is black on black and a screen clear (the
   # iPXE menu) fills the screen with one colour.
-  ./scripts/config --enable VIDEO_BPP16
+  kconfig --enable VIDEO_BPP16
   # `env set -e` (UEFI variables from the shell), for the FdtFile variable below.
-  ./scripts/config --enable CMD_NVEDIT_EFI
+  kconfig --enable CMD_NVEDIT_EFI
   make ARCH="${ARCH}" CROSS_COMPILE="${CROSS_COMPILE}" olddefconfig
+  # Recorded: each option set above whose final value (after olddefconfig)
+  # differs from the defconfig's; "n" for one that is not set.
+  for opt in ${config_set}; do
+    before=$(sed -n "s/^CONFIG_${opt}=//p" "/tmp/defconfig-${MODEL}.config")
+    after=$(sed -n "s/^CONFIG_${opt}=//p" .config)
+    [ "${before:-n}" = "${after:-n}" ] || record_option "CONFIG_${opt}" "${after:-n}"
+  done
 
   # ── boot environment ────────────────────────────────────────────────────────
   # Compiled into the binary so it works without a saved environment (there is no
@@ -306,6 +349,18 @@ else
   # Shown in the U-Boot banner. Without this file U-Boot appends "-dirty",
   # because the tree carries patches. CI sets the suffix to -pxe-<commit>.
   printf '%s\n' "${UBOOT_VERSION_SUFFIX:--pxe}" > .scmversion
+  # Recorded with U-Boot: the build settings compiled into its environment
+  # (CFG_EXTRA_ENV_SETTINGS above) and its version string, as this model got them.
+  record_option CONSOLE_MAIN "${CONSOLE_MAIN}"
+  record_option EFI_ARM64_RPI_FILE "${EFI_ARM64_RPI_FILE}"
+  record_option UBOOT_PRE_DHCP_SLEEP "${PRE_DHCP_SLEEP}"
+  if [ -n "${UBOOT_LOCAL_BOOT_ORDER:-}" ]; then
+    record_option UBOOT_LOCAL_BOOT_ORDER "${LOCAL_ORDER}"
+  fi
+  if [ "${MODEL}" = rpi5 ]; then
+    record_option UBOOT_RPI5_EFI_FDT "${UBOOT_RPI5_EFI_FDT:-firmware}"
+  fi
+  record_option UBOOT_VERSION_SUFFIX "${UBOOT_VERSION_SUFFIX:--pxe}"
   echo "[rpi-uboot-build] active config options:"
   grep -E "SERVERIP_FROM_PROXYDHCP|BOOTP_SEND_HOSTNAME|DHCP_PXE_CLIENTARCH|CMD_USB|USB_XHCI|USB_KEYBOARD" .config || echo "(none matched)"
   # olddefconfig drops an option silently when its dependencies are not met.
@@ -385,6 +440,22 @@ else
     | python3 -c "import sys,json; print(json.load(sys.stdin)['sha'])") || FIRMWARE_SHA=unknown
   # (informational only — the unauthenticated GitHub API is rate-limited, so it must not fail the build)
 
+  # The model's components for the record (see "build record" at the top),
+  # saved just before the marker files. The firmware files are fetched by
+  # commit from raw/<FIRMWARE_VERSION>/: the full commit the API names, else
+  # FIRMWARE_VERSION itself (a full commit id, or a branch or tag as version).
+  if printf '%s' "${FIRMWARE_SHA}" | grep -Eqx '[0-9a-f]{40}'; then
+    record_component "Raspberry Pi firmware" for="${MODEL}" source="${RPI_FIRMWARE_URL}" commit="${FIRMWARE_SHA}"
+  else
+    record_component "Raspberry Pi firmware" for="${MODEL}" source="${RPI_FIRMWARE_URL}" "$(firmware_ref "${FIRMWARE_VERSION}")"
+  fi
+  git_component "Linux device trees" "${MODEL}" /rpi-dts
+  if [ "${MODEL}" = rpi5 ]; then
+    record_option rp1-uart0.dtsi "included (dts/)"
+    record_option rpi5-wifi-mac.dtsi "included (dts/)"
+  fi
+  record_save_components "$GENERIC/record-components.json"
+
   # u-boot.bin and the model tag go in last: together they mark the build as complete.
   cp /build/u-boot/u-boot.bin "$GENERIC/u-boot.bin"
   cat > "$GENERIC/${MODEL}.txt" <<EOF
@@ -423,13 +494,25 @@ if [ -n "${armstub_choice}" ]; then
     tfa_flags=
     [ "${MODEL}" = rpi4 ] && tfa_flags="RPI3_RUNTIME_UART=-1"
     tfa_id="$(cd /build/arm-trusted-firmware && echo "$(git describe --tags --exact-match 2>/dev/null || echo untagged) $(git rev-parse HEAD)") patches: ${tfa_patches:-none} flags: ${tfa_flags:-none}"
-    # rebuilt when the pinned release, its patches or the flags change
-    if [ ! -f "$GENERIC/bl31-${MODEL}.bin" ] || [ "$(cat "$GENERIC/bl31-${MODEL}.id" 2>/dev/null)" != "${tfa_id}" ]; then
+    # rebuilt when the pinned release, its patches or the flags change, and
+    # when its record (record-tfa.json) is missing
+    if [ ! -f "$GENERIC/bl31-${MODEL}.bin" ] || [ "$(cat "$GENERIC/bl31-${MODEL}.id" 2>/dev/null)" != "${tfa_id}" ] \
+       || [ ! -f "$GENERIC/record-tfa.json" ]; then
       rm -rf /build/arm-trusted-firmware/build
       make -C /build/arm-trusted-firmware ARCH=aarch64 CROSS_COMPILE="${CROSS_COMPILE}" \
         PLAT="${MODEL}" DEBUG=0 ${tfa_flags} -j"$(nproc)" bl31
       cp "/build/arm-trusted-firmware/build/${MODEL}/release/bl31.bin" "$GENERIC/bl31-${MODEL}.bin"
       echo "${tfa_id}" > "$GENERIC/bl31-${MODEL}.id"
+      # the record: patches as the Dockerfile applied them (/tfa-patches.applied)
+      record_begin rpi-uboot
+      git_component "Trusted Firmware-A" "${MODEL}" /build/arm-trusted-firmware built="$(record_now)"
+      if [ -f /tfa-patches.applied ]; then
+        while read -r tp; do record_patch "$tp"; done < /tfa-patches.applied
+      fi
+      if [ -n "${tfa_flags}" ]; then
+        record_option "${tfa_flags%%=*}" "${tfa_flags#*=}"
+      fi
+      record_save_components "$GENERIC/record-tfa.json"
     fi
     CONFIG_TXT="${CONFIG_TXT}
 armstub=bl31-${MODEL}.bin"
@@ -439,7 +522,7 @@ enable_gic=1"
     fi
     echo "trusted_firmware=${tfa_id}" >> "$GENERIC/${MODEL}.txt"
   else
-    rm -f "$GENERIC/bl31-${MODEL}.bin" "$GENERIC/bl31-${MODEL}.id"
+    rm -f "$GENERIC/bl31-${MODEL}.bin" "$GENERIC/bl31-${MODEL}.id" "$GENERIC/record-tfa.json"
     echo "trusted_firmware=not used (the firmware's built-in stub)" >> "$GENERIC/${MODEL}.txt"
   fi
 fi
@@ -487,6 +570,9 @@ assemble_tftp() {
   local os=$TFTP/rpi info=$TFTP/build-info/rpi-uboot
   mkdir -p "$os/overlays" "$info"
   local model generic f
+  # build.json: the components each model saved with its build (see "build
+  # record" at the top), joined
+  record_begin rpi-uboot
   for model in rpi3 rpi4 rpi5; do
     generic=/out/generic-$model
     # only completed builds (see the skip check in build_model)
@@ -496,6 +582,20 @@ assemble_tftp() {
     rm -f "$os/bl31-$model.bin"
     if [ -f "$generic/bl31-$model.bin" ]; then cp "$generic/bl31-$model.bin" "$os/bl31-$model.bin"; fi
     cp "$generic/$model.txt" "$info/$model.txt"
+    # A model built before the records existed, and not built in this run, has
+    # no record files: said here, and the check in CI fails on the gap.
+    if [ -f "$generic/record-components.json" ]; then
+      record_join_components "$generic/record-components.json"
+    else
+      echo "[rpi-uboot-build] WARNING: generic-$model has no record-components.json (built before build records); its components are missing from build.json. Rebuild it: MODEL=$model" >&2
+    fi
+    if [ -f "$generic/bl31-$model.bin" ]; then
+      if [ -f "$generic/record-tfa.json" ]; then
+        record_join_components "$generic/record-tfa.json"
+      else
+        echo "[rpi-uboot-build] WARNING: generic-$model has no record-tfa.json; Trusted Firmware-A of the $model is missing from build.json. Rebuild it: MODEL=$model" >&2
+      fi
+    fi
     for f in "$generic"/*.elf "$generic"/*.dat; do
       [ -f "$f" ] || continue
       cp "$f" "$TFTP/$(basename "$f")"
@@ -585,6 +685,15 @@ EOF
       fi
     done < "$generic/config.txt"
   done
+
+  # The build settings that take effect at every run (the rest are options of
+  # each model's U-Boot, as it was built), with what config.txt got.
+  local stub4="the firmware's built-in stub" stub5="the stub built into the bootloader"
+  if [ -f "$os/bl31-rpi4.bin" ]; then stub4="Trusted Firmware-A, rpi/bl31-rpi4.bin"; fi
+  if [ -f "$os/bl31-rpi5.bin" ]; then stub5="Trusted Firmware-A, rpi/bl31-rpi5.bin"; fi
+  record_setting UBOOT_RPI4_ARMSTUB "${UBOOT_RPI4_ARMSTUB}" tfa "a Pi 4 starts U-Boot through ${stub4}"
+  record_setting UBOOT_RPI5_ARMSTUB "${UBOOT_RPI5_ARMSTUB}" tfa "a Pi 5 starts U-Boot through ${stub5}"
+  record_write_build "$info"
 }
 
 # ── run ───────────────────────────────────────────────────────────────────────

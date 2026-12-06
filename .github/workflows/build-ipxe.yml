@@ -10,6 +10,7 @@ on:
     paths:
       - ipxe-build/**
       - build.env
+      - build-info/record.sh
       # documentation only: no rebuild, no pin, no redeploy
       - '!**.md'
   workflow_dispatch:
@@ -59,9 +60,9 @@ jobs:
           . ./build.env
           set +a
           # Fingerprint: every file in the build context except documentation,
-          # plus the build settings
+          # record.sh (named build context), plus the build settings
           hash=$( {
-            git ls-files -s ipxe-build | grep -v '\.md$'
+            git ls-files -s ipxe-build build-info/record.sh | grep -v '\.md$'
             printf '%s\n' "$IPXE_REF" "$IPXE_PRODUCT_NAME" "$IPXE_KEYBOARD_MAP" "$IPXE_ON_FAILURE" \
               "${IPXE_IPV6:-0}" "${IPXE_SERIAL_CONSOLE:-bios}" "${IPXE_TRUST_NETBOOTXYZ:-1}" "${IPXE_TLS_MAX:-1.3}" "$IPXE_DEBUG" "$IPXE_BUILD_TAG" "$BUILD_EXTRA_IPXE_ARTIFACTS" "$BUILD_OPTIONAL_IPXE_MEDIA"
           } | sha256sum | cut -c1-20 )
@@ -97,12 +98,19 @@ jobs:
             --build-arg "IPXE_BUILD_TAG=${IPXE_BUILD_TAG}" \
             --build-arg "BUILD_EXTRA_IPXE_ARTIFACTS=${BUILD_EXTRA_IPXE_ARTIFACTS}" \
             --build-arg "BUILD_OPTIONAL_IPXE_MEDIA=${BUILD_OPTIONAL_IPXE_MEDIA}" \
+            --build-arg "BUILT_BY_REPOSITORY=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --build-arg "BUILT_BY_COMMIT=${SHA}" \
+            --build-arg "BUILT_BY_RUN=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            --build-context build-info=build-info \
             -t "${IMAGE_NAME}:${SHA}" \
             ipxe-build
           # Copy the published tree out of the image for the workflow artifact
           cid=$(docker create "${IMAGE_NAME}:${SHA}")
           docker cp "${cid}:/assets" ./assets
           docker rm "${cid}"
+          # The record (README "Build and settings records") must fit the format
+          # and list exactly the patches in ipxe-build/patches
+          sh build-info/check.sh --patches 'iPXE=ipxe-build/patches:.' assets/tftp/build-info/ipxe/build.json
 
       - name: Push image
         if: steps.inputs.outputs.skip != 'true'

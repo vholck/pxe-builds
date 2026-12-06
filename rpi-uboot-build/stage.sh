@@ -21,6 +21,22 @@ cat "$SRC"/build-info/rpi-uboot/*.txt 2>/dev/null || true
 # server from starting where it waits for the stages (examples/compose).
 own() { chown "${PUID:-500}:${PGID:-500}" "$@"; }
 
+# build-info/rpi-uboot/settings.json: the settings this run uses (README.md of
+# the repository, "Build and settings records"); build.json is published with
+# the other files below. Not in the manifest: it is written here, not shipped,
+# and replaced at every start. In a subshell and guarded, so it never stops the
+# staging.
+write_records() (
+  # shellcheck source=build-info/record.sh
+  . /record.sh
+  RECORD_OWNER="${PUID:-500}:${PGID:-500}"
+  record_begin rpi-uboot
+  record_setting PUID "${PUID:-500}" 500
+  record_setting PGID "${PGID:-500}" 500
+  record_write_settings "$OUT/build-info/rpi-uboot"
+)
+write_records || echo "[rpi-uboot-stage] could not write the records in $OUT/build-info/rpi-uboot" >&2
+
 cd "$SRC"
 { find . -type f ! -path ./config.txt ! -path ./tryboot.txt; echo ./config.txt; echo ./tryboot.txt; } | while read -r f; do
   f=${f#./}

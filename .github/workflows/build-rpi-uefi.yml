@@ -12,6 +12,7 @@ on:
       - dts/**
       - tfa/**
       - build.env
+      - build-info/record.sh
       # documentation only: no rebuild, no pin, no redeploy
       - '!**.md'
   workflow_dispatch:
@@ -66,7 +67,8 @@ jobs:
             --build-arg "RPI5_TFA_TAG=${RPI5_TFA_TAG}" --build-arg "RPI5_TFA_COMMIT=${RPI5_TFA_COMMIT}" \
             --build-arg "UEFI_IPXE_REF=${UEFI_IPXE_REF}" \
             --build-arg "RPI_DT_TAG=${RPI_DT_TAG}" --build-arg "RPI_DT_COMMIT=${RPI_DT_COMMIT}" \
-            --build-context dts=dts --build-context tfa=tfa -t rpi-uefi-build rpi-uefi-build
+            --build-context dts=dts --build-context tfa=tfa --build-context build-info=build-info \
+            -t rpi-uefi-build rpi-uefi-build
           # One container per model: each starts from pristine sources.
           for model in rpi3 rpi4 rpi5; do
             docker run --rm \
@@ -83,6 +85,9 @@ jobs:
               -e START_ELF_VERSION="${START_ELF_VERSION}" \
               -e DTB_VERSION="${DTB_VERSION}" \
               -e DTBO_VERSION="${DTBO_VERSION}" \
+              -e BUILT_BY_REPOSITORY="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+              -e BUILT_BY_COMMIT="$(git rev-parse HEAD)" \
+              -e BUILT_BY_RUN="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
               -e PUID="$(id -u)" \
               -e PGID="$(id -g)" \
               -v "$PWD/output:/out" \
@@ -101,6 +106,24 @@ jobs:
           test -s output/generic-rpi3/start.elf
           test -s output/generic-rpi4/start4.elf
           test -s output/generic-rpi5/bcm2712-rpi-5-b.dtb
+          # The record (README "Build and settings records") must fit the format,
+          # and list for each model exactly the patch files of its directories.
+          # Trusted Firmware-A takes tfa/patches and patches/<model>-tfa, given
+          # as two roots of one component.
+          p=rpi-uefi-build/patches
+          set --
+          for model in rpi3 rpi4 rpi5; do
+            subs=common
+            if [ -d "$p/$model" ]; then subs="common,$model"; fi
+            set -- "$@" --patches "EDK2@$model=$p:edk2" --patches "EDK2 platforms@$model=$p:$subs"
+            # without RPI5_TFA_TAG the Pi 3 and Pi 4 keep the port's prebuilt Trusted Firmware-A
+            if [ "$model" = rpi5 ] || [ -n "${RPI5_TFA_TAG}" ]; then
+              set -- "$@" --patches "Trusted Firmware-A@$model=tfa/patches:."
+              if [ -d "$p/$model-tfa" ]; then set -- "$@" --patches "Trusted Firmware-A@$model=$p:$model-tfa"; fi
+            fi
+          done
+          set -- "$@" --patches "iPXE@rpi3=$p:ipxe" --patches "iPXE@rpi5=$p:ipxe"
+          sh build-info/check.sh "$@" output/build-info/rpi-uefi/build.json
 
       - name: Build and push stage image
         env:
@@ -112,7 +135,10 @@ jobs:
           cp -r output/generic-rpi3 stage-context/uefi/rpi3
           cp -r output/generic-rpi4 stage-context/uefi/rpi4
           cp -r output/generic-rpi5 stage-context/uefi/rpi5
+          mkdir -p stage-context/tftp
+          cp -r output/build-info stage-context/tftp/build-info
           cp rpi-uefi-build/stage.sh stage-context/stage.sh
+          cp build-info/record.sh stage-context/record.sh
           docker build -f rpi-uefi-build/Dockerfile.stage -t "${IMAGE_NAME}:${SHA}" stage-context
           docker push "${IMAGE_NAME}:${SHA}"
           if [ "${TAG_LATEST}" = "true" ]; then

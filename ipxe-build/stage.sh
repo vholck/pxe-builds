@@ -1,7 +1,9 @@
 #!/bin/sh
 # Runs each time the ipxe-build image starts. Publishes what was built into
 # this image: the iPXE binaries and boot scripts go to the TFTP root, and
-# dnsmasq.conf is rendered with this host's network settings.
+# dnsmasq.conf is rendered with this host's network settings. Writes
+# build-info/ipxe/settings.json (the settings of this start) beside the
+# build.json the image carries.
 set -eu
 
 SRC=/assets/tftp
@@ -15,9 +17,11 @@ CONF=/config
 # supported" on a Pi, a replaced iPXE on x86). ipxe/netbootxyz.ipxe avoids that,
 # so a setting that still names the bare site (an old deployment variable,
 # for example) is pointed at the wrapper.
+chain_effect=
 case "${IPXE_CHAIN_URI%/}" in
   http://boot.netboot.xyz|https://boot.netboot.xyz)
     echo "[stage] IPXE_CHAIN_URI=${IPXE_CHAIN_URI} chains netboot.xyz directly, which does not work with this iPXE; using tftp://${PXE_LAN_IP}/ipxe/netbootxyz.ipxe instead"
+    chain_effect="${IPXE_CHAIN_URI} was given, which chains netboot.xyz directly and does not work with this iPXE; replaced by the wrapper"
     IPXE_CHAIN_URI=tftp://${PXE_LAN_IP}/ipxe/netbootxyz.ipxe
     ;;
 esac
@@ -99,12 +103,17 @@ EOF
     own "$OUT/ipxe/matchbox.ipxe.stage-tmp"
     mv -f "$OUT/ipxe/matchbox.ipxe.stage-tmp" "$OUT/ipxe/matchbox.ipxe"
     echo "[stage] Matchbox enabled: ipxe/boot.ipxe asks http://${PXE_LAN_IP}:8080 after ipxe/hosts/"
+    matchbox=1
+    matchbox_effect="ipxe/boot.ipxe asks Matchbox at http://${PXE_LAN_IP}:8080 after ipxe/hosts/"
     ;;
   *)
     # a wrong value must not stop the stage: dnsmasq waits for it
+    matchbox=0
+    matchbox_effect="no Matchbox: ipxe/boot.ipxe goes from ipxe/hosts/ to IPXE_CHAIN_URI"
     case "${MATCHBOX_ENABLED:-0}" in
       0|'') ;;
-      *) echo "[stage] WARNING: MATCHBOX_ENABLED=${MATCHBOX_ENABLED} is not 0 or 1; Matchbox stays off" >&2 ;;
+      *) echo "[stage] WARNING: MATCHBOX_ENABLED=${MATCHBOX_ENABLED} is not 0 or 1; Matchbox stays off" >&2
+         matchbox_effect="'${MATCHBOX_ENABLED}' was given, which is not 0 or 1; Matchbox stays off" ;;
     esac
     rm -f "$OUT/ipxe/matchbox.ipxe"
     ;;
@@ -120,20 +129,51 @@ PRODUCT_NAME=$(cat "$SRC/build-info/ipxe/product-name")
 # undionly.kpxe. A wrong value must not stop the stage (dnsmasq waits for it):
 # it is reported and the default is used.
 BIOS_FILE=${IPXE_BIOS_FILE:-ipxe.kpxe}
+bios_effect="BIOS clients get ipxe/${BIOS_FILE}"
 case "$BIOS_FILE" in
   ipxe.kpxe|undionly.kpxe) ;;
   *) echo "[stage] WARNING: IPXE_BIOS_FILE=${BIOS_FILE} is not ipxe.kpxe or undionly.kpxe; using ipxe.kpxe" >&2
+     bios_effect="'${BIOS_FILE}' was given, which is not ipxe.kpxe or undionly.kpxe; BIOS clients get ipxe/ipxe.kpxe"
      BIOS_FILE=ipxe.kpxe ;;
 esac
 : > /tmp/bios-undi-macs
+undi_macs='' undi_count=0 undi_ignored=0
 for mac in $(printf '%s' "${IPXE_BIOS_UNDI_MACS:-}" | tr ',;' '  '); do
   m=$(printf '%s' "$mac" | tr 'A-F-' 'a-f:')
   if printf '%s' "$m" | grep -qE '^([0-9a-f]{2}:){5}[0-9a-f]{2}$'; then
     echo "dhcp-mac=set:biosundi,$m" >> /tmp/bios-undi-macs
+    undi_macs="${undi_macs:+$undi_macs }$m"
+    undi_count=$((undi_count + 1))
   else
     echo "[stage] WARNING: IPXE_BIOS_UNDI_MACS: '$mac' is not a MAC address; ignored" >&2
+    undi_ignored=$((undi_ignored + 1))
   fi
 done
+undi_effect="$undi_count BIOS machines get ipxe/undionly.kpxe"
+[ "$undi_ignored" -eq 0 ] || undi_effect="$undi_effect; $undi_ignored entries are not MAC addresses and were ignored"
+
+# build-info/ipxe/settings.json: the settings of this start, after the
+# defaults and checks above (README.md of the repository, "Build and settings
+# records"). Not in the manifest: written here, not shipped, and replaced at
+# every start. In a subshell and guarded, so it never stops the stage (dnsmasq
+# waits for it).
+write_records() (
+  # shellcheck source=build-info/record.sh
+  . /record.sh
+  RECORD_OWNER="${PUID:-500}:${PGID:-500}"
+  record_begin ipxe
+  record_setting PXE_LAN_IP "$PXE_LAN_IP" ""
+  record_setting LAN_GATEWAY "$LAN_GATEWAY" ""
+  record_setting LAN_NETMASK "$LAN_NETMASK" ""
+  record_setting IPXE_CHAIN_URI "$IPXE_CHAIN_URI" "" "$chain_effect"
+  record_setting MATCHBOX_ENABLED "$matchbox" 0 "$matchbox_effect"
+  record_setting IPXE_BIOS_FILE "$BIOS_FILE" ipxe.kpxe "$bios_effect"
+  record_setting IPXE_BIOS_UNDI_MACS "$undi_macs" "" "$undi_effect"
+  record_setting PUID "${PUID:-500}" 500
+  record_setting PGID "${PGID:-500}" 500
+  record_write_settings "$OUT/build-info/ipxe"
+)
+write_records || echo "[stage] could not write the records in $OUT/build-info/ipxe" >&2
 
 sed \
   -e "s|@LAN_GATEWAY@|$(esc "$LAN_GATEWAY")|g" \

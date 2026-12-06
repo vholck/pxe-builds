@@ -61,7 +61,21 @@ record_write_settings /tftp/build-info/rpi-uefi
 | `record_write_build DIR` | writes `DIR/build.json` |
 | `record_install_build FILE DIR` | copies a `build.json` written at build time (`FILE`, inside the image) to `DIR/build.json` |
 | `record_write_settings DIR` | writes `DIR/settings.json` with the time now as `started` |
+| `record_save_components FILE` | writes the components added so far to `FILE` (a JSON list) |
+| `record_join_components FILE...` | adds the components saved in each `FILE`; components that differ only in `for` become one with the models of both |
 | `record_now` | prints the time now in the records' form |
+
+A build that runs in parts, such as one Pi model after the other where a model already built is skipped, saves each model's components beside that model's output and joins them when it writes the record, so that a model built in an earlier run is in the record too ([rpi-uboot-build](../rpi-uboot-build/build.sh), [rpi-uefi-build](../rpi-uefi-build/build.sh)):
+
+```sh
+record_begin rpi-uboot
+record_component "U-Boot" for=rpi4 ...
+record_save_components /out/generic-rpi4/record-components.json     # with the model's other output
+# ... at the end, for every model that is built:
+record_begin rpi-uboot
+record_join_components /out/generic-rpi3/record-components.json /out/generic-rpi4/record-components.json
+record_write_build /out/tftp/build-info/rpi-uboot
+```
 
 An image that is a service has no build output to put the record in. Its Dockerfile writes `build.json` into the image (`record_write_build /build-info`), and its start script copies it to the data directory and writes the settings beside it, as [nfs-build](../nfs-build/) does:
 
@@ -104,7 +118,12 @@ sh build-info/check.sh \
     out/tftp/build-info/rpi-uboot/build.json
 ```
 
-`COMPONENT[@MODEL]=ROOT:SUB[,SUB...]`: `ROOT` is a patches directory, each `SUB` a directory below it (`.` for `ROOT` itself). A patch is named by its path below `ROOT`. With `@MODEL` the component whose `for` lists the model is taken.
+`COMPONENT[@MODEL]=ROOT:SUB[,SUB...]`: `ROOT` is a patches directory, each `SUB` a directory below it (`.` for `ROOT` itself). A patch is named by its path below `ROOT`. With `@MODEL` the component whose `for` lists the model is taken. A component whose patches come from two directories is given once per directory, and the two lists are joined: Trusted Firmware-A of the Pi 5 under UEFI takes `tfa/patches` and `rpi-uefi-build/patches/rpi5-tfa`:
+
+```sh
+    --patches 'Trusted Firmware-A@rpi5=tfa/patches:.' \
+    --patches 'Trusted Firmware-A@rpi5=rpi-uefi-build/patches:rpi5-tfa'
+```
 
 ## Tests
 

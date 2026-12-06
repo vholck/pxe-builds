@@ -35,6 +35,22 @@ In a compose deployment it is a one-shot service that the TFTP server waits for.
 - copies each file under a temporary name and renames it, so a client never downloads a half-written file. `config.txt` and `tryboot.txt` go last: they point at `rpi/`, which has to be complete before a Pi reads them.
 - gives what it wrote to the owner `PUID`:`PGID` (default `500`:`500`), file by file. These are the only variables it reads.
 - writes the list of the files it published to `build-info/rpi-uboot/published-files`, and deletes only files on the list of the previous start that the new image no longer ships. Anything else in the TFTP root is left alone: a per-device `<serial>/` directory, other images' files, files you put there yourself.
+- writes `build-info/rpi-uboot/settings.json` (see [Records](#records)).
+
+### Records
+
+The image writes the two [build and settings records](../README.md#build-and-settings-records) into `build-info/rpi-uboot/` of the TFTP root, beside the older per-model files `rpi3.txt`, `rpi4.txt` and `rpi5.txt`, which stay:
+
+- `build.json` is written by the build and copied like every other published file (it is in the manifest). Its components, each with the models it is for in `for`:
+  - `U-Boot`, once per model: the tag and commit built, when, the patches applied (`patches/` and `patches/<model>/`, named by their path below `patches/`), and as options each Kconfig option the build sets whose final value differs from the model's defconfig, and the build settings compiled into U-Boot's environment and version string as that model got them (`CONSOLE_MAIN`, `EFI_ARM64_RPI_FILE`, `UBOOT_PRE_DHCP_SLEEP`, `UBOOT_LOCAL_BOOT_ORDER` when set, `UBOOT_RPI5_EFI_FDT` on the Pi 5, `UBOOT_VERSION_SUFFIX`). Two models built alike are listed once.
+  - `Trusted Firmware-A` for the Pi 4 and the Pi 5 when its `UBOOT_RPI<n>_ARMSTUB` is `tfa`: tag, commit, the patches of [tfa/patches](../tfa/patches/), and `RPI3_RUNTIME_UART=-1` on the Pi 4.
+  - `Raspberry Pi firmware`: the commit the boot files, device trees and overlays come from.
+  - `Linux device trees`: the devicetree-rebasing tag and commit of `rpi/upstream/`; on the Pi 5 with the two files of [dts/](../dts/) it adds.
+  
+  Its settings are `UBOOT_RPI4_ARMSTUB` and `UBOOT_RPI5_ARMSTUB`, which take effect at every build run, with what `config.txt` got. Each model's components are saved with its build cache (`generic-<model>/record-components.json`, `record-tfa.json`) and joined when the tree is assembled, so a model that a local build skipped because it was already built is in the record too.
+- `settings.json` is written by the container at every start and replaced at the next: `PUID` and `PGID` (default `500`). It is not shipped and not in the manifest, so the cleanup never deletes it. A failure to write it is logged and never stops the staging.
+
+CI checks `build.json` with [check.sh](../build-info/check.sh), including that each model's `U-Boot` and `Trusted Firmware-A` list exactly the patch files of their directories.
 
 ## Output layout
 
@@ -52,9 +68,9 @@ out/
 │   │   ├── bcm2710-*.dtb, bcm2711-*.dtb, bcm2712-*.dtb
 │   │   ├── upstream/broadcom/ ← upstream Linux device trees, see dts/README.md
 │   │   └── overlays/*.dtbo, README   ← the firmware uses rpi/overlays/ only if README exists
-│   ├── build-info/rpi-uboot/  ← rpi3.txt, rpi4.txt, rpi5.txt: build info per model
+│   ├── build-info/rpi-uboot/  ← build.json (see Records); rpi3.txt, rpi4.txt, rpi5.txt: build info per model
 │   └── {serial}/              ← optional per-device override (only when SERIAL is set)
-├── generic-rpi3/              ← per-model build cache, not served
+├── generic-rpi3/              ← per-model build cache, not served; record-components.json, record-tfa.json: its part of build.json
 ├── generic-rpi4/
 └── generic-rpi5/
 ```
@@ -213,4 +229,4 @@ bash add-serial.sh rpi4 9abcdef0 "$OUT_DIR"      # more Pis of the same model
 MODEL=rpi4 FORCE_UBOOT_REBUILD=1 docker compose --env-file ../build.env run --rm rpi-uboot-build
 ```
 
-A build is only treated as complete once `u-boot.bin` and the `<model>.txt` build-info file both exist in `generic-<model>/`, so a run that failed halfway is redone on the next start.
+A build is only treated as complete once `u-boot.bin`, the `<model>.txt` build-info file and `record-components.json` (the model's part of `build.json`) all exist in `generic-<model>/`, so a run that failed halfway is redone on the next start, and so is a model built before the build records existed. The same holds for Trusted Firmware-A and its `record-tfa.json`. A model built before the records and not built in the current run is named in a warning, and its components are missing from `build.json` until it is rebuilt.

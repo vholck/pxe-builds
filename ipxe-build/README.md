@@ -57,6 +57,26 @@ Enabled in `config/local/` by [build-ipxe.sh](build-ipxe.sh):
 | `CONSOLE_SERIAL` | iPXE's own serial console: BIOS builds only by default (setting `IPXE_SERIAL_CONSOLE`) |
 | `#undef OCSP_CHECK` | Disables OCSP certificate revocation checks — avoids boot failures when OCSP servers are unreachable |
 
+## Records
+
+The image writes the two [build and settings records](../README.md#build-and-settings-records) into `build-info/ipxe/` of the TFTP root, beside the older one-fact files (`ipxe-commit`, `patches`, `product-name`, ...), which stay:
+
+- `build.json` is written when iPXE is built and is copied like every other published file (it is in the manifest `published-files`). Its one component, `iPXE`, has the commit built, the version iPXE derives from the nearest tag, the patches of [patches/](patches/) in the order applied, and as options what `config/local/` and the make arguments change from upstream's defaults (the table above, the keyboard map, TLS version, serial console, product name, version label, embedded script, trusted roots, debug, `NAP_NULL` of the `-rpi` builds). Its settings are the build settings above, except `IPXE_REF`, which is the component's commit.
+- `settings.json` is written by the container at every start, after its defaults and checks, and replaced at the next. It is not shipped and not in the manifest, so the cleanup never deletes it. A failure to write it is logged and never stops the stage.
+
+| Setting | Default | Recorded |
+|---|---|---|
+| `PXE_LAN_IP`, `LAN_GATEWAY`, `LAN_NETMASK` | none (required) | as given |
+| `IPXE_CHAIN_URI` | none (required) | as used: a bare netboot.xyz address is recorded as the wrapper it is replaced by, with the given value in `effect` |
+| `MATCHBOX_ENABLED` | `0` | `1` or `0`; a value that is neither is recorded as `0`, with the given value in `effect` |
+| `IPXE_BIOS_FILE` | `ipxe.kpxe` | the file BIOS clients get; a value that is neither file is recorded as `ipxe.kpxe`, with the given value in `effect` |
+| `IPXE_BIOS_UNDI_MACS` | _(empty)_ | the valid MAC addresses, lower case with colons, and their count in `effect` (with the number of entries ignored) |
+| `PUID`, `PGID` | `500` | as given |
+
+`IPXE_BIOS_UNDI_MACS` is recorded with its value: the MAC addresses of your machines, your own setting on your own server. `build-info/` is in the TFTP root, so any machine that can reach the TFTP server can read them.
+
+The workflow checks `build.json` with [check.sh](../build-info/check.sh), including that it lists exactly the patches in `patches/`. To build the image by hand, from the top of the repository: `docker build --build-context build-info=build-info -t local/ipxe-build ipxe-build` (`record.sh` comes from [build-info/](../build-info/)).
+
 ## netboot.xyz CA
 
 netboot.xyz signs its menu scripts with its own CA, and this iPXE trusts it (`IPXE_TRUST_NETBOOTXYZ=1`). When netboot.xyz changes its CA, [netbootxyz.ipxe](tftp/ipxe/netbootxyz.ipxe) says so on screen before the menu. To fix it for good: take the CA certificate from any signature file (`curl -s http://boot.netboot.xyz/sigs/menu.ipxe.sig | openssl pkcs7 -inform DER -print_certs`, the block with `subject=... CN=netboot.xyz CA`), check that its SHA-256 fingerprint appears in netboot.xyz's current release binary (for example `netboot.xyz-snponly.efi`), save it as `ipxe-build/certs/ca-netboot-xyz.crt`, set the new fingerprint as `FP_NETBOOT_XYZ` in `ipxe-build/build-ipxe.sh`, and push. The current CA is valid until 2035-11-15.

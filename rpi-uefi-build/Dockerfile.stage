@@ -1,10 +1,16 @@
 # Packages finished UEFI builds into the small rpi-uefi stage
 # image. Built in CI by .github/workflows/build-rpi-uefi.yml;
 # the build context must contain uefi/rpi3/, uefi/rpi4/ and uefi/rpi5/ (the
-# generic-<model>/ trees written by build.sh).
+# generic-<model>/ trees written by build.sh), tftp/build-info/rpi-uefi/
+# (build.json, written by build.sh), stage.sh and record.sh (from build-info/).
 FROM alpine:3.24
 
+# jq and record.sh: stage.sh writes build-info/rpi-uefi/settings.json at each start
+RUN apk add --no-cache jq
+COPY record.sh /record.sh
+
 COPY uefi/ /assets/uefi/
+COPY tftp/ /assets/tftp/
 COPY stage.sh /stage.sh
 
 ENTRYPOINT ["/bin/sh", "/stage.sh"]

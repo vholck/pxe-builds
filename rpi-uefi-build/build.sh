@@ -8,6 +8,10 @@
 #   /out/generic-<model>/   complete boot tree for that model (RPI_EFI.fd, Pi
 #                           firmware, device trees, config.txt). This is exactly
 #                           what goes into a per-device <serial>/ TFTP directory.
+#   /out/generic-<model>.record.json
+#                           that model's part of the build record
+#   /out/build-info/rpi-uefi/build.json
+#                           the build record of every model built
 #   /out/tftp/<serial>/     only when SERIAL is set: a copy for that one Pi.
 #
 # The firmware is generic: nothing device-specific is compiled in.
@@ -62,6 +66,57 @@ MODELS="${MODEL:-rpi3 rpi4 rpi5}"
 SRC=/build
 log() { echo "[rpi-uefi-build] $*"; }
 die() { echo "[rpi-uefi-build] ERROR: $*" >&2; exit 1; }
+
+# ── build record ─────────────────────────────────────────────────────────────
+# build-info/rpi-uefi/build.json (README.md of the repository, "Build and
+# settings records"). Each model's components are written with its build, to
+# /out/generic-<model>.record.json (beside the tree, not in it: the tree is
+# copied whole into a Pi's <serial>/ directory), so a model skipped because it
+# is already built is still in the record; the end of this script joins them
+# into /out/build-info/rpi-uefi/build.json. built_by comes from BUILT_BY_* in
+# the environment.
+# shellcheck source=build-info/record.sh
+. /record.sh
+
+# git_component NAME MODEL DIR [ARG...]: a component from the git checkout DIR:
+# its origin, the tag when HEAD is exactly one, and the commit.
+git_component() {
+  local name=$1 model=$2 dir=$3 url tag
+  shift 3
+  url=$(git -C "$dir" remote get-url origin 2>/dev/null || true)
+  tag=$(git -C "$dir" describe --tags --exact-match 2>/dev/null || true)
+  record_component "$name" for="$model" source="${url%.git}" version="$tag" \
+    commit="$(git -C "$dir" rev-parse HEAD)" "$@"
+}
+
+# firmware_ref REF: "commit=REF" for a full commit id, else "version=REF".
+firmware_ref() {
+  if printf '%s' "$1" | grep -Eqx '[0-9a-f]{40}'; then echo "commit=$1"; else echo "version=$1"; fi
+}
+
+# record_flags FLAG...: the -D and --pcd arguments of the EDK2 build as options.
+record_flags() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -D|--pcd) record_option "${2%%=*}" "${2#*=}"; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+}
+
+# record_defines FILE...: iPXE's config/local/ headers as options: "#define X V"
+# is X = V, "#define X" is X = defined, "#undef X" is X = undefined (a later
+# line for the same name replaces an earlier one).
+record_defines() {
+  local name value
+  while IFS="$(printf '\t')" read -r name value; do
+    record_option "$name" "$value"
+  done < <(cat "$@" 2>/dev/null | awk '
+    $1 == "#define" { v = $3; for (i = 4; i <= NF; i++) v = v " " $i; if (v == "") v = "defined"; set($2, v) }
+    $1 == "#undef" { set($2, "undefined") }
+    function set(n, v) { if (!(n in val)) order[++count] = n; val[n] = v }
+    END { for (i = 1; i <= count; i++) printf "%s\t%s\n", order[i], val[order[i]] }')
+}
 
 case "$UEFI_BUILD_TYPE" in release|warn|debug) ;; *) die "UEFI_BUILD_TYPE must be release, warn or debug (got '$UEFI_BUILD_TYPE')" ;; esac
 # SystemTableMode value for a setting; empty = keep the model's default
@@ -127,6 +182,7 @@ set_default() {
   sed -i -E "s/${pattern}/\\1${value}/" "$dsc"
   grep -qE "\\|L\"${name}\"\\|[A-Za-z0-9_]+\\|0x0\\|${value}\$" "$dsc" || die "failed to set '${name}' in $(basename "$dsc")"
   log "setting default ${name}=${value}"
+  record_option "${name}" "${value}"
 }
 
 # Value of a gRaspberryPiTokenSpaceGuid PCD (e.g. PcdFdtBaseAddress) as a number:
@@ -153,25 +209,20 @@ console_pref_default() {
   sed -i -E "s/${pattern}/\\1CONSOLE_PREF_${value};/" "$c"
   [ "$(grep -cE "ConsolePref\\.Console[[:space:]]*=[[:space:]]*CONSOLE_PREF_${value};" "$c")" = 2 ] || die "failed to set the ConsolePrefDxe default"
   log "console preference default ${value} (CONSOLE_MAIN=${CONSOLE_MAIN})"
+  record_option "ConsolePrefDxe default" "CONSOLE_PREF_${value}"
 }
 
 # Apply the patch files for one model. A patch that is already applied is
 # skipped; one that neither applies nor is already applied fails the build.
+# Both kinds are in effect and are recorded, by their path below patches/.
+# EDK2 goes first so that the platform's component is the last one added: the
+# build options recorded after this belong to it. (Two separate trees; the
+# order does not change the result.)
 apply_patches() {
   local model=$1 p
-  for p in /patches/common/*.patch "/patches/${model}"/*.patch; do
-    [ -f "$p" ] || continue
-    if git -C "$SRC/edk2-platforms" apply --check "$p" 2>/dev/null; then
-      git -C "$SRC/edk2-platforms" apply "$p"
-      log "applied $(basename "$p")"
-    elif git -C "$SRC/edk2-platforms" apply --reverse --check "$p" 2>/dev/null; then
-      log "already applied: $(basename "$p")"
-    else
-      die "patch $(basename "$p") does not apply to edk2-platforms; upstream changed"
-    fi
-  done
   # Patches to EDK2 itself (patches/edk2), for every model: the Pi 3 and Pi 4
   # share one EDK2 checkout, the Pi 5 port has its own.
+  git_component "EDK2" "$model" "$SRC/edk2"
   for p in /patches/edk2/*.patch; do
     [ -f "$p" ] || continue
     if git -C "$SRC/edk2" apply --check "$p" 2>/dev/null; then
@@ -182,6 +233,20 @@ apply_patches() {
     else
       die "patch $(basename "$p") does not apply to edk2; upstream changed"
     fi
+    record_patch "${p#/patches/}"
+  done
+  git_component "EDK2 platforms" "$model" "$SRC/edk2-platforms" built="$(record_now)"
+  for p in /patches/common/*.patch "/patches/${model}"/*.patch; do
+    [ -f "$p" ] || continue
+    if git -C "$SRC/edk2-platforms" apply --check "$p" 2>/dev/null; then
+      git -C "$SRC/edk2-platforms" apply "$p"
+      log "applied $(basename "$p")"
+    elif git -C "$SRC/edk2-platforms" apply --reverse --check "$p" 2>/dev/null; then
+      log "already applied: $(basename "$p")"
+    else
+      die "patch $(basename "$p") does not apply to edk2-platforms; upstream changed"
+    fi
+    record_patch "${p#/patches/}"
   done
 }
 
@@ -207,11 +272,13 @@ fetch() {
 }
 
 build_model() {
-  local model=$1 dsc_dir blobs dtbs dtbos config src_commit ipxe_driver=""
+  local model=$1 dsc_dir blobs dtbs dtbos config src_commit ipxe_driver="" ipxe_target="" port
   # system table setting of this model; upstream_dt=1: build the upstream trees
   local table=$UEFI_SYSTEM_TABLE table_mode upstream_dt=0
   SRC=/build
   src_commit=$PFTF_COMMIT
+  # name of the port repository's component in the record
+  port="pftf/RPi4"
   # No hdmi_force_hotplug (as under U-Boot and on the Pi 5): with it the firmware
   # creates a framebuffer even with no display, so ConsolePrefDxe always sees a
   # display and drops the serial console (CONSOLE_MAIN=auto). Without it a
@@ -221,6 +288,7 @@ build_model() {
     rpi3)
       dsc_dir=RPi3
       ipxe_driver=$SRC/ipxe-usbnic.efi
+      ipxe_target=smsc95xx--lan78xx.efidrv
       blobs="start.elf fixup.dat"
       dtbs="bcm2710-rpi-3-b.dtb bcm2710-rpi-3-b-plus.dtb bcm2710-rpi-cm3.dtb"
       # vc4-kms-v3d: as under U-Boot (rpi-uboot-build). Without it Raspberry
@@ -254,8 +322,10 @@ dtoverlay=vc4-kms-v3d'
     rpi5)
       SRC=/build5
       src_commit=$RPI5_UEFI_COMMIT
+      port="rpi5-uefi"
       dsc_dir=RPi5
       ipxe_driver=$SRC/ipxe-rp1gem.efi
+      ipxe_target=rp1gem.efidrv
       [ "$UEFI_RPI5_DT" != upstream ] || upstream_dt=1
       # The Pi 5 has no start.elf: its bootloader loads config.txt, the device
       # tree and the firmware by itself.
@@ -301,14 +371,26 @@ dtoverlay=vc4-kms-v3d'
     cat "$0" /patches/common/*.patch /patches/edk2/*.patch "/patches/${model}"/*.patch "/patches/${model}-tfa"/*.patch /patches/ipxe/*.patch 2>/dev/null
   } | sha256sum | cut -d' ' -f1 )
 
-  # The info file is written last, so it also marks a build as complete.
-  if [ "$FORCE_UEFI_REBUILD" != "1" ] && [ -f "$generic/RPI_EFI.fd" ] && \
+  # The info file is written last, so it also marks a build as complete. The
+  # record file is written just before it; a build without one is redone.
+  local record="${generic}.record.json"
+  if [ "$FORCE_UEFI_REBUILD" != "1" ] && [ -f "$generic/RPI_EFI.fd" ] && [ -f "$record" ] && \
      grep -qx "fingerprint=${fingerprint}" "$info" 2>/dev/null; then
     log "${model}: already built with these settings; skipping (FORCE_UEFI_REBUILD=1 to rebuild)"
     return
   fi
-  rm -rf "$generic"
+  rm -rf "$generic" "$record"
   mkdir -p "$generic/overlays"
+  # The model's components, in the order they are added below: the port
+  # repository and the binaries it carries, EDK2 and the platform with their
+  # patches (apply_patches) and the platform's build options, Trusted
+  # Firmware-A, the iPXE driver, the Raspberry Pi firmware, the device trees.
+  record_begin rpi-uefi
+  git_component "$port" "$model" "$SRC"
+  git_component "EDK2 non-OSI" "$model" "$SRC/edk2-non-osi"
+  if [ "$model" != rpi5 ] && [ -z "$PFTF_TFA" ]; then
+    record_option "Trusted Firmware-A" "prebuilt, from this repository"
+  fi
 
   # ── sources: pristine platform files, then patches and settings ────────────
   git -C "$SRC/edk2-platforms" checkout -- Platform/RaspberryPi
@@ -366,6 +448,11 @@ dtoverlay=vc4-kms-v3d'
       flags="$flags -D DEBUG_PRINT_ERROR_LEVEL=0x80000002 --pcd gEfiMdePkgTokenSpaceGuid.PcdDebugPropertyMask=0x02"
       ;;
   esac
+  # options of the platform's component (the last one added, see apply_patches)
+  # shellcheck disable=SC2086  # flags are intentionally word-split
+  record_flags $flags
+  record_option TARGET "$target"
+  [ -z "$HDMI_LINES" ] || record_option "config.txt hdmi_group:hdmi_mode" "$UEFI_HDMI_MODE"
   if [ "$model" = rpi5 ] || [ -n "$PFTF_TFA" ]; then
     # Every Pi firmware image starts with Trusted Firmware-A, which the EDK2
     # build picks up from TFA_BUILD_ARTIFACTS: BL31 on the Pi 4 and Pi 5, BL1
@@ -379,6 +466,8 @@ dtoverlay=vc4-kms-v3d'
     # applies fails the build. The Pi 3 and Pi 4 share the tree in /build and
     # build into build/<model>/release, so their results do not collide.
     git -C "$SRC/arm-trusted-firmware" checkout -- .
+    # Recorded by their path below tfa/patches and below patches/ (<model>-tfa/...)
+    git_component "Trusted Firmware-A" "$model" "$SRC/arm-trusted-firmware" built="$(record_now)"
     local tp
     for tp in /patches/tfa/*.patch "/patches/${model}-tfa"/*.patch; do
       [ -f "$tp" ] || continue
@@ -387,9 +476,15 @@ dtoverlay=vc4-kms-v3d'
       fi
       git -C "$SRC/arm-trusted-firmware" apply "$tp"
       log "applied $(basename "$tp") (Trusted Firmware-A)"
+      case "$tp" in
+        /patches/tfa/*) record_patch "${tp#/patches/tfa/}" ;;
+        *) record_patch "${tp#/patches/}" ;;
+      esac
     done
     log "${model}: building Trusted Firmware-A"
     local tfa_out="$SRC/arm-trusted-firmware/build/${model}/release"
+    # the make variables of the build, also recorded as the component's options
+    local tfa_opts tfa_opt
     if [ "$model" = rpi3 ]; then
       # The Pi 3 platform is a two-part image: BL1 at the start of the firmware
       # image and a FIP with BL2 and BL31; BL33 (EDK2) is preloaded at 0x30000.
@@ -398,13 +493,12 @@ dtoverlay=vc4-kms-v3d'
       # the address of the tree the Pi firmware loads, this BL31 would rewrite
       # that tree's memory reservations, a change in behaviour of its own.
       # "fip" also builds the host tool fiptool (native gcc, OpenSSL headers).
+      tfa_opts="RPI3_PRELOADED_DTB_BASE=0x10000 PRELOADED_BL33_BASE=0x30000 SUPPORT_VFP=1 RPI3_USE_UEFI_MAP=1"
+      # shellcheck disable=SC2086  # one word per make variable
       make -C "$SRC/arm-trusted-firmware" \
         CROSS_COMPILE="$GCC_AARCH64_PREFIX" \
         PLAT=rpi3 \
-        RPI3_PRELOADED_DTB_BASE=0x10000 \
-        PRELOADED_BL33_BASE=0x30000 \
-        SUPPORT_VFP=1 \
-        RPI3_USE_UEFI_MAP=1 \
+        $tfa_opts \
         DEBUG=0 \
         fip all > "/tmp/build-${model}-tfa.log" 2>&1 || { tail -40 "/tmp/build-${model}-tfa.log"; die "${model}: Trusted Firmware-A build failed (log above)"; }
       # RPi3.fdf gives each file a 0x10000 region (BL1 at 0, the FIP at
@@ -424,23 +518,20 @@ dtoverlay=vc4-kms-v3d'
       # An OS on the upstream device tree gives the PL011 to the Bluetooth
       # chip with RTS/CTS flow control; when the chip holds CTS with bytes in
       # the FIFO (it stops answering after a kexec), the reset never came.
-      local runtime_uart=
-      [ "$model" = rpi4 ] && runtime_uart="RPI3_RUNTIME_UART=-1"
-      # shellcheck disable=SC2086  # empty for the Pi 5
+      tfa_opts="PRELOADED_BL33_BASE=0x20000 RPI3_PRELOADED_DTB_BASE=$(printf '0x%X' "$fdt_base") SUPPORT_VFP=1 SMC_PCI_SUPPORT=1"
+      if [ "$model" = rpi4 ]; then tfa_opts="$tfa_opts RPI3_RUNTIME_UART=-1"; fi
+      # shellcheck disable=SC2086  # one word per make variable
       make -C "$SRC/arm-trusted-firmware" \
         CROSS_COMPILE="$GCC_AARCH64_PREFIX" \
         PLAT="$model" \
-        PRELOADED_BL33_BASE=0x20000 \
-        RPI3_PRELOADED_DTB_BASE="$(printf '0x%X' "$fdt_base")" \
-        SUPPORT_VFP=1 \
-        SMC_PCI_SUPPORT=1 \
+        $tfa_opts \
         DEBUG=0 \
-        $runtime_uart \
         all > "/tmp/build-${model}-tfa.log" 2>&1 || { tail -40 "/tmp/build-${model}-tfa.log"; die "${model}: Trusted Firmware-A build failed (log above)"; }
       [ -s "$tfa_out/bl31.bin" ] || die "${model}: Trusted Firmware-A built but bl31.bin is missing"
       # the firmware image keeps 0x20000 bytes for it (BL33 starts there)
       [ "$(stat -c %s "$tfa_out/bl31.bin")" -le $((0x20000)) ] || die "${model}: bl31.bin is larger than the 0x20000 bytes the firmware image keeps for it"
     fi
+    for tfa_opt in $tfa_opts; do record_option "${tfa_opt%%=*}" "${tfa_opt#*=}"; done
     flags="$flags -D TFA_BUILD_ARTIFACTS=$tfa_out"
   fi
   log "${model}: building ${dsc_dir}.dsc (${target}, toolchain ${toolchain}, sources ${src_commit})"
@@ -485,6 +576,34 @@ dtoverlay=vc4-kms-v3d'
   cp "$generic/config.txt" "$generic/tryboot.txt"
 
   cp "$fd" "$generic/RPI_EFI.fd"
+
+  # The rest of the model's components; saved just before the info file.
+  # The iPXE driver as the Dockerfile built it: its patches
+  # (/ipxe-patches.applied, below patches/ipxe/), its config/local/ defines.
+  if [ -n "$ipxe_driver" ]; then
+    git_component "iPXE" "$model" /ipxe
+    if [ -f /ipxe-patches.applied ]; then
+      while read -r p; do record_patch "ipxe/$p"; done < /ipxe-patches.applied
+    fi
+    record_option "driver" "bin-arm64-efi/${ipxe_target}"
+    record_defines /ipxe/src/config/local/*.h
+  fi
+  # The Raspberry Pi files, fetched by commit: one component when all three
+  # come from the same one
+  if [ "$START_ELF_VERSION" = "$DTB_VERSION" ] && [ "$DTB_VERSION" = "$DTBO_VERSION" ]; then
+    record_component "Raspberry Pi firmware" for="$model" source="$RPI_FIRMWARE_URL" "$(firmware_ref "$DTB_VERSION")"
+  else
+    [ -z "$blobs" ] || record_component "Raspberry Pi firmware: start*.elf, fixup*.dat" for="$model" source="$RPI_FIRMWARE_URL" "$(firmware_ref "$START_ELF_VERSION")"
+    record_component "Raspberry Pi firmware: device trees" for="$model" source="$RPI_FIRMWARE_URL" "$(firmware_ref "$DTB_VERSION")"
+    record_component "Raspberry Pi firmware: overlays" for="$model" source="$RPI_FIRMWARE_URL" "$(firmware_ref "$DTBO_VERSION")"
+  fi
+  if [ "$upstream_dt" = 1 ]; then
+    git_component "Linux device trees" "$model" /rpi-dts
+    record_option rp1-uart0.dtsi "included (dts/)"
+    record_option rpi5-wifi-mac.dtsi "included (dts/)"
+  fi
+  record_save_components "$record"
+
   cat > "$info" <<EOF
 model=${model}
 firmware=uefi
@@ -512,6 +631,21 @@ EOF
 for model in $MODELS; do
   build_model "$model"
 done
+
+# ── build record ─────────────────────────────────────────────────────────────
+# /out/build-info/rpi-uefi/build.json: the components of every model that is
+# built, from this run or an earlier one (see "build record" at the top). The
+# stage image publishes it.
+record_begin rpi-uefi
+for model in rpi3 rpi4 rpi5; do
+  [ -f "/out/generic-${model}/RPI_EFI.fd" ] && [ -f "/out/generic-${model}/${model}-uefi.txt" ] || continue
+  if [ -f "/out/generic-${model}.record.json" ]; then
+    record_join_components "/out/generic-${model}.record.json"
+  else
+    log "WARNING: generic-${model} has no record (built before build records); its components are missing from build.json. Rebuild it: MODEL=${model}" >&2
+  fi
+done
+record_write_build /out/build-info/rpi-uefi
 
 # ── optional per-device directory ─────────────────────────────────────────────
 if [ -n "${SERIAL:-}" ]; then

@@ -12,6 +12,7 @@ on:
       - dts/**
       - tfa/**
       - build.env
+      - build-info/record.sh
       # documentation only: no rebuild, no pin, no redeploy
       - '!**.md'
   workflow_dispatch:
@@ -58,7 +59,8 @@ jobs:
           mkdir -p output
           docker build --build-arg "RPI_DT_TAG=${RPI_DT_TAG}" --build-arg "RPI_DT_COMMIT=${RPI_DT_COMMIT}" \
             --build-arg "RPI5_TFA_TAG=${RPI5_TFA_TAG}" --build-arg "RPI5_TFA_COMMIT=${RPI5_TFA_COMMIT}" \
-            --build-context dts=dts --build-context tfa=tfa -t rpi-uboot-build rpi-uboot-build
+            --build-context dts=dts --build-context tfa=tfa --build-context build-info=build-info \
+            -t rpi-uboot-build rpi-uboot-build
           # One container per model: each starts from pristine U-Boot sources.
           for model in rpi3 rpi4 rpi5; do
             docker run --rm \
@@ -73,6 +75,9 @@ jobs:
               -e CONSOLE_MAIN="${CONSOLE_MAIN:-}" \
               -e UBOOT_VERSION_SUFFIX="-pxe-$(git rev-parse --short=7 HEAD)" \
               -e EFI_ARM64_RPI_FILE="${EFI_ARM64_RPI_FILE:-ipxe/snponly-arm64-rpi.efi}" \
+              -e BUILT_BY_REPOSITORY="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+              -e BUILT_BY_COMMIT="$(git rev-parse HEAD)" \
+              -e BUILT_BY_RUN="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
               -e PUID="$(id -u)" \
               -e PGID="$(id -g)" \
               -v "$PWD/output:/out" \
@@ -95,6 +100,18 @@ jobs:
           check_armstub 4 "${UBOOT_RPI4_ARMSTUB:-tfa}"
           check_armstub 5 "${UBOOT_RPI5_ARMSTUB:-tfa}"
           test -s output/tftp/rpi/overlays/README
+          # The record (README "Build and settings records") must fit the format,
+          # and list for each model exactly the patches of its directories:
+          # U-Boot patches/ and patches/<model>/, Trusted Firmware-A tfa/patches/
+          set --
+          for model in rpi3 rpi4 rpi5; do
+            subs=.
+            if [ -d "rpi-uboot-build/patches/$model" ]; then subs=".,$model"; fi
+            set -- "$@" --patches "U-Boot@$model=rpi-uboot-build/patches:$subs"
+          done
+          if [ "${UBOOT_RPI4_ARMSTUB:-tfa}" = tfa ]; then set -- "$@" --patches 'Trusted Firmware-A@rpi4=tfa/patches:.'; fi
+          if [ "${UBOOT_RPI5_ARMSTUB:-tfa}" = tfa ]; then set -- "$@" --patches 'Trusted Firmware-A@rpi5=tfa/patches:.'; fi
+          sh build-info/check.sh "$@" output/tftp/build-info/rpi-uboot/build.json
 
       - name: Build and push stage image
         env:
@@ -105,6 +122,7 @@ jobs:
           mkdir stage-context
           cp -r output/tftp stage-context/tftp
           cp rpi-uboot-build/stage.sh stage-context/stage.sh
+          cp build-info/record.sh stage-context/record.sh
           docker build -f rpi-uboot-build/Dockerfile.stage -t "${IMAGE_NAME}:${SHA}" stage-context
           docker push "${IMAGE_NAME}:${SHA}"
           if [ "${TAG_LATEST}" = "true" ]; then

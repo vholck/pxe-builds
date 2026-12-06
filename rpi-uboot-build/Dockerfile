@@ -17,6 +17,7 @@ RUN apt-get update -qq && apt-get install -y -qq \
   python3 \
   python3-pyelftools \
   curl \
+  jq \
  && rm -rf /var/lib/apt/lists/*
 
 # ── clone U-Boot ──────────────────────────────────────────────────────────────
@@ -41,14 +42,17 @@ RUN git -C /build/arm-trusted-firmware submodule update -q --init --depth 1 cont
 # Source patches for Trusted Firmware-A, shared with rpi-uefi-build: tfa/patches
 # at the repository root, passed as the named build context "tfa"
 # (docker build --build-context tfa=<repo>/tfa ...). One that no longer applies
-# fails the build.
+# fails the build. /tfa-patches.applied lists them in the order applied, for
+# the build record (build.sh).
 COPY --from=tfa patches/ /tfa-patches/
-RUN for p in /tfa-patches/*.patch; do \
+RUN : > /tfa-patches.applied && \
+    for p in /tfa-patches/*.patch; do \
       [ -f "$p" ] || continue; \
       git -C /build/arm-trusted-firmware apply --check "$p" || { \
         echo "ERROR: $(basename "$p") does not apply to Trusted Firmware-A $RPI5_TFA_TAG; upstream changed" >&2; exit 1; }; \
       git -C /build/arm-trusted-firmware apply "$p"; \
       echo "applied $(basename "$p") (Trusted Firmware-A)"; \
+      basename "$p" >> /tfa-patches.applied; \
     done
 
 # ── upstream Linux device trees ───────────────────────────────────────────────
@@ -65,5 +69,9 @@ COPY patches/ /patches/
 # Shared device tree sources (dts/ at the repository root), passed as the named
 # build context "dts": docker build --build-context dts=<repo>/dts ...
 COPY --from=dts . /dts/
+# Functions that write build-info/rpi-uboot/build.json (needs jq): record.sh
+# from build-info/ at the repository root, passed as the named build context
+# "build-info" (docker build --build-context build-info=<repo>/build-info ...).
+COPY --from=build-info record.sh /record.sh
 COPY build.sh /build.sh
 RUN chmod +x /build.sh

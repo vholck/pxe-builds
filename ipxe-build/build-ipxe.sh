@@ -70,11 +70,20 @@ INFO="$OUT/build-info/ipxe"
 mkdir -p "$BIN" "$INFO"
 START_TS=$(date +%s)
 
+# build-info/ipxe/build.json (README.md of the repository, "Build and settings
+# records"), written at the end once every binary is built. built_by comes
+# from BUILT_BY_* (build arguments of the Dockerfile).
+. /record.sh
+record_begin ipxe
+
 # Full clone so iPXE derives its version from the tags; then pin the commit.
 git clone https://github.com/ipxe/ipxe.git /tmp/ipxe
 cd /tmp/ipxe
 git checkout --detach "$IPXE_REF"
 git rev-parse HEAD > "$INFO/ipxe-commit"
+# version: iPXE's own, from the nearest tag (e.g. v2.0.0-171-gb847e5f0)
+record_component "iPXE" source=https://github.com/ipxe/ipxe version="$(git describe --tags 2>/dev/null || true)" \
+  commit="$(git rev-parse HEAD)" built="$(record_now)"
 # Source patches (patches/*.patch, made with git diff at IPXE_REF), applied in
 # name order. One that no longer applies fails the build.
 for p in /build/patches/*.patch; do
@@ -83,28 +92,16 @@ for p in /build/patches/*.patch; do
   git apply "$p"
   echo "applied $(basename "$p")"
   basename "$p" >> "$INFO/patches"
+  record_patch "$(basename "$p")"
 done
 cd src
 
 # ── compiled-in features ─────────────────────────────────────────────────────
 mkdir -p config/local
-printf '%s\n' \
-  '#define DOWNLOAD_PROTO_HTTPS' \
-  '#define DOWNLOAD_PROTO_FTP' \
-  '#define DOWNLOAD_PROTO_NFS' \
-  '#define DOWNLOAD_PROTO_FILE' \
-  '#define IMAGE_TRUST_CMD' \
-  '#define IMAGE_GZIP' \
-  '#define IMAGE_ZLIB' \
-  '#define PING_CMD' \
-  '#define NSLOOKUP_CMD' \
-  '#define NTP_CMD' \
-  '#define REBOOT_CMD' \
-  '#define POWEROFF_CMD' \
-  '#define VLAN_CMD' \
-  '#define DIGEST_CMD' \
-  '#define COLOUR_CMD' \
-  > config/local/general.h
+GENERAL_DEFINES="DOWNLOAD_PROTO_HTTPS DOWNLOAD_PROTO_FTP DOWNLOAD_PROTO_NFS DOWNLOAD_PROTO_FILE
+IMAGE_TRUST_CMD IMAGE_GZIP IMAGE_ZLIB PING_CMD NSLOOKUP_CMD NTP_CMD REBOOT_CMD POWEROFF_CMD
+VLAN_CMD DIGEST_CMD COLOUR_CMD"
+for d in $GENERAL_DEFINES; do echo "#define $d"; done > config/local/general.h
 # Highest TLS version iPXE offers. 1.3 is upstream's default. Up to iPXE 9261ebe
 # TLS 1.3 failed with the Flatcar release server (alert 51, decrypt_error) and
 # Alpine's, Debian's and NixOS's servers (connection closed after the
@@ -235,6 +232,39 @@ if [ "$BUILD_OPTIONAL" = "1" ]; then
   install -Dm0644 bin/ipxe.usb "$BIN/ipxe.usb"
   rm -rf bin/
 fi
+
+# ── build record ─────────────────────────────────────────────────────────────
+# The options of the iPXE component: what config/local/ and the make arguments
+# above change from upstream's defaults.
+for d in $GENERAL_DEFINES; do record_option "$d" defined; done
+record_option OCSP_CHECK undefined
+[ "${IPXE_TLS_MAX:-1.3}" = 1.3 ] || record_option TLS_VERSION_MAX TLS_VERSION_TLS_1_2
+[ "$IPXE_KEYBOARD_MAP" = us ] || record_option KEYBOARD_MAP "$IPXE_KEYBOARD_MAP"
+case "${IPXE_SERIAL_CONSOLE:-bios}" in
+  all)  record_option CONSOLE_SERIAL "CONSOLE_USAGE_ALL in every build" ;;
+  bios) record_option CONSOLE_SERIAL "CONSOLE_USAGE_ALL in the BIOS builds" ;;
+  efi)  record_option CONSOLE_SERIAL "CONSOLE_USAGE_ALL in the UEFI builds" ;;
+esac
+record_option PRODUCT_SHORT_NAME "$IPXE_PRODUCT_NAME"
+record_option VERSION_EXTRA "$BUILD_LABEL"
+record_option BUILD_ID "$BUILD_LABEL"
+record_option EMBED "autoexec.ipxe (build-info/ipxe/autoexec.ipxe.embedded)"
+[ -z "$TRUST_ARG" ] || record_option TRUST "ca-ipxe-org.crt, ca-netboot-xyz.crt"
+[ -z "${IPXE_DEBUG:-}" ] || record_option DEBUG "$IPXE_DEBUG"
+record_option NAP_NULL "defined in the -rpi builds (no CPU idle sleep under U-Boot)"
+# The build settings (build.env); IPXE_REF is the component's commit.
+record_setting IPXE_PRODUCT_NAME "$IPXE_PRODUCT_NAME" iPXE-mod
+record_setting IPXE_KEYBOARD_MAP "$IPXE_KEYBOARD_MAP" us
+record_setting IPXE_ON_FAILURE "$ON_FAILURE" reboot
+record_setting IPXE_IPV6 "${IPXE_IPV6:-0}" 0 "the embedded script runs: $NET_CONFIG"
+record_setting IPXE_SERIAL_CONSOLE "${IPXE_SERIAL_CONSOLE:-bios}" bios
+record_setting IPXE_TRUST_NETBOOTXYZ "${IPXE_TRUST_NETBOOTXYZ:-1}" 1
+record_setting IPXE_TLS_MAX "${IPXE_TLS_MAX:-1.3}" 1.3
+record_setting IPXE_DEBUG "${IPXE_DEBUG:-}" ""
+record_setting IPXE_BUILD_TAG "${IPXE_BUILD_TAG:-}" ""
+record_setting BUILD_EXTRA_IPXE_ARTIFACTS "$BUILD_EXTRAS" 0
+record_setting BUILD_OPTIONAL_IPXE_MEDIA "$BUILD_OPTIONAL" 0
+record_write_build "$INFO"
 
 rm -rf /tmp/ipxe
 ls -lR "$OUT"

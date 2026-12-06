@@ -1,7 +1,12 @@
 # Packages a finished build (the tftp/ tree written by build.sh) into the small
 # rpi-uboot stage image. Built in CI by
-# .github/workflows/build-rpi-uboot.yml; the build context must contain tftp/.
+# .github/workflows/build-rpi-uboot.yml; the build context must contain tftp/,
+# stage.sh and record.sh (from build-info/).
 FROM alpine:3.24
+
+# jq and record.sh: stage.sh writes build-info/rpi-uboot/settings.json at each start
+RUN apk add --no-cache jq
+COPY record.sh /record.sh
 
 COPY tftp/ /assets/tftp/
 COPY stage.sh /stage.sh

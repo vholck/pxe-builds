@@ -14,12 +14,15 @@
 #
 #   check.sh --patches 'U-Boot@rpi5=rpi-uboot-build/patches:.,rpi5' out/build-info/rpi-uboot/build.json
 #
+# A component whose patches come from more than one ROOT is given once per
+# ROOT; the lists are joined.
+#
 # Exit status: 0 when every record fits, 1 when one does not, 2 on wrong use.
 
 set -u
 
 usage() {
-    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' >&2
+    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' >&2
     exit 2
 }
 
@@ -60,7 +63,10 @@ while [ $# -gt 0 ]; do
             done
             IFS=$old_ifs
             specs=$(printf '%s' "$list" | jq -c -R -s --argjson all "$specs" --arg name "$name" --arg model "$model" \
-                '$all + [{name: $name, model: $model, expected: (split("\n") | map(select(length > 0)))}]') || exit 2
+                '(split("\n") | map(select(length > 0))) as $e
+                 | (first($all | range(length) as $i | select(.[$i].name == $name and .[$i].model == $model) | $i) // null) as $i
+                 | if $i == null then $all + [{name: $name, model: $model, expected: $e}]
+                   else $all | .[$i].expected += $e end') || exit 2
             ;;
         -h|--help) usage ;;
         --) shift; break ;;

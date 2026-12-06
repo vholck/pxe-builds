@@ -20,9 +20,35 @@ docker run --rm -v /srv/tftp:/out -e RPI4_UEFI_SERIALS="a1b2c3d4 1234abcd" ghcr.
 
 At every start each listed Pi gets a `<serial>/` directory in the TFTP root with its model's tree, which its bootloader prefers over the flat U-Boot files. All other Pis keep booting U-Boot. Remove a serial from the list and start the image again to switch that Pi back to U-Boot: the script removes the directories it created for Pis that are no longer listed.
 
-The script marks each directory it creates with a file `.rpi-uefi-stage` and never changes or removes a directory without that file, such as a hand-made override; a listed serial whose directory exists without it is skipped with a warning. So is a serial that is not 8 hex digits. It gives the directories it writes to the owner `PUID`:`PGID` (default `500`:`500`). It does not touch anything else in the TFTP root.
+The script marks each directory it creates with a file `.rpi-uefi-stage` and never changes or removes a directory without that file, such as a hand-made override; a listed serial whose directory exists without it is skipped with a warning. So is a serial that is not 8 hex digits. It gives the directories it writes to the owner `PUID`:`PGID` (default `500`:`500`). Apart from those and `build-info/rpi-uefi/` (see [Records](#records)) it does not touch anything in the TFTP root.
 
 The serial is the last 8 hex digits of `Serial` in `/proc/cpuinfo`. It is also the directory name the Pi requests in the TFTP server's log (`a1b2c3d4/start4.elf`, on a Pi 5 `9abcdef0/config.txt`).
+
+### Records
+
+The image writes the two [build and settings records](../README.md#build-and-settings-records) into `build-info/rpi-uefi/` of the TFTP root, with the manifest `published-files` (the image deletes only files on the manifest of its previous start that it no longer ships). The older per-model file `<model>-uefi.txt` stays in each `<serial>/` directory.
+
+- `build.json` is written by the build and copied at every start. Its components, each with the models it is for in `for` (components that are the same for several models are listed once):
+  - `pftf/RPi4` (Pi 3, Pi 4) or `rpi5-uefi` (Pi 5): the commit of the port repository, which pins the commits of the components below.
+  - `EDK2 non-OSI`: the commit of the binaries the port carries; on the Pi 3 and Pi 4 with the option `Trusted Firmware-A: prebuilt` when the build takes the port's prebuilt Trusted Firmware-A (empty `RPI5_TFA_TAG`).
+  - `EDK2`, with the patches of `patches/edk2/`.
+  - `EDK2 platforms`, once per model: commit, when built, the patches of `patches/common/` and `patches/<model>/`, and as options the setting defaults the build changes (`Timeout`, `SystemTableMode`, `RamLimitTo3GB` on the Pi 4, the `ConsolePrefDxe` default from `CONSOLE_MAIN`), every `-D` and `--pcd` argument of the EDK2 build, its `TARGET`, and `UEFI_HDMI_MODE` when set.
+  - `Trusted Firmware-A`, once per model: tag, commit, the patches of [tfa/patches](../tfa/patches/) (named by their path below it) and of `patches/<model>-tfa/` (named `<model>-tfa/...`), and its make variables as options.
+  - `iPXE` (Pi 3 and Pi 5): the commit of the Ethernet driver built into the firmware, the patches of `patches/ipxe/`, the driver built and its `config/local/` defines.
+  - `Raspberry Pi firmware`: the commit the boot files, device trees and overlays come from (three components when `START_ELF_VERSION`, `DTB_VERSION` and `DTBO_VERSION` differ).
+  - `Linux device trees` (Pi 5 with `UEFI_RPI5_DT=upstream`): the devicetree-rebasing tag and commit, with the two files of [dts/](../dts/) it adds.
+
+  The build settings are in the components' options, as each model was built with them. Each model's components are saved beside its tree (`generic-<model>.record.json`) and joined at the end of every build run, so a model that a local build skipped because it was already built is in the record too.
+- `settings.json` is written at every start and replaced at the next. It is not shipped and not in the manifest, so the cleanup never deletes it. A failure to write it is logged and never stops the staging.
+
+| Setting | Default | Recorded |
+|---|---|---|
+| `RPI5_UEFI_SERIALS`, `RPI4_UEFI_SERIALS`, `RPI3_UEFI_SERIALS` | _(empty)_ | the serials that got a directory, in lower case, without the entries skipped; `effect` says how many Pis of the model boot UEFI and how many entries were skipped |
+| `PUID`, `PGID` | `500` | as given |
+
+The serial lists are recorded with their values: the serial numbers of your Pis, your own setting on your own server. `build-info/` is in the TFTP root, so any machine that can reach the TFTP server can read them, where before it could only find a `<serial>/` directory by guessing its name.
+
+CI checks `build.json` with [check.sh](../build-info/check.sh), including that each component lists exactly the patch files of its directories.
 
 ## Boot chain
 
@@ -109,8 +135,12 @@ Output in `OUT_DIR`:
 generic-rpi3/     complete boot tree for a Pi 3  (RPI_EFI.fd, start.elf, fixup.dat, *.dtb, overlays/, config.txt)
 generic-rpi4/     complete boot tree for a Pi 4
 generic-rpi5/     complete boot tree for a Pi 5  (RPI_EFI.fd, *.dtb, overlays/, config.txt)
+generic-<model>.record.json   that model's part of the build record
+build-info/rpi-uefi/build.json  the build record of every model built (see Records)
 tftp/<serial>/    only with SERIAL: copy this directory into the TFTP root
 ```
+
+A model built before the build records existed (no `generic-<model>.record.json`) is rebuilt when it is built next; until then a warning names it and its components are missing from `build.json`.
 
 The image is large (EDK2 sources and toolchain) and the first build of it takes a while; a firmware build then takes a few minutes per model.
 
