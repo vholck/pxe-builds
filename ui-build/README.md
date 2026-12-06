@@ -106,7 +106,7 @@ The image has a health check (`/pxe-ui healthcheck`, a request to `/healthz`).
 | `UI_CLIENTS` | `LAN_SUBNET` | Who may connect: addresses and networks in CIDR notation, separated by commas or spaces (for example `192.0.2.0/24, 198.51.100.7`). Host names are not accepted. Others get HTTP 403. The container's own loopback is always allowed (health check). |
 | `UI_HIDE_MACS` | _(empty)_ | Machines left out of every page and API answer: MAC addresses separated by commas or spaces (for example `02:00:00:00:00:01, 02-00-00-00-00-02`). For addresses that are not machines, such as the made-up ones a DHCP test tool sends. Their requests are still read, so they are not shown under another machine. `/api/v1/instance` lists the setting as `hidden_macs`. The container stops with an error on a value that is not a MAC address. |
 | `LAN_SUBNET` | none | Your network in CIDR notation, used as the client list when `UI_CLIENTS` is empty. The container stops with an error when neither is set. |
-| `UI_MENU` | `0` | `1`: `/menu.ipxe` serves the [boot menu](#boot-menu). Any other value: it answers 404, and the machine pages show what the menu would list. |
+| `UI_MENU` | `0` | `1`: `/menu.ipxe` serves the [boot menu](#boot-menu). Any other value: it answers 404, and the machine pages show what the menu would list. Give the ipxe-build stage the same value: it makes the boot script ask for the menu. |
 | `MATCHBOX_ENABLED` | _(not set)_ | `1`: Matchbox is on, `0`: off, as for the ipxe-build stage. Not set: on while `ipxe/matchbox.ipxe` exists in the TFTP root (the stage writes it only with `MATCHBOX_ENABLED=1`). Decides whether Matchbox groups count in "what decides the boot". |
 | `UI_MATCHBOX_URL` | `http://127.0.0.1:8080` | Where Matchbox is asked for the preview. |
 | `PUID` | `500` | User the program runs as, and owner given to a root-owned `/data`. |
@@ -230,7 +230,7 @@ A boot is the events of one MAC in time order. A new boot starts:
 | iPXE loaded | an iPXE binary sent (`ipxe/*.efi`, `*.kpxe`), or a DHCP request with this iPXE's user class |
 | boot script | `ipxe/boot.ipxe` sent |
 | host script or Matchbox | `ipxe/hosts/<mac>.ipxe` sent, or `ipxe/matchbox.ipxe` sent and the Matchbox request (with or without a profile) |
-| chained script | the default chain target (the boot file dnsmasq names to iPXE) or another `ipxe/*.ipxe` script sent |
+| chained script | the default chain target (the boot file dnsmasq names to iPXE) or another `ipxe/*.ipxe` script sent; `ipxe/menu.ipxe` sent is shown as "boot menu asked for"; a default that followed it as "default, picked in the boot menu or the ui gave no menu" (the log does not hold the ui's answer) |
 | kernel, initrd or OS files fetched | other files over TFTP (kernels, initrds, `rpi/upstream/` device trees, Ignition configs), Matchbox `/assets/...` and `/ignition` requests |
 | root in use | the nfs status file lists the machine's address as a client since the boot started, or the iscsi status file lists it connected to a disk |
 
@@ -243,6 +243,7 @@ The boot scripts of these images ask the TFTP server for a file under `ipxe/log/
 | `chain-ended-leaving-ipxe` | the chain target ended without booting (netboot.xyz: "Boot from local hdd", also its choice after 5 minutes without a key); iPXE leaves with a failure status and the firmware goes on with its boot order |
 | `chain-failed-attempt-<n>-error-<e>` | chaining the default failed, attempt n of 5, iPXE error e |
 | `netbootxyz-signature-check-failed-error-<e>` | netboot.xyz's menu signature could not be checked |
+| `menu-local-leaving-ipxe` | "Boot from local disk" was picked in the [boot menu](#boot-menu), or no key was pressed in time; iPXE leaves with a failure status and the firmware goes on with its boot order |
 | `menu-chose-<id>` | the entry `<id>` was picked in the [boot menu](#boot-menu) |
 | `menu-entry-failed-error-<e>` | the picked entry did not start, iPXE error e; the menu is shown again |
 | `fcos-failed-<version>`, `fcos-no-extra-initrd-<version>`, `fcos-no-tree-<file>` | Fedora CoreOS boot of the coreos image failed, found no extra initrd, found no device tree |
@@ -267,7 +268,8 @@ In the order of `ipxe/boot.ipxe` of [ipxe-build](../ipxe-build/):
 
 1. the host script `ipxe/hosts/<mac>.ipxe` in the TFTP root, when it exists (if it fails or returns, the boot goes on with step 2);
 2. with Matchbox on, the group Matchbox matches for the machine's labels, and its profile;
-3. otherwise the default, `IPXE_CHAIN_URI` (shown as the boot file dnsmasq last named to iPXE).
+3. with the [boot menu](#boot-menu) on (`ipxe/menu.ipxe` in the TFTP root and `UI_MENU=1` here), the menu: what is picked in it, and the local disk when no key is pressed;
+4. otherwise the default, `IPXE_CHAIN_URI` (shown as the boot file dnsmasq last named to iPXE).
 
 The labels are those of the machine's last request to Matchbox (`mac`, `uuid`, `serial`, `hostname`, `domain`, `arch`, as `ipxe/matchbox.ipxe` sends them; other labels are left out, and the request of a [boot menu](#boot-menu) entry is not counted at all). For a machine that never asked Matchbox only its MAC and the `arch` of its platform are known; the page says so, since a group that selects on other labels may match it as well.
 
@@ -277,10 +279,10 @@ The group is chosen with Matchbox's own rule, taken from its source (`storagepb/
 
 With `UI_MENU=1` the ui answers `GET /menu.ipxe` with an iPXE menu of the systems this deployment can boot on the machine that asks. The script is made for each request from the files the ui already reads, so it is never out of date, and nothing is written into the deployment. A machine with a host script or a Matchbox group of its own never asks for it: those are tried first, as before.
 
-The ui only serves the script. A boot script has to chain it, and go on with the default when the ui does not answer:
+The ui only serves the script; a boot script has to chain it. With `UI_MENU=1` the stage of [ipxe-build](../ipxe-build/README.md#the-boot-menu) writes `ipxe/menu.ipxe` for that, and its `ipxe/boot.ipxe` chains it after the host script and Matchbox and goes on with the default when the ui gives no script. Set `UI_MENU=1` and the same `UI_PORT` for both. The line that asks:
 
 ```
-chain --autofree --timeout 3000 http://${next-server}:8082/menu.ipxe?mac=${netX/mac:hexhyp}&arch=${buildarch:uristring}&platform=${platform:uristring} ||
+chain --autofree --timeout 3000 http://${next-server}:8082/menu.ipxe?mac=${netX/mac:hexhyp}&arch=${buildarch:uristring}&platform=${platform:uristring}
 ```
 
 ### What makes a system an entry
@@ -323,7 +325,7 @@ An offer is listed when all of this holds; otherwise the machine's page and a co
 | What it loads from this server is there | `http://${next-server}:8080/assets/...` as a file under Matchbox's `assets/`; `tftp://${next-server}/...` as a file in the TFTP root (a path with an iPXE variable, such as the device tree the firmware names, cannot be checked and is not). What it loads from elsewhere is not checked. |
 | Its NFS roots and iSCSI disks exist, and the service runs | The roots and disks the profile names (see [Configured and observed](#configured-and-observed)) are in the service's `status.json`, and that file is no older than 2 minutes. A root or disk named after the machine (`rw/debian-${mac:hexhyp}`) is the machine's own: the offer appears for a machine once its root or disk has been made. |
 | Matchbox would answer the entry with this group | By Matchbox's rule (below) for the labels the entry sends. |
-| Template addresses reach the offer | A profile that fetches `/ignition?...`, `/generic?...`, `/cloud?...` or `/metadata?...` from Matchbox names labels in that address, and Matchbox picks the group by them again. A machine booted from the menu has no group of its own, so `?mac=${mac:hexhyp}` alone gets 404 there. Every entry sets the iPXE variable `${menu_id}` to its id first, so a profile that writes `?mac=${mac:hexhyp}&menu=${menu_id}` works from the menu and, unchanged, for a machine with a group of its own (see below). |
+| Template addresses reach the offer | A profile that fetches `/ignition?...`, `/generic?...`, `/cloud?...` or `/metadata?...` from Matchbox names labels in that address, and Matchbox picks the group by them again. A machine booted from the menu has no group of its own, so `?mac=${mac:hexhyp}` alone gets 404 there. Every entry sets the iPXE variable `${menu_id}` to its id first, so a profile that writes `?mac=${mac:hexhyp}&menu=${menu_id}` works from the menu and, unchanged, for a machine with a group of its own (see below). Where the address is a kernel argument, the booted system must take an `&` in it: Alpine's init reads the command line as shell text and cuts the address there, so for Alpine write it in single quotes (`ssh_key='http://...&menu=${menu_id}'`); Ignition's `ignition.config.url=` takes it as it is (both tried in x86-64 VMs). |
 
 ### The script
 

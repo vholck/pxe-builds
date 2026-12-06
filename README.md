@@ -146,7 +146,8 @@ The boot flow it gives:
 ```
 PC firmware (BIOS/UEFI) ─┐                      ┌─ ipxe/hosts/<mac>.ipxe  (one machine)
 Pi boot ROM → U-Boot ────┼─→ iPXE → boot.ipxe ──┼─ Matchbox profile       (optional)
-Pi boot ROM → UEFI ──────┘                      └─ IPXE_CHAIN_URI         (default: netboot.xyz menu)
+Pi boot ROM → UEFI ──────┘                      ├─ boot menu of the ui    (optional: what this server can boot on the machine)
+                                                └─ IPXE_CHAIN_URI         (default: netboot.xyz menu)
 ```
 
 The run-time settings of each image (variables, mounts) are in its README. Which Pis boot UEFI, what each machine boots and the network addresses are run-time choices; nothing about a particular board is compiled into any image.

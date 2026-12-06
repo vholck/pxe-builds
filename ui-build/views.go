@@ -39,7 +39,7 @@ type Step struct {
 }
 
 type Decision struct {
-	Kind          string            `json:"kind"` // host-script, matchbox, default
+	Kind          string            `json:"kind"` // host-script, matchbox, menu, default
 	By            string            `json:"decided_by"`
 	What          string            `json:"boots"`
 	Group         string            `json:"group,omitempty"`
@@ -217,12 +217,33 @@ func (a *App) decide(m *Machine, mb *MatchboxData, defaultChain string) Decision
 			d.Uses = findUses(p.text(), m.MAC)
 		}
 	}
+	// the boot menu: asked for by ipxe/menu.ipxe (written by the ipxe stage
+	// with UI_MENU=1), served by this program with UI_MENU=1
+	menuFile := exists(filepath.Join(a.cfg.Paths.TFTP, "ipxe", "menu.ipxe"))
+	switch {
+	case menuFile && a.cfg.Menu:
+		st := "passed"
+		if d.Kind == "" {
+			st = "decides"
+			d.Kind, d.By = "menu", "boot menu"
+			d.What = "the boot menu (listed below); without a key for 30 s the local disk"
+		}
+		d.Steps = append(d.Steps, Step{"boot menu (ipxe/menu.ipxe asks this ui): the machine picks a system, the default or the local disk; no key for 30 s: the local disk", st})
+	case menuFile:
+		d.Steps = append(d.Steps, Step{"boot menu: ipxe/menu.ipxe asks this ui, whose menu is off (UI_MENU is not 1), so it answers 404 and the boot goes on", "off"})
+	default:
+		d.Steps = append(d.Steps, Step{"boot menu: off (no ipxe/menu.ipxe: UI_MENU of the ipxe stage is not 1)", "off"})
+	}
 	st := "passed"
-	if d.Kind == "" {
+	text := "default: " + describeChain(defaultChain)
+	switch d.Kind {
+	case "":
 		st = "decides"
 		d.Kind, d.By, d.What = "default", "default", describeChain(defaultChain)
+	case "menu":
+		text += " (when it is picked in the menu, or the ui gives no menu)"
 	}
-	d.Steps = append(d.Steps, Step{"default: " + describeChain(defaultChain), st})
+	d.Steps = append(d.Steps, Step{text, st})
 	return d
 }
 
@@ -376,9 +397,8 @@ func (a *App) machineDetail(mac string, preview bool) (*MachineDetail, bool) {
 		d.Preview = &p
 	}
 	d.Menu = a.menuView(m, m.MAC, nil, &mb)
-	if d.Decision.Kind != "default" {
-		d.Menu.Notes = append(d.Menu.Notes, "This machine does not get to the menu: its boot is decided by its "+
-			map[string]string{"host-script": "host script", "matchbox": "own Matchbox group"}[d.Decision.Kind]+", which ipxe/boot.ipxe tries first.")
+	if why, ok := map[string]string{"host-script": "host script", "matchbox": "own Matchbox group"}[d.Decision.Kind]; ok {
+		d.Menu.Notes = append(d.Menu.Notes, "This machine does not get to the menu: its boot is decided by its "+why+", which ipxe/boot.ipxe tries first.")
 	}
 	return d, true
 }

@@ -57,7 +57,7 @@ func menuDeployment(t *testing.T) (*deployment, *App) {
 	group("menu-live-x86", `{"id": "menu-live-x86", "name": "Debian live", "profile": "live-x86",
 	 "selector": {"menu": "live-x86"}, "metadata": {"menu": {"arch": ["x86_64"]}}}`)
 	d.write(t, "matchbox/profiles/live-x86.json", `{"id": "live-x86", "generic_id": "hook.tmpl", `+
-		`"boot": {"kernel": "http://${next-server}:8080/assets/live/vmlinuz", "initrd": ["http://${next-server}:8080/assets/live/initrd.img"], "args": ["hooks=http://${next-server}:8080/generic?mac=${mac:hexhyp}&menu=${menu_id}"]}}`)
+		`"boot": {"kernel": "http://${next-server}:8080/assets/live/vmlinuz", "initrd": ["http://${next-server}:8080/assets/live/initrd.img"], "args": ["hooks='http://${next-server}:8080/generic?mac=${mac:hexhyp}&menu=${menu_id}'"]}}`)
 	d.write(t, "matchbox/assets/live/vmlinuz", "k")
 	d.write(t, "matchbox/assets/live/initrd.img", "i")
 	d.write(t, "matchbox/generic/hook.tmpl", "#!/bin/sh\n")
@@ -368,8 +368,71 @@ func TestMenuBootInLog(t *testing.T) {
 	if !strings.Contains(all, "Matchbox answered the boot menu entry live-x86 with a profile") || !strings.Contains(all, "/assets/live/vmlinuz") {
 		t.Errorf("events:\n%s", all)
 	}
-	if markerText("menu-chose-live-x86") != "boot menu: live-x86 picked" || !strings.Contains(markerText("menu-entry-failed-error-0x2d126001"), "0x2d126001") {
+	if b.MenuAsk {
+		t.Errorf("menu asked for without ipxe/menu.ipxe in the log")
+	}
+	if markerText("menu-local-leaving-ipxe") == "menu-local-leaving-ipxe" || markerText("menu-chose-live-x86") != "boot menu: live-x86 picked" || !strings.Contains(markerText("menu-entry-failed-error-0x2d126001"), "0x2d126001") {
 		t.Errorf("markers")
+	}
+}
+
+// A machine that asked for the menu and left it for the local disk; and
+// what decides its boot, with the menu on, half on and off.
+func TestMenuDecidesBoot(t *testing.T) {
+	d := newDeployment(t)
+	mac := "52:54:00:00:00:41"
+	d.write(t, "tftp/ipxe/menu.ipxe", "#!ipxe\n")
+	d.write(t, "log/dnsmasq.log", fileLog(
+		"Dec  3 20:00:00 dnsmasq-dhcp[1]: 100 PXE(eth0) "+mac+" proxy",
+		"Dec  3 20:00:00 dnsmasq-dhcp[1]: 101 PXE(eth0) 192.0.2.41 "+mac+" ipxe/ipxe.kpxe",
+		"Dec  3 20:00:02 dnsmasq-tftp[1]: sent @ipxe/ipxe.kpxe to 192.0.2.41",
+		"Dec  3 20:00:04 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to 192.0.2.41",
+		"Dec  3 20:00:04 dnsmasq-tftp[1]: file @ipxe/hosts/52-54-00-00-00-41.ipxe not found for 192.0.2.41",
+		"Dec  3 20:00:05 dnsmasq-tftp[1]: sent @ipxe/menu.ipxe to 192.0.2.41",
+	))
+	a := d.app(t, mustTime(menuNow))
+	a.cfg.Menu = true
+	p := newPoller(a)
+	p.once(true)
+	_, b := lastBoot(t, a, mac)
+	if !b.MenuAsk || b.decidedText() != "boot menu" || b.gotTo() != "boot menu asked for" {
+		t.Errorf("in the menu: asked %v, decided %q, got to %q", b.MenuAsk, b.decidedText(), b.gotTo())
+	}
+	d.appendTo(t, "log/dnsmasq.log", fileLog("Dec  3 20:00:36 dnsmasq-tftp[1]: file @ipxe/log/menu-local-leaving-ipxe not found for 192.0.2.41"))
+	p.once(true)
+	_, b = lastBoot(t, a, mac)
+	if got := b.gotTo(); !strings.Contains(got, "boot menu: local disk") {
+		t.Errorf("left for the local disk: got to %q", got)
+	}
+	if got := (&Boot{Stage: StChain, MenuAsk: true, Default: true}).decidedText(); !strings.Contains(got, "default") || !strings.Contains(got, "picked in the boot menu or the ui gave no menu") {
+		t.Errorf("default after the menu was asked for: decided %q", got)
+	}
+	kind := func() (string, string) {
+		for _, r := range a.machinesView().Machines {
+			if r.MAC == mac {
+				var steps []string
+				for _, s := range r.Decision.Steps {
+					steps = append(steps, s.State+": "+s.Text)
+				}
+				return r.Decision.Kind, strings.Join(steps, "\n")
+			}
+		}
+		return "", ""
+	}
+	if k, steps := kind(); k != "menu" || !strings.Contains(steps, "decides: boot menu (ipxe/menu.ipxe asks this ui)") || !strings.Contains(steps, "passed: default:") {
+		t.Errorf("menu on: %s\n%s", k, steps)
+	}
+	a.cfg.Menu = false
+	if k, steps := kind(); k != "default" || !strings.Contains(steps, "off: boot menu: ipxe/menu.ipxe asks this ui, whose menu is off") {
+		t.Errorf("ui's menu off: %s\n%s", k, steps)
+	}
+	d2, a2 := fullDeployment(t)
+	_ = d2
+	a2.cfg.Menu = true
+	for _, r := range a2.machinesView().Machines {
+		if r.MAC == macPi5 && (r.Decision.Kind != "default" || !strings.Contains(r.Decision.Steps[2].Text, "no ipxe/menu.ipxe")) {
+			t.Errorf("no ipxe/menu.ipxe: %+v", r.Decision)
+		}
 	}
 }
 

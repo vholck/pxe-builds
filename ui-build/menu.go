@@ -234,9 +234,11 @@ func (a *App) menuSources(mb *MatchboxData) *menuSources {
 }
 
 var (
-	assetURLRE    = regexp.MustCompile(`http://\$\{next-server\}:8080/assets/([^\s"?]+)`)
-	tftpURLRE     = regexp.MustCompile(`tftp://\$\{next-server\}/([^\s"?]+)`)
-	templateURLRE = regexp.MustCompile(`http://\$\{next-server\}:8080/(ignition|generic|cloud|metadata)\?([^\s"]+)`)
+	// an address ends at white space or a quote: a kernel argument may be in
+	// single quotes (Alpine's init needs that for an address with "&")
+	assetURLRE    = regexp.MustCompile(`http://\$\{next-server\}:8080/assets/([^\s"'?]+)`)
+	tftpURLRE     = regexp.MustCompile(`tftp://\$\{next-server\}/([^\s"'?]+)`)
+	templateURLRE = regexp.MustCompile(`http://\$\{next-server\}:8080/(ignition|generic|cloud|metadata)\?([^\s"']+)`)
 	// what a menu selector may hold: the value goes into the script as it is
 	menuIDRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 )
@@ -597,8 +599,14 @@ func (a *App) menuView(m *Machine, mac string, q url.Values, mb *MatchboxData) M
 		known = m.Labels
 	}
 	v.Offers = a.menuSources(mb).offers(v.Target, known)
-	if !a.cfg.Menu {
+	menuFile := exists(filepath.Join(a.cfg.Paths.TFTP, "ipxe", "menu.ipxe"))
+	switch {
+	case !a.cfg.Menu && menuFile:
+		v.Notes = append(v.Notes, "The menu is off here (UI_MENU is not 1) although ipxe/menu.ipxe asks for it: /menu.ipxe answers 404 and every boot goes on with the default. This is what it would list.")
+	case !a.cfg.Menu:
 		v.Notes = append(v.Notes, "The menu is off (UI_MENU is not 1): /menu.ipxe answers 404 and no machine is shown it. This is what it would list.")
+	case !menuFile:
+		v.Notes = append(v.Notes, "No boot script asks for the menu: ipxe/menu.ipxe is not in the TFTP root (the ipxe stage writes it with UI_MENU=1). /menu.ipxe answers, but no machine is shown it.")
 	}
 	if !a.matchboxOn() {
 		v.Notes = append(v.Notes, "Matchbox is off, so there are no offers: the menu has only the default, the iPXE shell and the local disk.")

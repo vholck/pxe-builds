@@ -70,6 +70,7 @@ type Boot struct {
 	MBMatch  *bool     `json:"matchbox_matched,omitempty"`
 	Default  bool      `json:"default_chained,omitempty"`
 	Menu     string    `json:"menu_entry,omitempty"` // the boot menu entry Matchbox answered with a profile
+	MenuAsk  bool      `json:"menu_asked,omitempty"` // ipxe/menu.ipxe was sent: the boot script asked for the boot menu
 	Markers  []string  `json:"markers,omitempty"`
 	Root     string    `json:"root,omitempty"`
 	Events   []Event   `json:"events"`
@@ -566,7 +567,11 @@ func (e *Engine) addTFTP(t *TFTPEvent) bool {
 		in.desc = "default chain target " + t.Path
 	}
 	if in.stage == StChain && t.Result == "sent" {
-		b.Chained = t.Path
+		if t.Path == "ipxe/menu.ipxe" {
+			b.MenuAsk = true
+		} else {
+			b.Chained = t.Path
+		}
 	}
 	b.add(Event{T: t.T, Stage: in.stage, Src: "tftp", Text: in.desc})
 	e.touch(m, b, t.T)
@@ -748,10 +753,19 @@ func (b *Boot) decidedText() string {
 	switch {
 	case b.Menu != "":
 		s = "boot menu entry " + b.Menu
+	case b.MenuAsk && !b.Default:
+		s = "boot menu"
+		if b.HostRan {
+			s += ", after the host script returned"
+		}
 	case b.Default || (b.Stage >= StChain && !b.HostRan && (b.MBMatch == nil || !*b.MBMatch)):
 		s = "default"
 		if b.MBMatch != nil && !*b.MBMatch {
 			s += " (no Matchbox group)"
+		}
+		if b.MenuAsk {
+			// the log cannot tell these apart: the ui's answer is not in it
+			s += ", picked in the boot menu or the ui gave no menu"
 		}
 		if b.HostRan {
 			s += ", after the host script returned"
@@ -785,7 +799,9 @@ func (b *Boot) gotTo() string {
 			s = "Matchbox asked"
 		}
 	case StChain:
-		if b.Default {
+		if b.MenuAsk && !b.Default && b.Chained == "" {
+			s = "boot menu asked for"
+		} else if b.Default {
 			s = "default chain loaded"
 		} else if b.Chained != "" {
 			s = "chained " + path.Base(b.Chained)

@@ -10,7 +10,7 @@ Builds iPXE for every kind of client and packages it, with the boot scripts and 
 | `snponly-arm64.efi` | arm64 UEFI, including a Pi under the UEFI firmware |
 | `snponly-arm64-rpi.efi` | every Pi under U-Boot (built without CPU idle sleep) |
 
-Boot scripts: [autoexec.ipxe](autoexec.ipxe) (embedded), [tftp/ipxe/boot.ipxe](tftp/ipxe/boot.ipxe) (per-machine script, Matchbox, then the default), [tftp/ipxe/netbootxyz.ipxe](tftp/ipxe/netbootxyz.ipxe). Every difference from upstream iPXE is in the iPXE section of [UPSTREAM.md](../UPSTREAM.md).
+Boot scripts: [autoexec.ipxe](autoexec.ipxe) (embedded), [tftp/ipxe/boot.ipxe](tftp/ipxe/boot.ipxe) (per-machine script, Matchbox, the boot menu, then the default), [tftp/ipxe/netbootxyz.ipxe](tftp/ipxe/netbootxyz.ipxe). Every difference from upstream iPXE is in the iPXE section of [UPSTREAM.md](../UPSTREAM.md).
 
 ## Build settings
 
@@ -57,6 +57,21 @@ Enabled in `config/local/` by [build-ipxe.sh](build-ipxe.sh):
 | `CONSOLE_SERIAL` | iPXE's own serial console: BIOS builds only by default (setting `IPXE_SERIAL_CONSOLE`) |
 | `#undef OCSP_CHECK` | Disables OCSP certificate revocation checks — avoids boot failures when OCSP servers are unreachable |
 
+## The boot menu
+
+With `UI_MENU=1` the stage writes `ipxe/menu.ipxe`, and `boot.ipxe` chains it for every machine that has no script of its own in `ipxe/hosts/` and no Matchbox group: it asks the [ui](../ui-build/README.md#boot-menu) service on `UI_PORT` of the boot server for the menu of that machine (the systems the deployment can boot on it, then the default `IPXE_CHAIN_URI`, an iPXE shell and the local disk). Set `UI_MENU=1` and the same `UI_PORT` for the ui as well; it makes the menu.
+
+| What happens | Then |
+|---|---|
+| A system is picked | it boots; if it fails, the menu says so and comes back |
+| The default is picked | `IPXE_CHAIN_URI` runs, as without the menu |
+| The local disk is picked, or no key is pressed for 30 s | iPXE is left with a failure status and the firmware goes on with its boot order; the dnsmasq log shows a request for `ipxe/log/menu-local-leaving-ipxe` |
+| The ui is stopped | the connection is refused at once; `IPXE_CHAIN_URI` runs |
+| The ui does not answer | given up after 3 s; `IPXE_CHAIN_URI` runs |
+| `UI_MENU` is not `1` | `ipxe/menu.ipxe` does not exist, no machine asks the ui; `IPXE_CHAIN_URI` runs |
+
+So an unattended machine without a script or group of its own now ends at the local disk after 30 s, where it used to load `IPXE_CHAIN_URI` (with netboot.xyz as the default that was its menu, which picks the local disk after 5 minutes).
+
 ## Records
 
 The image writes the two [build and settings records](../README.md#build-and-settings-records) into `build-info/ipxe/` of the TFTP root, beside the older one-fact files (`ipxe-commit`, `patches`, `product-name`, ...), which stay:
@@ -69,6 +84,8 @@ The image writes the two [build and settings records](../README.md#build-and-set
 | `PXE_LAN_IP`, `LAN_GATEWAY`, `LAN_NETMASK` | none (required) | as given |
 | `IPXE_CHAIN_URI` | none (required) | as used: a bare netboot.xyz address is recorded as the wrapper it is replaced by, with the given value in `effect` |
 | `MATCHBOX_ENABLED` | `0` | `1` or `0`; a value that is neither is recorded as `0`, with the given value in `effect` |
+| `UI_MENU` | `0` | `1` or `0`; a value that is neither is recorded as `0`, with the given value in `effect` |
+| `UI_PORT` | `8082` | the port the boot menu is asked for on; a value that is not a number is recorded as `8082` |
 | `IPXE_BIOS_FILE` | `ipxe.kpxe` | the file BIOS clients get; a value that is neither file is recorded as `ipxe.kpxe`, with the given value in `effect` |
 | `IPXE_BIOS_UNDI_MACS` | _(empty)_ | the valid MAC addresses, lower case with colons, and their count in `effect` (with the number of entries ignored) |
 | `PUID`, `PGID` | `500` | as given |

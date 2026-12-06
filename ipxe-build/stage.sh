@@ -119,6 +119,49 @@ EOF
     ;;
 esac
 
+# The boot menu (optional ui service with UI_MENU=1, sharing dnsmasq's
+# address): boot.ipxe chains ipxe/menu.ipxe after Matchbox and before the
+# default. The file exists only while UI_MENU=1, so without the menu no client
+# asks the ui. Not in the manifest above: written or removed here on every
+# start. The ui makes the menu; this file only asks for it, and gives up
+# after 3 s (a ui that is stopped refuses the connection at once).
+MENU_PORT=${UI_PORT:-8082}
+case "$MENU_PORT" in
+  ''|*[!0-9]*)
+    echo "[stage] WARNING: UI_PORT=${MENU_PORT} is not a port number; the boot menu is asked for on 8082" >&2
+    MENU_PORT=8082 ;;
+esac
+case "${UI_MENU:-0}" in
+  1)
+    cat > "$OUT/ipxe/menu.ipxe.stage-tmp" <<EOF
+#!ipxe
+# Written by the ipxe-build stage because UI_MENU=1 (removed when it is
+# not). Chained by ipxe/boot.ipxe after the per-device script and Matchbox.
+# The ui service listens on port ${MENU_PORT} of this boot server and answers with
+# the boot menu of this machine; how the menu ends is described in boot.ipxe.
+# When the ui gives no script, this chain fails and boot.ipxe goes on with
+# the default (IPXE_CHAIN_URI).
+chain --autofree --timeout 3000 http://\${next-server}:${MENU_PORT}/menu.ipxe?mac=\${netX/mac:hexhyp}&arch=\${buildarch:uristring}&platform=\${platform:uristring}
+EOF
+    own "$OUT/ipxe/menu.ipxe.stage-tmp"
+    mv -f "$OUT/ipxe/menu.ipxe.stage-tmp" "$OUT/ipxe/menu.ipxe"
+    echo "[stage] boot menu enabled: ipxe/boot.ipxe asks http://${PXE_LAN_IP}:${MENU_PORT}/menu.ipxe before the default"
+    menu=1
+    menu_effect="ipxe/boot.ipxe asks the ui at http://${PXE_LAN_IP}:${MENU_PORT}/menu.ipxe for the boot menu before the default"
+    ;;
+  *)
+    # a wrong value must not stop the stage: dnsmasq waits for it
+    menu=0
+    menu_effect="no boot menu: ipxe/boot.ipxe goes on to IPXE_CHAIN_URI"
+    case "${UI_MENU:-0}" in
+      0|'') ;;
+      *) echo "[stage] WARNING: UI_MENU=${UI_MENU} is not 0 or 1; the boot menu stays off" >&2
+         menu_effect="'${UI_MENU}' was given, which is not 0 or 1; the boot menu stays off" ;;
+    esac
+    rm -f "$OUT/ipxe/menu.ipxe"
+    ;;
+esac
+
 # Escape the characters that are special in a sed replacement.
 esc() { printf '%s' "$1" | sed 's/[&|\\]/\\&/g'; }
 
@@ -167,6 +210,8 @@ write_records() (
   record_setting LAN_NETMASK "$LAN_NETMASK" ""
   record_setting IPXE_CHAIN_URI "$IPXE_CHAIN_URI" "" "$chain_effect"
   record_setting MATCHBOX_ENABLED "$matchbox" 0 "$matchbox_effect"
+  record_setting UI_MENU "$menu" 0 "$menu_effect"
+  record_setting UI_PORT "$MENU_PORT" 8082 "the port the boot menu is asked for on; used only with UI_MENU=1"
   record_setting IPXE_BIOS_FILE "$BIOS_FILE" ipxe.kpxe "$bios_effect"
   record_setting IPXE_BIOS_UNDI_MACS "$undi_macs" "" "$undi_effect"
   record_setting PUID "${PUID:-500}" 500
