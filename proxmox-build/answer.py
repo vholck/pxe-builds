@@ -41,13 +41,16 @@ import re
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-PORT = int(os.environ.get("PROXMOX_ANSWER_PORT", "8081"))
-ADIR = os.environ.get("PROXMOX_ANSWER_DIR", "/answers")
-LOG = os.environ.get("PROXMOX_ANSWER_LOG", "1")
+# A variable that is set but empty counts as not set, as in the shell scripts
+# of the other images (${VAR:-default}): a compose file that passes
+# "VAR: ${VAR}" with nothing in the env file gives an empty string.
+PORT = int(os.environ.get("PROXMOX_ANSWER_PORT") or "8081")
+ADIR = os.environ.get("PROXMOX_ANSWER_DIR") or "/answers"
+LOG = os.environ.get("PROXMOX_ANSWER_LOG") or "1"
 # Owner of what the server writes (installed/): the user who edits the answer
 # files on the host, not the container's root
-PUID = int(os.environ.get("PUID", "500"))
-PGID = int(os.environ.get("PGID", "500"))
+PUID = int(os.environ.get("PUID") or "500")
+PGID = int(os.environ.get("PGID") or "500")
 
 
 def own(path):
