@@ -127,9 +127,10 @@ func TestRunLeavesDeploymentUntouched(t *testing.T) {
 	d.appendTo(t, "log/dnsmasq.log", fileLog("Dec  3 20:40:00 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to "+ipPi4))
 	before = treeSig(t, d.root, d.paths.Data)
 	p.once(true)
+	a.cfg.Menu = true
 	h := a.handler()
 	for _, path := range []string{"/", "/roots", "/disks", "/deployed", "/healthz", "/machines/" + macPi4, "/machines/" + macUEFI,
-		"/api/v1/instance", "/api/v1/machines", "/api/v1/machines/" + macPi4, "/api/v1/roots", "/api/v1/disks", "/api/v1/deployed", "/nothing"} {
+		"/api/v1/instance", "/api/v1/machines", "/api/v1/machines/" + macPi4, "/api/v1/roots", "/api/v1/disks", "/api/v1/deployed", "/menu.ipxe?mac=" + macPi4 + "&arch=arm64", "/nothing"} {
 		do(t, h, "GET", path, lanClient, nil, nil)
 	}
 	do(t, h, "POST", "/machines/"+macPi5+"/name", lanClient, strings.NewReader(url.Values{"name": {"pi5"}}.Encode()),

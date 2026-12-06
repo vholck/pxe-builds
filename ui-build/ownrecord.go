@@ -17,7 +17,7 @@ const ownImage = "ui"
 // meaning of its own, which the effect then says.
 var settingDefaults = map[string]string{
 	"UI_ENABLED": "0", "UI_PORT": "8082", "UI_INSTANCE_NAME": "", "UI_INSTANCE_COLOUR": "#3a6ea5",
-	"UI_PEERS": "", "UI_CLIENTS": "", "LAN_SUBNET": "", "UI_HIDE_MACS": "", "MATCHBOX_ENABLED": "",
+	"UI_PEERS": "", "UI_CLIENTS": "", "LAN_SUBNET": "", "UI_HIDE_MACS": "", "UI_MENU": "0", "MATCHBOX_ENABLED": "",
 	"UI_MATCHBOX_URL": "http://127.0.0.1:8080", "PUID": "500", "PGID": "500",
 }
 

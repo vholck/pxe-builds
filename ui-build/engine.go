@@ -69,6 +69,7 @@ type Boot struct {
 	MBAsked  bool      `json:"matchbox_asked,omitempty"`
 	MBMatch  *bool     `json:"matchbox_matched,omitempty"`
 	Default  bool      `json:"default_chained,omitempty"`
+	Menu     string    `json:"menu_entry,omitempty"` // the boot menu entry Matchbox answered with a profile
 	Markers  []string  `json:"markers,omitempty"`
 	Root     string    `json:"root,omitempty"`
 	Events   []Event   `json:"events"`
@@ -583,6 +584,20 @@ func chainPath(chain string) string {
 
 func (e *Engine) addMatchbox(ev *MatchboxEvent) {
 	switch {
+	case ev.Path == "/ipxe" && ev.MAC != "" && ev.Labels["menu"] != "":
+		// an entry picked in the boot menu. Not the machine's own request:
+		// its labels are kept as they were, and so is what decided the boot
+		// before the menu.
+		m := e.machine(ev.MAC, ev.T)
+		b := e.boot(m, ev.T, skNone)
+		text := "Matchbox: no group for the boot menu entry " + ev.Labels["menu"]
+		if ev.Matched {
+			text = "Matchbox answered the boot menu entry " + ev.Labels["menu"] + " with a profile"
+			b.Menu = ev.Labels["menu"]
+			e.recentMB = append(e.recentMB, mbRecent{ev.T, ev.MAC})
+		}
+		b.add(Event{T: ev.T, Stage: StDecision, Src: "matchbox", Text: text})
+		e.touch(m, b, ev.T)
 	case ev.Path == "/ipxe" && ev.MAC != "":
 		m := e.machine(ev.MAC, ev.T)
 		m.Labels = ev.Labels
@@ -731,6 +746,8 @@ func (e *Engine) LearnARP(entries []arpEntry, now time.Time) {
 func (b *Boot) decidedText() string {
 	var s string
 	switch {
+	case b.Menu != "":
+		s = "boot menu entry " + b.Menu
 	case b.Default || (b.Stage >= StChain && !b.HostRan && (b.MBMatch == nil || !*b.MBMatch)):
 		s = "default"
 		if b.MBMatch != nil && !*b.MBMatch {

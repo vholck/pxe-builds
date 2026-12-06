@@ -196,6 +196,34 @@ func (a *App) handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/deployed", func(w http.ResponseWriter, r *http.Request) { api(w, a.deployedView(), 200) })
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { apiErr(w, 404, "no such API route") })
 
+	// The boot menu, for iPXE (and for a person: the reasons are comments in it).
+	mux.HandleFunc("GET /menu.ipxe", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		if !a.cfg.Menu {
+			http.Error(w, "the boot menu of instance "+a.cfg.Instance+" is off (UI_MENU is not 1)", http.StatusNotFound)
+			return
+		}
+		q := r.URL.Query()
+		mac := ""
+		if v := q.Get("mac"); v != "" {
+			var ok bool
+			if mac, ok = validMAC(v); !ok {
+				http.Error(w, "mac is not a MAC address", http.StatusBadRequest)
+				return
+			}
+		}
+		var m *Machine
+		if mac != "" {
+			m = a.machineCopy(mac)
+		}
+		mb := loadMatchbox(a.cfg.Paths.Matchbox)
+		a.eng.mu.RLock()
+		chain := a.eng.DefaultChain
+		a.eng.mu.RUnlock()
+		_, _ = w.Write([]byte(menuScript(a.menuView(m, mac, q, &mb), a.cfg.Instance, a.version, chain, a.now())))
+	})
+
 	// Pages
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		render(w, "machines", "Machines", "machines", a.machinesView(), 200)

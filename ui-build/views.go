@@ -85,6 +85,7 @@ type MachineDetail struct {
 	MachineRow
 	UEFIDir *SerialDir `json:"pi_serial_dir,omitempty"`
 	Preview *Preview   `json:"matchbox_preview,omitempty"`
+	Menu    MenuView   `json:"boot_menu"`
 	Boots   []BootView `json:"boots"`
 }
 
@@ -374,6 +375,11 @@ func (a *App) machineDetail(mac string, preview bool) (*MachineDetail, bool) {
 		p := fetchPreview(a.cfg.MatchboxURL, d.Decision.Labels)
 		d.Preview = &p
 	}
+	d.Menu = a.menuView(m, m.MAC, nil, &mb)
+	if d.Decision.Kind != "default" {
+		d.Menu.Notes = append(d.Menu.Notes, "This machine does not get to the menu: its boot is decided by its "+
+			map[string]string{"host-script": "host script", "matchbox": "own Matchbox group"}[d.Decision.Kind]+", which ipxe/boot.ipxe tries first.")
+	}
 	return d, true
 }
 
@@ -633,10 +639,14 @@ func (a *App) settings() []SettingRow {
 	if c.Enabled {
 		enabled = "on"
 	}
+	menu := "off: /menu.ipxe answers 404"
+	if c.Menu {
+		menu = "on: /menu.ipxe serves the boot menu"
+	}
 	effect := map[string]string{
 		"UI_ENABLED": enabled, "UI_PORT": itoa(c.Port), "UI_INSTANCE_NAME": c.Instance, "UI_INSTANCE_COLOUR": c.Colour,
 		"UI_PEERS": orNone(peers), "UI_CLIENTS": c.ClientsText, "LAN_SUBNET": c.Raw["LAN_SUBNET"],
-		"UI_HIDE_MACS": orNone(hidden), "MATCHBOX_ENABLED": mb, "UI_MATCHBOX_URL": c.MatchboxURL,
+		"UI_HIDE_MACS": orNone(hidden), "UI_MENU": menu, "MATCHBOX_ENABLED": mb, "UI_MATCHBOX_URL": c.MatchboxURL,
 		"PUID": itoa(c.PUID), "PGID": itoa(c.PGID),
 	}
 	if c.Raw["UI_CLIENTS"] != "" {
@@ -744,6 +754,7 @@ type InstanceView struct {
 	Port     int         `json:"port"`
 	Clients  string      `json:"clients"`
 	Matchbox string      `json:"matchbox"`
+	Menu     bool        `json:"boot_menu"`
 	Hidden   []string    `json:"hidden_macs"`
 	Sources  []SourceRow `json:"sources"`
 }
@@ -751,7 +762,7 @@ type InstanceView struct {
 func (a *App) instanceView() InstanceView {
 	p := a.cfg.Paths
 	v := InstanceView{Name: a.cfg.Instance, Colour: a.cfg.Colour, Peers: a.cfg.Peers, Version: a.version,
-		Started: a.started, Port: a.cfg.Port, Clients: a.cfg.ClientsText}
+		Started: a.started, Port: a.cfg.Port, Clients: a.cfg.ClientsText, Menu: a.cfg.Menu}
 	v.Hidden = []string{}
 	for m := range a.cfg.HideMACs {
 		v.Hidden = append(v.Hidden, m)

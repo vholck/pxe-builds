@@ -122,6 +122,11 @@ func (p *matchboxParser) line(s string) []MatchboxEvent {
 		}
 		ev.Labels[k] = v
 	}
+	if ev.MAC == "" {
+		// a boot menu entry sends the MAC as hwaddr, so that the machine's
+		// own group (selector mac) does not answer it
+		ev.MAC = normMAC(q.Get("hwaddr"))
+	}
 	if ev.Path == "/ipxe" {
 		p.pending = &ev
 		return out

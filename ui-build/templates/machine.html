@@ -32,6 +32,20 @@
 {{if and $d.Preview.Body (eq $d.Preview.Status 200)}}<pre>{{$d.Preview.Body}}</pre>{{end}}
 {{end}}
 
+<h2>Boot menu</h2>
+{{with $d.Menu}}
+<p class="sub">What the boot menu lists for this machine ({{.Target.Describe}}; known from {{.Target.From}}).{{if and .Enabled .URL}} The script: <a href="{{.URL}}"><code>{{.URL}}</code></a>.{{end}}</p>
+{{range .Notes}}<p class="note">{{.}}</p>{{end}}
+{{if .Offers}}<table class="list">
+<thead><tr><th>Offer</th><th>Group and profile</th><th>For</th><th>Offered to this machine</th></tr></thead>
+<tbody>{{range .Offers}}<tr>
+ <td data-label="Offer">{{.Name}}{{if .Erases}} <b>(erases a disk: asks for "yes")</b>{{end}}<br><span class="sub">{{.Section}}</span></td>
+ <td data-label="Group"><code>{{.File}}</code> (<code>menu={{.ID}}</code>)<br>profile <code>{{.Profile}}</code></td>
+ <td data-label="For">{{.Fits}}</td>
+ <td data-label="Offered">{{if .Offered}}yes{{else}}no:{{range .Reasons}}<br>{{.}}{{end}}{{end}}</td>
+</tr>{{end}}</tbody></table>{{end}}
+{{end}}
+
 <h2>Boots</h2>
 {{if not $d.Boots}}<p>No boot recorded.</p>{{end}}
 {{range $i, $b := $d.Boots}}

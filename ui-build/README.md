@@ -4,6 +4,7 @@ Web pages and a JSON API that show a network-boot deployment built from these im
 
 - **Machines**: every machine that has asked the deployment for anything, known or not, with its platform and firmware, what it boots, what decides that, when it last booted and how far that boot got.
 - **A page per machine**: what decides its boot and why (host script, Matchbox group, default, in the order the boot script tries them), what Matchbox would answer it now, its host script, and a timeline of its boots read from the logs. A name and a note can be given to it.
+- **The boot menu** (optional, `UI_MENU=1`): an iPXE script, made at the moment a machine asks, that lists the systems this deployment can boot on that machine. The machine's page shows the same list and, for every system left out, why. See [Boot menu](#boot-menu).
 - **Roots**: the NFS roots (clean roots with their versions, machine roots), the NFS clients, and which machines are configured to use each root.
 - **Disks**: the iSCSI bases and disks, which machine is connected to each, and which machines are configured to use it.
 - **Deployed**: what each image recorded about itself in `build-info/` of the mounted data directories (what it was built from and the settings it started with, see [Build and settings records](../README.md#build-and-settings-records); the older files of an image without these records are shown as they are), which optional services are on, which Raspberry Pis have their own firmware directory (UEFI), the ui's own settings (as set and as in effect), the logs it reads, free disk space.
@@ -24,7 +25,7 @@ It needs no Docker socket and runs no command in another container. It reads fil
 | Matchbox's log, copied to a file | `/log/matchbox.log`, `/log/matchbox.log.1` | every request to Matchbox with its labels (MAC, UUID, serial, host name, domain, arch), and whether a profile was found |
 | the TFTP root | `/tftp` | host scripts `ipxe/hosts/<mac>.ipxe`, `ipxe/matchbox.ipxe` (present while Matchbox is on), `build-info/`, the Pis' `<serial>/` directories |
 | every mounted directory above and the ui's own | `/tftp`, `/matchbox`, `/nfs`, `/iscsi`, `/log`, `/data` | `build-info/<image>/` at its top: the image's `build.json` and `settings.json` ([format](../README.md#build-and-settings-records)), and other small files it wrote there |
-| Matchbox's data directory | `/matchbox` | `groups/*.json`, `profiles/*.json` |
+| Matchbox's data directory | `/matchbox` | `groups/*.json`, `profiles/*.json`; for the boot menu also whether a file exists under `assets/`, `ignition/`, `generic/`, `cloud/` |
 | the nfs service's data directory | `/nfs` | `status.json` ([format](../nfs-build/README.md#status-file-statusjson)) |
 | the iscsi service's data directory | `/iscsi` | `status.json` ([format](../iscsi-build/README.md#status-file-statusjson)) |
 | the shared network namespace | `/proc/net/arp` | which MAC has which IP address now |
@@ -105,6 +106,7 @@ The image has a health check (`/pxe-ui healthcheck`, a request to `/healthz`).
 | `UI_CLIENTS` | `LAN_SUBNET` | Who may connect: addresses and networks in CIDR notation, separated by commas or spaces (for example `192.0.2.0/24, 198.51.100.7`). Host names are not accepted. Others get HTTP 403. The container's own loopback is always allowed (health check). |
 | `UI_HIDE_MACS` | _(empty)_ | Machines left out of every page and API answer: MAC addresses separated by commas or spaces (for example `02:00:00:00:00:01, 02-00-00-00-00-02`). For addresses that are not machines, such as the made-up ones a DHCP test tool sends. Their requests are still read, so they are not shown under another machine. `/api/v1/instance` lists the setting as `hidden_macs`. The container stops with an error on a value that is not a MAC address. |
 | `LAN_SUBNET` | none | Your network in CIDR notation, used as the client list when `UI_CLIENTS` is empty. The container stops with an error when neither is set. |
+| `UI_MENU` | `0` | `1`: `/menu.ipxe` serves the [boot menu](#boot-menu). Any other value: it answers 404, and the machine pages show what the menu would list. |
 | `MATCHBOX_ENABLED` | _(not set)_ | `1`: Matchbox is on, `0`: off, as for the ipxe-build stage. Not set: on while `ipxe/matchbox.ipxe` exists in the TFTP root (the stage writes it only with `MATCHBOX_ENABLED=1`). Decides whether Matchbox groups count in "what decides the boot". |
 | `UI_MATCHBOX_URL` | `http://127.0.0.1:8080` | Where Matchbox is asked for the preview. |
 | `PUID` | `500` | User the program runs as, and owner given to a root-owned `/data`. |
@@ -180,11 +182,12 @@ The pages are then at `http://<dnsmasq's address>:8082/`.
 | Page | API | Content |
 |---|---|---|
 | `/` | `GET /api/v1/machines` | The machines, newest boot first, and the addresses whose requests could not be given to a MAC. |
-| `/machines/<mac>` | `GET /api/v1/machines/<mac>` | One machine: what decides its boot, its host script, Matchbox's answer for it (add `?preview=0` to the API call to skip asking Matchbox), its boots with every event. |
+| `/machines/<mac>` | `GET /api/v1/machines/<mac>` | One machine: what decides its boot, its host script, Matchbox's answer for it (add `?preview=0` to the API call to skip asking Matchbox), what the boot menu lists for it and why not the rest (`boot_menu`), its boots with every event. |
 | `/roots` | `GET /api/v1/roots` | NFS roots and clients. |
 | `/disks` | `GET /api/v1/disks` | iSCSI bases and disks. |
 | `/deployed` | `GET /api/v1/deployed` | What each image recorded about itself (`images`: per image the directory it was read from, `build` and `settings` when it has those records, `notes` on a record that could not be read, the other small files in `files`), services, Pis with their own firmware directory, the ui's own settings (`ui_settings`), logs, free space. |
-| | `GET /api/v1/instance` | The instance: name, colour, peers, version, port, clients, the state of each source directory. |
+| | `GET /menu.ipxe?mac=<mac>&arch=<arch>&platform=<platform>` | The [boot menu](#boot-menu) of one machine as an iPXE script (plain text, not in the API envelope). 404 while `UI_MENU` is not `1`. |
+| | `GET /api/v1/instance` | The instance: name, colour, peers, version, port, clients, whether the boot menu is on, the state of each source directory. |
 | | `GET /healthz` | `{"status": "ok"}`. |
 | | `POST /machines/<mac>/name` | The one write: form fields `name` (up to 64 characters) and `note` (up to 500). Answers with a redirect to the machine's page. |
 
@@ -240,6 +243,8 @@ The boot scripts of these images ask the TFTP server for a file under `ipxe/log/
 | `chain-ended-leaving-ipxe` | the chain target ended without booting (netboot.xyz: "Boot from local hdd", also its choice after 5 minutes without a key); iPXE leaves with a failure status and the firmware goes on with its boot order |
 | `chain-failed-attempt-<n>-error-<e>` | chaining the default failed, attempt n of 5, iPXE error e |
 | `netbootxyz-signature-check-failed-error-<e>` | netboot.xyz's menu signature could not be checked |
+| `menu-chose-<id>` | the entry `<id>` was picked in the [boot menu](#boot-menu) |
+| `menu-entry-failed-error-<e>` | the picked entry did not start, iPXE error e; the menu is shown again |
 | `fcos-failed-<version>`, `fcos-no-extra-initrd-<version>`, `fcos-no-tree-<file>` | Fedora CoreOS boot of the coreos image failed, found no extra initrd, found no device tree |
 
 ### Platform and firmware
@@ -264,9 +269,83 @@ In the order of `ipxe/boot.ipxe` of [ipxe-build](../ipxe-build/):
 2. with Matchbox on, the group Matchbox matches for the machine's labels, and its profile;
 3. otherwise the default, `IPXE_CHAIN_URI` (shown as the boot file dnsmasq last named to iPXE).
 
-The labels are those of the machine's last request to Matchbox (`mac`, `uuid`, `serial`, `hostname`, `domain`, `arch`, as `ipxe/matchbox.ipxe` sends them; other labels, such as those a menu entry adds, are left out). For a machine that never asked Matchbox only its MAC and the `arch` of its platform are known; the page says so, since a group that selects on other labels may match it as well.
+The labels are those of the machine's last request to Matchbox (`mac`, `uuid`, `serial`, `hostname`, `domain`, `arch`, as `ipxe/matchbox.ipxe` sends them; other labels are left out, and the request of a [boot menu](#boot-menu) entry is not counted at all). For a machine that never asked Matchbox only its MAC and the `arch` of its platform are known; the page says so, since a group that selects on other labels may match it as well.
 
 The group is chosen with Matchbox's own rule, taken from its source (`storagepb/group.go`, `server/server.go`, `http/parse.go`, `storage/filestore.go`): a group matches when every selector is among the labels with exactly the same value (a `mac` selector and the `mac` label both normalised to lower case with colons; other values compared as they are, case included); a group without selectors matches everything; groups with more selectors are tried first, and among the same number the one whose sorted `key=value` list is the greater string; the first match wins, and when its profile (`profiles/<id>.json`) is missing Matchbox answers 404 and tries no other group. The machine page also shows what Matchbox itself answers (`GET /ipxe` with the same labels and `ui_preview=1`, which this ui leaves out when it reads Matchbox's log; the request changes nothing in Matchbox).
+
+## Boot menu
+
+With `UI_MENU=1` the ui answers `GET /menu.ipxe` with an iPXE menu of the systems this deployment can boot on the machine that asks. The script is made for each request from the files the ui already reads, so it is never out of date, and nothing is written into the deployment. A machine with a host script or a Matchbox group of its own never asks for it: those are tried first, as before.
+
+The ui only serves the script. A boot script has to chain it, and go on with the default when the ui does not answer:
+
+```
+chain --autofree --timeout 3000 http://${next-server}:8082/menu.ipxe?mac=${netX/mac:hexhyp}&arch=${buildarch:uristring}&platform=${platform:uristring} ||
+```
+
+### What makes a system an entry
+
+A Matchbox group whose only selector is `menu`. The group is the offer; nothing is offered that nobody wrote a group for.
+
+```json
+{
+  "id": "menu-debian-nfs-shared-aarch64",
+  "name": "Debian 13, shared read-only root on NFS, changes in RAM",
+  "profile": "debian-nfs-shared-aarch64",
+  "selector": { "menu": "debian-nfs-shared-aarch64" },
+  "metadata": {
+    "menu": { "arch": ["arm64"], "section": "From this server", "erases_disk": false }
+  }
+}
+```
+
+| Field | Meaning | Rule |
+|---|---|---|
+| `selector.menu` | Makes the group an offer; the value is what the menu entry asks Matchbox for (`/ipxe?menu=<value>`). | The only selector. A group with `menu` and another selector is listed as not offered. 1 to 64 letters, digits, dots, hyphens or underscores. |
+| `name` | The menu line. | Printable ASCII is shown as it is, anything else as `?`; cut at 72 characters. Without a name: the profile's name, then the group's id. |
+| `metadata.menu.arch` | The architectures it fits: `x86_64`, `arm64`. | Required. An offer without it is offered to nobody (never guessed). An x86 machine under BIOS counts as `x86_64`. |
+| `metadata.menu.models` | The Raspberry Pi models it is limited to: `rpi3`, `rpi4`, `rpi5`. | Optional. Left out: every machine of the architecture. |
+| `metadata.menu.firmware` | The firmware it is limited to: `bios`, `uefi`, `uboot`. | Optional. Left out: every firmware. |
+| `metadata.menu.section` | The heading it is listed under. | Optional; `From this server` when left out. |
+| `metadata.menu.erases_disk` | `true`: the system installs onto a disk of the machine. | Such an entry is listed in its own section at the bottom, asks for the word `yes` before anything is loaded, and is never the entry the timeout picks. |
+
+Matchbox ignores `metadata.menu` (it passes a group's metadata to the profile's templates).
+
+### Which offers a machine gets
+
+An offer is listed when all of this holds; otherwise the machine's page and a comment at the end of the script say which part does not (for an offer that does not fit the machine, only that):
+
+| Check | How |
+|---|---|
+| It fits the machine | `arch`, `models` and `firmware` of the offer against the machine. The architecture and a PC's firmware are what iPXE says in the request (`arch=${buildarch}`, `platform=${platform}`). A Pi's model and firmware cannot be told by iPXE: they come from the boot the ui saw (the firmware files the Pi loaded, see [Platform and firmware](#platform-and-firmware)). A Pi whose model or firmware is not known gets only the offers that are not limited by it. |
+| Matchbox is on and the profile exists | `profiles/<profile>.json` with an `id`. |
+| The profile's templates exist | `ignition_id`, `generic_id`, `cloud_id` as files in `ignition/`, `generic/`, `cloud/` of Matchbox's data directory. |
+| What it loads from this server is there | `http://${next-server}:8080/assets/...` as a file under Matchbox's `assets/`; `tftp://${next-server}/...` as a file in the TFTP root (a path with an iPXE variable, such as the device tree the firmware names, cannot be checked and is not). What it loads from elsewhere is not checked. |
+| Its NFS roots and iSCSI disks exist, and the service runs | The roots and disks the profile names (see [Configured and observed](#configured-and-observed)) are in the service's `status.json`, and that file is no older than 2 minutes. A root or disk named after the machine (`rw/debian-${mac:hexhyp}`) is the machine's own: the offer appears for a machine once its root or disk has been made. |
+| Matchbox would answer the entry with this group | By Matchbox's rule (below) for the labels the entry sends. |
+| Template addresses reach the offer | A profile that fetches `/ignition?...`, `/generic?...`, `/cloud?...` or `/metadata?...` from Matchbox names labels in that address, and Matchbox picks the group by them again. A machine booted from the menu has no group of its own, so `?mac=${mac:hexhyp}` alone gets 404 there. Every entry sets the iPXE variable `${menu_id}` to its id first, so a profile that writes `?mac=${mac:hexhyp}&menu=${menu_id}` works from the menu and, unchanged, for a machine with a group of its own (see below). |
+
+### The script
+
+Sections of offers, then `Other` (the deployment's default, an iPXE shell, the local disk), then the installers that erase a disk. Without a key the entry "Boot from local disk" is picked after 30 seconds.
+
+A picked offer chains `http://${next-server}:8080/ipxe?menu=<id>&hwaddr=<mac>&uuid=...&serial=...&hostname=...&domain=...&arch=...`: the labels a boot script sends to Matchbox, except that the MAC goes as `hwaddr`. A group that selects the machine by `mac` and an offer therefore never match the same request. Before it chains, the entry sets `${menu_id}` to its id, for the profile's own requests to Matchbox: with `&menu=${menu_id}` in a template address the request carries both `mac` and `menu`, the offer and a group that selects by `mac` both match, and Matchbox takes the offer (of two groups with one selector each it takes the one whose `key=value` is the greater string, and `menu=` is greater than `mac=`). Booted through the machine's own group the variable is not set, the address ends in `&menu=`, and no offer matches an empty value. The ui shows such a request in the machine's boot ("boot menu entry `<id>`") and does not take its labels for the machine's own.
+
+How the script ends, for the script that chained it:
+
+| Picked | The script | The caller should |
+|---|---|---|
+| an offer | does not return when the system boots; when it fails, it says so, asks the TFTP server for `ipxe/log/menu-entry-failed-error-<e>` and shows the menu again | nothing |
+| the default | sets `${menu_choice}` to `default` and exits with success | go on with its default (`IPXE_CHAIN_URI`) |
+| the local disk, or no key for 30 s | sets `${menu_choice}` to `local` and exits with status 1 | leave iPXE with a failure status, so that the firmware goes on with its boot order |
+
+`mac` may be left out of the request (a menu for "any machine of that architecture"; offers that need the machine's own root or disk are then left out). For trying by hand, `model=rpi4` and `firmware=uboot` fill in what the ui does not know about the machine:
+
+```sh
+curl 'http://<server>:8082/menu.ipxe?arch=arm64&model=rpi5&firmware=uefi'
+```
+
+Who may ask is decided by `UI_CLIENTS`, as for the pages. The script names systems and files, no secrets.
 
 ## Configured and observed
 
@@ -297,4 +376,4 @@ The program is this repository's own. The Go builder image is pinned (`golang:1.
 docker run --rm -v "$PWD/ui-build:/src" -w /src golang:1.27.4-alpine3.24 go test ./...
 ```
 
-The tests use invented MAC addresses, serials and addresses. They cover the parsing of both kinds of dnsmasq lines and of Matchbox's log, the year of syslog times, both kinds of log rotation, joining requests to MACs (neighbour table, port 4011, file names, Pi serials, time, an ambiguous time, a reused address), boots and stages of an x86 BIOS, an x86-64 UEFI, a Pi 4 under U-Boot, a Pi 5 under UEFI and a Pi 3, Matchbox's group rule, the name form, `UI_CLIENTS`, `UI_HIDE_MACS`, and that the program never writes to the deployment (a check of the code, and a run of every page that compares every file before and after).
+The tests use invented MAC addresses, serials and addresses. They cover the parsing of both kinds of dnsmasq lines and of Matchbox's log, the year of syslog times, both kinds of log rotation, joining requests to MACs (neighbour table, port 4011, file names, Pi serials, time, an ambiguous time, a reused address), boots and stages of an x86 BIOS, an x86-64 UEFI, a Pi 4 under U-Boot, a Pi 5 under UEFI and a Pi 3, Matchbox's group rule, the boot menu (which offers each of x86 BIOS, x86-64 UEFI, Pi 3, Pi 4 and Pi 5 under U-Boot and under UEFI and an arm64 machine that is not a Pi gets, the reason for each offer left out, the script, a boot through an entry in the logs), the name form, `UI_CLIENTS`, `UI_HIDE_MACS`, and that the program never writes to the deployment (a check of the code, and a run of every page that compares every file before and after).

@@ -48,7 +48,11 @@ type Group struct {
 type Profile struct {
 	ID   string `json:"id"`
 	Name string `json:"name,omitempty"`
-	Boot struct {
+	// templates Matchbox renders for the profile (ignition/, generic/, cloud/ in its data directory)
+	IgnitionID string `json:"ignition_id,omitempty"`
+	GenericID  string `json:"generic_id,omitempty"`
+	CloudID    string `json:"cloud_id,omitempty"`
+	Boot       struct {
 		Kernel string   `json:"kernel"`
 		Initrd []string `json:"initrd"`
 		Args   []string `json:"args"`
@@ -242,6 +246,7 @@ func ipxeVars(s, mac string) string {
 var (
 	nfsRootRE  = regexp.MustCompile(`nfsroot=[^:\s]*:(/[^,\s"]+)`)
 	nfsURLRE   = regexp.MustCompile(`nfs://[^/\s]+(/[^\s"]+)`)
+	nfsArgRE   = regexp.MustCompile(`[^\s:="]:(/r[ow]/[^,\s:"]+)`) // <server>:/ro/<root> in any other argument (root=, boot=NFS=)
 	iscsiArgRE = regexp.MustCompile(`iscsi_target_name=\S*:([^\s:"]+)`)
 	sanbootRE  = regexp.MustCompile(`(?:sanboot|sanhook)[^\n]*iscsi:[^\s]*:([^\s:]+)\s*(?:\|\||$|\n)`)
 )
@@ -253,7 +258,9 @@ type Uses struct {
 }
 
 func findUses(text, mac string) Uses {
-	text = ipxeVars(text, mac)
+	if mac != "" {
+		text = ipxeVars(text, mac)
+	}
 	var u Uses
 	seen := map[string]bool{}
 	addRoot := func(p string) {
@@ -272,6 +279,9 @@ func findUses(text, mac string) Uses {
 		addRoot(m[1])
 	}
 	for _, m := range nfsURLRE.FindAllStringSubmatch(text, -1) {
+		addRoot(m[1])
+	}
+	for _, m := range nfsArgRE.FindAllStringSubmatch(text, -1) {
 		addRoot(m[1])
 	}
 	for _, re := range []*regexp.Regexp{iscsiArgRE, sanbootRE} {

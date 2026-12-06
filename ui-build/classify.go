@@ -277,6 +277,10 @@ func markerText(m string) string {
 		return "chain of the default failed (" + strings.ReplaceAll(strings.TrimPrefix(m, "chain-failed-"), "-", " ") + ")"
 	case strings.HasPrefix(m, "netbootxyz-signature-check-failed"):
 		return "netboot.xyz signature check failed (" + strings.TrimPrefix(m, "netbootxyz-signature-check-failed-") + ")"
+	case strings.HasPrefix(m, "menu-chose-"):
+		return "boot menu: " + strings.TrimPrefix(m, "menu-chose-") + " picked"
+	case strings.HasPrefix(m, "menu-entry-failed-error-"):
+		return "boot menu: the picked system did not start (iPXE error " + strings.TrimPrefix(m, "menu-entry-failed-error-") + ")"
 	case strings.HasPrefix(m, "fcos-failed-"):
 		return "Fedora CoreOS boot failed (" + strings.TrimPrefix(m, "fcos-failed-") + ")"
 	case strings.HasPrefix(m, "fcos-no-extra-initrd-"):
