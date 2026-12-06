@@ -81,6 +81,12 @@ Pi boot ROM → UEFI ──────┘                      └─ IPXE_CHAI
 
 The run-time settings of each image (variables, mounts) are in its README. Which Pis boot UEFI, what each machine boots and the network addresses are run-time choices; nothing about a particular board is compiled into any image.
 
+### Switch ports of the machines that boot
+
+On a switch that runs spanning tree, set the port of every machine that network-boots as an **edge port** (PortFast on Cisco, "edge" in the port's spanning-tree setting on UniFi and others). A port that is not an edge port may hold back traffic for up to 30 s each time its link comes up (listening and learning, twice the forwarding delay of 15 s), and the link comes up anew at every boot stage: boot ROM, second-stage loader, U-Boot or UEFI, iPXE, the OS. Firmware asks for an address only a few times, so the boot stops there or goes on much later. This holds for every platform; it shows most on a Pi 3, whose second-stage loader (`bootcode.bin`) gives up after five to seven tries of 5 s.
+
+How it looks: the machine's DHCP requests reach the DHCP server and the server answers (the switch's own software may pass DHCP on while the port is still closed), but the machine keeps asking; it works on some boots and not on others; a Pi 3 hangs after `bootcode.bin` or reaches the menu 30 s late. With the port set as edge, the same Pi 3 went from 4 failed boots in 7 to none in 10, and each later stage got its address about 3 s sooner.
+
 ## Design rules
 
 The builds follow these rules for every platform they serve (x86 BIOS and UEFI, Pi 3, Pi 4, Pi 5). A platform that cannot follow one has a row in [UPSTREAM.md](UPSTREAM.md) with the hardware reason.
