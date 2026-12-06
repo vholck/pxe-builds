@@ -1,0 +1,33 @@
+diff --git a/drivers/net/bcmgenet.c b/drivers/net/bcmgenet.c
+index 2a8503c..2e0b668 100644
+--- a/drivers/net/bcmgenet.c
++++ b/drivers/net/bcmgenet.c
+@@ -113,6 +113,8 @@
+ #define DMA_RING_BUF_EN_SHIFT		0x01
+ #define DMA_RING_BUF_EN_MASK		0xffff
+ #define DMA_BUFLENGTH_MASK		0x0fff
++/* RDMA_PROD_INDEX: producer index below, count of discarded packets above */
++#define DMA_P_INDEX_MASK		0xffff
+ #define DMA_BUFLENGTH_SHIFT		16
+ #define DMA_RING_SIZE_SHIFT		16
+ #define DMA_OWN				0x8000
+@@ -335,7 +337,8 @@ static int bcmgenet_gmac_eth_recv(struct udevice *dev,
+ {
+ 	struct bcmgenet_eth_priv *priv = dev_get_priv(dev);
+ 	void *desc_base = priv->rx_desc_base + priv->rx_index * DMA_DESC_SIZE;
+-	u32 prod_index = readl(priv->mac_reg + RDMA_PROD_INDEX);
++	u32 prod_index = readl(priv->mac_reg + RDMA_PROD_INDEX) &
++			 DMA_P_INDEX_MASK;
+ 	u32 length, addr;
+ 
+ 	if (prod_index == priv->c_index)
+@@ -406,7 +409,8 @@ static void rx_ring_init(struct bcmgenet_eth_priv *priv)
+ 	       priv->mac_reg + RDMA_RING_REG_BASE + DMA_END_ADDR);
+ 
+ 	/* cannot init RDMA_PROD_INDEX to 0, so align RDMA_CONS_INDEX on it instead */
+-	priv->c_index = readl(priv->mac_reg + RDMA_PROD_INDEX);
++	priv->c_index = readl(priv->mac_reg + RDMA_PROD_INDEX) &
++			DMA_P_INDEX_MASK;
+ 	writel(priv->c_index, priv->mac_reg + RDMA_CONS_INDEX);
+ 	priv->rx_index = priv->c_index;
+ 	priv->rx_index &= 0xFF;

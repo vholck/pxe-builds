@@ -71,6 +71,18 @@ Tested on a Pi 4 (2026-11-29, firmware `d131b579`), menu colour on HDMI, same `c
 
 Built for the Pi 3 and Pi 5, not run there. The Pi 3 loses its `framebuffer_swap=0` line with this patch (the last row is why). The Pi 5's firmware has a fixed framebuffer format and does not act on the request (Raspberry Pi's engineers in raspberrypi/firmware#1904), so nothing should change there. Not fixed upstream when written (checked `main` and Patchwork, 2026-11-29). Drop it when upstream no longer requests `BCM2835_MBOX_PIXEL_ORDER_RGB`.
 
+### `0010-bcmgenet-ignore-the-discard-count-in-the-rx-producer-index.patch`
+
+Ours; an upstream bug in the driver of the Pi 4's Ethernet controller (GENET; also the Pi 400 and Compute Module 4). The Pi 3 and Pi 5 have other controllers and other drivers.
+
+The controller's register `RDMA_PROD_INDEX` holds two numbers: in its low 16 bits the index of the last packet it has put into the receive ring, in its high 16 bits how many packets it had to discard because the ring was full. U-Boot's driver compared the whole register with its own 16-bit count of the packets it has taken, to tell whether a new packet is waiting. That works until the controller discards a packet for the first time. From then on the two numbers are never equal, and every call of the receive function returns a "packet": the next buffer of the ring, which holds a packet delivered long ago. Only a reset of the board ends it.
+
+The ring fills when packets arrive faster than they are taken out, for example while an EFI program such as iPXE downloads a large file over HTTP. Seen on a Pi 4: iPXE fetched a 16 MB kernel over HTTPS and then a 3 MB file over TFTP, and that TFTP transfer stayed at a few percent for minutes. A packet capture on the server showed why: the server sent each data block once, and iPXE acknowledged block n not once but n+2 times and later thousands of times (234,229 acknowledgements for 648 data packets in five minutes), because U-Boot kept handing it old data blocks, and iPXE answers each one. The same TFTP file right after power-on took under a second. Whether the ring ever fills depends on the network: on another network the same board, files and build had fetched everything in order.
+
+The patch masks the register to its low 16 bits where the driver reads it: in the receive function and where the ring is set up (there the unmasked value was also written back as the consumer index). Linux's driver does the same (`DMA_P_INDEX_MASK`, and it counts the discards as missed packets). Not fixed upstream when written, and no patch for it posted (checked on `master` and Patchwork, 2026-12-07).
+
+Tested on a Pi 4 (2026-12-07): with the patch the TFTP file comes at once after the 16 MB download and again after a 100 MB download in the same iPXE session (9,455 acknowledgements for 9,437 data packets over four transfers); without it, on the same network, the transfer after the first download crawled in three of three tries.
+
 ### `rpi5/0001` to `rpi5/0014`: Raspberry Pi 5 support (the RP1 chip)
 
 Upstream U-Boot has no driver for the RP1 chip, which carries the Pi 5's Ethernet and USB, so a stock build starts on a Pi 5 and then has no network. These patches add the missing pieces: the RP1 device with its clock, GPIO and pin drivers, Ethernet (macb) on the RP1, the board code that starts the RP1, and the defconfig changes.
