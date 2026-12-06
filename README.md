@@ -29,7 +29,7 @@ All images are public: `ghcr.io/vholck/pxe-builds/<name>`, tagged with the commi
 | `ui` | [ui-build/](ui-build/) | Optional: web pages and a JSON API that show the deployment: the machines that boot from it and how far each boot got, what decides each machine's boot, NFS roots, iSCSI disks, deployed versions. Reads the data directories and the logs of dnsmasq and Matchbox, writes only its own data; no Docker socket |
 | `roots-stage` | [roots-build/](roots-build/) | Downloads one pinned root file system (`debian-arm64`, `debian-amd64`: release assets `root-<name>-<tag>`, built weekly), checks it and unpacks it as `ro/<name>@<tag>` into the NFS server's directory, then points `ro/<name>@current` at it |
 
-A stage image deletes only the files listed in its own manifest (`build-info/<image>/published-files`), so files you add to the TFTP root stay: a script `ipxe/hosts/<mac>.ipxe` for one machine, Ignition configs in `coreos/ignition/`, a hand-made `<serial>/` directory for one Pi. `build-info/` also records exactly what was built: source commits, patches, settings.
+A stage image deletes only the files listed in its own manifest (`build-info/<image>/published-files`), so files you add to the TFTP root stay: a script `ipxe/hosts/<mac>.ipxe` for one machine, Ignition configs in `coreos/ignition/`, a hand-made `<serial>/` directory for one Pi. `build-info/` also records exactly what was built: source commits, patches, settings (see [Build and settings records](#build-and-settings-records)).
 
 ## What is added, fixed or changed
 
@@ -66,6 +66,76 @@ The full list, with the reason and the evidence for each item, is [UPSTREAM.md](
 **NFS and iSCSI** ([nfs-ganesha](UPSTREAM.md#nfs-ganesha-nfs-service), [tgt](UPSTREAM.md#tgt-iscsi-service)): Debian's packages with settings for network roots: Ganesha 9.14 so Linux 6.19+ clients can use NFSv4, TCP only, no caches that hide changes made on the server; one iSCSI target per disk with stable serial numbers, thin provisioning and dead-connection detection. No kernel modules on the host, no `--privileged`.
 
 What exists upstream for each change, and when it can be dropped, is tracked in [UPSTREAM-TRACKING.md](UPSTREAM-TRACKING.md). A daily [upstream watch](.github/workflows/upstream-watch.yml) reports new patch series, pull requests and releases that touch them to [issue #1](https://github.com/vholck/pxe-builds/issues/1).
+
+## Build and settings records
+
+Each image records two things about itself, as two small JSON files in `build-info/<image>/` at the top of the directory it writes to (the TFTP root for the stage images, the data directory for a service):
+
+| File | Written | Says |
+|---|---|---|
+| `build.json` | when the image is built; never changed after | every source built into or shipped by the image, with its version, exact commit, the patches applied and the build options that differ from upstream; the commit and CI run of this repository that built it; the build settings from [build.env](build.env) |
+| `settings.json` | each time the container starts | the settings the container runs with, each beside the image's own default |
+
+The [ui](ui-build/) shows them on its Deployed page; on the host, `jq . build-info/<image>/build.json` does the same. The images are being moved to these records one by one: an image that has no `build.json` yet still writes its older files (one fact per file, or `key=value` lines) into the same directory.
+
+```json
+{
+  "format": 1,
+  "image": "rpi-uboot",
+  "built_by": {
+    "repository": "https://github.com/vholck/pxe-builds",
+    "commit": "<commit of this repository>",
+    "run": "https://github.com/vholck/pxe-builds/actions/runs/<id>"
+  },
+  "components": [
+    { "name": "U-Boot", "for": ["rpi3", "rpi4"],
+      "source": "https://github.com/u-boot/u-boot",
+      "version": "v2026.10", "commit": "<40 hex digits>",
+      "built": "2026-12-03T08:02:01Z",
+      "patches": ["0001-example.patch", "0002-example.patch"],
+      "options": [{ "name": "CONFIG_EXAMPLE", "value": "y" }] },
+    { "name": "Raspberry Pi firmware", "for": ["rpi3", "rpi4", "rpi5"],
+      "source": "https://github.com/raspberrypi/firmware",
+      "commit": "<40 hex digits>",
+      "patches": [], "options": [] }
+  ],
+  "settings": [
+    { "name": "CONSOLE_MAIN", "value": "serial", "default": "serial" }
+  ]
+}
+```
+
+```json
+{
+  "format": 1,
+  "image": "rpi-uefi",
+  "started": "2026-12-05T21:02:11Z",
+  "settings": [
+    { "name": "RPI4_UEFI_SERIALS", "value": "1234abcd", "default": "", "effect": "1 Pi 4 boots UEFI" },
+    { "name": "PUID", "value": "500", "default": "1000" },
+    { "name": "SMB_PASSWORD", "secret": true, "set": true }
+  ]
+}
+```
+
+| Field | Meaning | Rule |
+|---|---|---|
+| `format` | version of this format, now `1` | a reader ignores fields it does not know, and shows the file as written when it does not know the number |
+| `image` | the image's name, as in `build-info/<image>/` | |
+| `built_by` | repository, commit and CI run that built the image | a build by hand has `"run": "by hand"`; a repository or commit that was not passed to the build is `"unknown"` |
+| `components[]` | each source built into or shipped by the image | a flat list. A source that is built differently per Pi model is listed once per difference, with the models in `for`; an image that is not per model leaves `for` out. No component appears twice for the same model. The list may be empty |
+| `version`, `commit` | the upstream tag or release, and the exact commit | at least one of them. `commit` is the full id of what was checked out, read from the source at build time, not copied from a setting. A component that is a distribution package has `version` only |
+| `built` | when the component was built (UTC, `2026-01-31T12:00:00Z`) | optional |
+| `patches[]` | the patches applied, in the order applied, each named by its path below the image's `patches/` directory | always present; an empty list means none. Written by the loop that applies the patches |
+| `options[]` | build options that differ from the upstream default (`name`, `value`) | always present; an empty list means none |
+| `settings[]` in `build.json` | the build settings the image was built with | optional; a fixed list per image, never the whole environment |
+| `started` | when the container wrote `settings.json` (UTC) | |
+| `settings[]` in `settings.json` | the run-time settings in effect, after the image's own defaults and checks | a fixed list per image, never the whole environment; the list may be empty |
+| `value`, `default` | what the setting is, and the image's own default | both are strings and both are always present (an empty string is a value). A deployment usually passes every variable, so "not set" cannot be told from "set to the default"; the two side by side is what can be known |
+| `effect` | one short sentence on what the value leads to | optional; for a value that does not say it by itself (a client list after a default was applied, an option that is ignored) |
+| `secret`, `set` | a setting whose value must not be shown: `"secret": true` and `"set": true` or `false` | a secret has no `value` and no `default`. Its value is written nowhere |
+
+Scripts write the records with the functions of [build-info/record.sh](build-info/record.sh) (plain `sh` and `jq`), and [build-info/check.sh](build-info/check.sh) checks a record against the rules above, including that the recorded patches are the patch files in the repository; see [build-info/README.md](build-info/README.md). A component's `name`, `version` and `patches` are named as in [CycloneDX](https://cyclonedx.org/) (which has the commit under `pedigree.commits`), so that an SBOM can be made from `build.json` when something needs one.
 
 ## Using the images
 

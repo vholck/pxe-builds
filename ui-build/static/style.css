@@ -60,6 +60,11 @@ table.events td.src { color: var(--muted); font-size: .85em; }
 table.events tr.src-matchbox td:last-child { color: var(--ok); }
 table.events tr.src-status td:last-child { color: var(--ok); font-weight: 600; }
 .info pre { margin-top: .1em; white-space: pre-wrap; overflow-wrap: anywhere; }
+details.image h3 { margin-top: .9em; }
+details.image td details summary { color: var(--link); }
+ol.plain, ul.plain { margin: .2em 0; padding-left: 1.6em; }
+ul.plain { list-style: none; padding-left: 0; }
+td.changed code { font-weight: 600; border-bottom: 2px solid var(--warn); }
 footer { color: var(--muted); font-size: .85em; padding: 1em 16px 2em; border-top: 1px solid var(--line); margin-top: 2em; }
 
 /* phones: each table row becomes a block, each cell labelled */

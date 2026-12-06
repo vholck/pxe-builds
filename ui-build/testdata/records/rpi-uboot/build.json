@@ -1,0 +1,74 @@
+{
+  "format": 1,
+  "image": "rpi-uboot",
+  "built_by": {
+    "repository": "https://github.com/example/pxe-builds",
+    "commit": "1111111111111111111111111111111111111111",
+    "run": "https://github.com/example/pxe-builds/actions/runs/1"
+  },
+  "components": [
+    {
+      "name": "U-Boot",
+      "for": ["rpi3", "rpi4"],
+      "source": "https://github.com/u-boot/u-boot",
+      "version": "v2026.10",
+      "commit": "2222222222222222222222222222222222222222",
+      "built": "2026-12-03T08:02:01Z",
+      "patches": [
+        "0001-first-example.patch",
+        "0002-second-example.patch"
+      ],
+      "options": [
+        { "name": "CONFIG_EXAMPLE_OPTION", "value": "y" }
+      ]
+    },
+    {
+      "name": "U-Boot",
+      "for": ["rpi5"],
+      "source": "https://github.com/u-boot/u-boot",
+      "version": "v2026.10",
+      "commit": "2222222222222222222222222222222222222222",
+      "built": "2026-12-03T08:02:48Z",
+      "patches": [
+        "0001-first-example.patch",
+        "0002-second-example.patch",
+        "rpi5/0001-pi5-example.patch"
+      ],
+      "options": []
+    },
+    {
+      "name": "Trusted Firmware-A",
+      "for": ["rpi4"],
+      "source": "https://github.com/ARM-software/arm-trusted-firmware",
+      "version": "v2.16.0",
+      "commit": "87cc230066271910096e025cf07376dba6c361d8",
+      "patches": [
+        "0001-tfa-example.patch"
+      ],
+      "options": [
+        { "name": "RPI3_RUNTIME_UART", "value": "-1" }
+      ]
+    },
+    {
+      "name": "Raspberry Pi firmware",
+      "for": ["rpi3", "rpi4", "rpi5"],
+      "source": "https://github.com/raspberrypi/firmware",
+      "commit": "d131b57900035c0562af1898c00a1bf59d3b9d1e",
+      "patches": [],
+      "options": []
+    },
+    {
+      "name": "Device trees",
+      "for": ["rpi3", "rpi4", "rpi5"],
+      "source": "https://git.example.org/devicetree.git",
+      "version": "v7.3-dts",
+      "commit": "44ab80381f4714c7e073a85fe9796f1cff8801c0",
+      "patches": [],
+      "options": []
+    }
+  ],
+  "settings": [
+    { "name": "UBOOT_RPI4_ARMSTUB", "value": "tfa", "default": "tfa" },
+    { "name": "CONSOLE_MAIN", "value": "hdmi", "default": "serial" }
+  ]
+}

@@ -1,3 +1,11 @@
+{{define "settingrows"}}{{range .}}<tr>
+ <td data-label="Setting"><code>{{.Name}}</code></td>
+ {{if .Secret}}<td data-label="Value">{{if .IsSet}}set{{else}}not set{{end}} <span class="sub">(a secret: its value is not recorded)</span></td>
+ <td data-label="Default">–</td>
+ {{else}}<td data-label="Value"{{if .Changed}} class="changed"{{end}}>{{with deref .Value}}<code>{{.}}</code>{{else}}<span class="sub">empty</span>{{end}}</td>
+ <td data-label="Default">{{with deref .Default}}<code>{{.}}</code>{{else}}<span class="sub">empty</span>{{end}}</td>{{end}}
+ <td data-label="Effect">{{.Effect}}</td>
+</tr>{{end}}{{end}}
 {{define "content"}}{{$d := .Data}}
 <h1>Deployed</h1>
 <h2>Services</h2>
@@ -19,20 +27,50 @@
 <p class="sub">Every other Pi boots the shared U-Boot files. Which Pis get UEFI is set where the deployment is configured (the rpi-uefi image's serial lists), not here.</p>
 {{else}}<p>None: every Pi boots the shared U-Boot files.</p>{{end}}
 
-<h2>Images in the TFTP root</h2>
+<h2>Images</h2>
+<p class="sub">What each image recorded about itself in <code>build-info/&lt;image&gt;/</code> of its data directory: what it was built from (<code>build.json</code>) and the settings its container last started with (<code>settings.json</code>). An image without these records is shown by the files it wrote.</p>
 {{if eq $d.TFTP "missing"}}<p class="note">The TFTP root is not mounted at /tftp.</p>{{end}}
 {{range $d.Images}}
-<details class="image" open><summary><b>{{.Image}}</b> <span class="sub">{{.Published}} files published</span></summary>
-{{range .Files}}<div class="info"><div class="sub">{{.Name}}</div><pre>{{.Content}}</pre></div>{{end}}
+<details class="image" open><summary><b>{{.Image}}</b> <span class="sub"><code>{{.Where}}/build-info/{{.Image}}/</code>{{if .Published}} · {{.Published}} files published{{end}}</span></summary>
+{{range .Notes}}<p class="note">{{.}}</p>{{end}}
+{{with .Build}}{{$by := .BuiltBy}}
+<p>Built from {{with weburl $by.Repository}}<a href="{{.}}">{{.}}</a>{{else}}repository <code>{{$by.Repository}}</code>{{end}},
+ commit {{with commiturl $by.Repository $by.Commit}}<a href="{{.}}"><code title="{{$by.Commit}}">{{commit12 $by.Commit}}</code></a>{{else}}<code title="{{$by.Commit}}">{{commit12 $by.Commit}}</code>{{end}},
+ {{with weburl $by.Run}}<a href="{{.}}">build run</a>{{else}}build run: {{$by.Run}}{{end}}.</p>
+{{if .Components}}<table class="list">
+<thead><tr><th>Component</th><th>For</th><th>Version</th><th>Commit</th><th>Built</th><th>Patches</th><th>Build options</th></tr></thead>
+<tbody>{{range .Components}}{{$c := .}}<tr>
+ <td data-label="Component">{{with weburl .Source}}<a href="{{.}}">{{$c.Name}}</a>{{else}}{{.Name}}{{end}}</td>
+ <td data-label="For">{{if .For}}{{models .For}}{{else}}–{{end}}</td>
+ <td data-label="Version">{{if .Version}}{{.Version}}{{else}}–{{end}}</td>
+ <td data-label="Commit">{{if .Commit}}{{with commiturl .Source .Commit}}<a href="{{.}}"><code title="{{$c.Commit}}">{{commit12 $c.Commit}}</code></a>{{else}}<code title="{{.Commit}}">{{commit12 .Commit}}</code>{{end}}{{else}}–{{end}}</td>
+ <td data-label="Built">{{if .Built.IsZero}}–{{else}}{{ts .Built}} <span class="sub">{{age .Built}}</span>{{end}}</td>
+ <td data-label="Patches">{{if .Patches}}<details><summary>{{len .Patches}}</summary><ol class="plain">{{range .Patches}}<li><code>{{.}}</code></li>{{end}}</ol></details>{{else}}none{{end}}</td>
+ <td data-label="Options">{{if .Options}}<details><summary>{{len .Options}}</summary><ul class="plain">{{range .Options}}<li><code>{{.Name}}={{.Value}}</code></li>{{end}}</ul></details>{{else}}none{{end}}</td>
+</tr>{{end}}</tbody></table>
+{{else}}<p class="sub">No components of its own.</p>{{end}}
+{{if .Settings}}<h3>Build settings</h3>
+<table class="list">
+<thead><tr><th>Setting</th><th>Value</th><th>Image's default</th><th>Effect</th></tr></thead>
+<tbody>{{template "settingrows" .Settings}}</tbody></table>{{end}}
+{{end}}
+{{with .Run}}<h3>Settings at the last start <span class="sub">{{ts .Started}} {{age .Started}}</span></h3>
+{{if .Settings}}<table class="list">
+<thead><tr><th>Setting</th><th>Value</th><th>Image's default</th><th>Effect</th></tr></thead>
+<tbody>{{template "settingrows" .Settings}}</tbody></table>
+{{else}}<p class="sub">It has no settings.</p>{{end}}
+{{end}}
+{{if .Files}}{{if or .Build .Run}}<h3>Other files</h3>{{end}}
+{{range .Files}}<div class="info"><div class="sub">{{.Name}}</div><pre>{{.Content}}</pre></div>{{end}}{{end}}
 </details>
-{{else}}<p>No <code>build-info/</code> in the TFTP root.</p>{{end}}
+{{else}}<p>No <code>build-info/</code> in the mounted data directories.</p>{{end}}
 
 <h2>Settings of these pages</h2>
 <table class="list">
 <thead><tr><th>Variable</th><th>Set to</th><th>In effect</th></tr></thead>
 <tbody>{{range $d.Settings}}<tr><td data-label="Variable"><code>{{.Name}}</code></td><td data-label="Set to">{{if .Set}}<code>{{.Value}}</code>{{else}}<span class="sub">not set</span>{{end}}</td><td data-label="In effect">{{.Effect}}</td></tr>{{end}}</tbody>
 </table>
-<p class="sub">Only the variables of this ui service. It does not see the settings of the other services (dnsmasq, the stage images, nfs, iscsi); what those record about themselves is under "Images in the TFTP root" and "Services".</p>
+<p class="sub">Only the variables of this ui service. The settings of the other services are under "Images", for each image that records them (<code>settings.json</code>).</p>
 
 <h2>Logs this ui reads</h2>
 <table class="list">

@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "image": "rpi-uboot",
+  "started": "2026-12-05T21:02:11Z",
+  "settings": [
+    { "name": "PUID", "value": "500", "default": "1000" },
+    { "name": "PGID", "value": "500", "default": "1000" }
+  ]
+}

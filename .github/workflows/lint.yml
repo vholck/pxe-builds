@@ -21,6 +21,10 @@ jobs:
         run: |
           git ls-files '*.sh' | xargs shellcheck --severity=warning
 
+      - name: Build and settings records (helper, checker, fixtures)
+        run: |
+          sh build-info/test.sh
+
       - name: Workflows (actionlint)
         run: |
           bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)

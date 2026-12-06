@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "image": "smb",
+  "started": "2026-12-05T21:02:11Z",
+  "settings": [
+    { "name": "SMB_USER", "value": "install", "default": "install" },
+    { "name": "SMB_PASSWORD", "secret": true, "set": true },
+    { "name": "SMB_ADMIN_PASSWORD", "secret": true, "set": false }
+  ]
+}

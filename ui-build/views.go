@@ -669,7 +669,7 @@ func ageText(t, now time.Time) string {
 func (a *App) deployedView() DeployedView {
 	p := a.cfg.Paths
 	now := a.now()
-	v := DeployedView{Settings: a.settings(), Images: buildInfo(p.TFTP), TFTP: dirState(p.TFTP)}
+	v := DeployedView{Settings: a.settings(), Images: buildInfo(p.TFTP, p.Matchbox, p.NFS, p.ISCSI, p.Log, p.Data), TFTP: dirState(p.TFTP)}
 	mbHow := "MATCHBOX_ENABLED=" + map[string]string{"on": "1", "off": "0", "auto": " not set: ipxe/matchbox.ipxe in the TFTP root"}[a.cfg.Matchbox]
 	mbState := "off"
 	if a.matchboxOn() {

@@ -117,6 +117,10 @@ func (a *App) templates() map[string]*template.Template {
 			return n
 		},
 		"textcolour": textColour,
+		"weburl":     webURL,
+		"commiturl":  commitURL,
+		"commit12":   shortCommit,
+		"models":     modelNames,
 		"stagename":  func(i int) string { return stageNames[i] },
 		"deref": func(s *string) string {
 			if s == nil {

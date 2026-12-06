@@ -1,0 +1,100 @@
+# build-info
+
+The tools for the records every image writes about itself, `build-info/<image>/build.json` and `build-info/<image>/settings.json`. The format is in the [README of the repository](../README.md#build-and-settings-records).
+
+| File | What it is |
+|---|---|
+| [record.sh](record.sh) | Functions for a build or start script to write the two records. Plain `sh` (also busybox), needs `jq` |
+| [check.sh](check.sh) | Checks records against the format. Needs `jq` |
+| [test.sh](test.sh) | Tests of both; CI runs it ([lint.yml](../.github/workflows/lint.yml)) |
+
+## Writing a record
+
+An image's Dockerfile takes `record.sh` from this directory as a named build context (`docker build --build-context build-info=build-info ...`, `COPY --from=build-info record.sh /record.sh`) and installs `jq`.
+
+In the build script:
+
+```sh
+. /record.sh
+record_begin rpi-uboot
+record_component "U-Boot" for="rpi3 rpi4" source=https://github.com/u-boot/u-boot \
+    version="$UBOOT_VERSION" commit="$(git -C u-boot rev-parse HEAD)" built="$(record_now)"
+for p in patches/*.patch; do
+    git -C u-boot apply "$PWD/$p"
+    record_patch "${p#patches/}"          # in the loop that applies them
+done
+record_option CONFIG_EXAMPLE y
+record_setting CONSOLE_MAIN "$CONSOLE_MAIN" serial
+record_write_build /out/build-info/rpi-uboot
+```
+
+`record_write_build` takes `built_by` from the environment: `BUILT_BY_REPOSITORY`, `BUILT_BY_COMMIT` and `BUILT_BY_RUN`. In a GitHub workflow:
+
+```yaml
+env:
+  BUILT_BY_REPOSITORY: ${{ github.server_url }}/${{ github.repository }}
+  BUILT_BY_COMMIT: ${{ github.sha }}
+  BUILT_BY_RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+```
+
+Without them the record says `"unknown"` and `"by hand"`.
+
+In the script that runs when the container starts, after its own defaults and checks:
+
+```sh
+. /record.sh
+record_begin rpi-uefi
+record_setting RPI4_UEFI_SERIALS "$RPI4_UEFI_SERIALS" "" "$count Pi 4 boot UEFI"
+record_setting PUID "$PUID" 1000
+record_secret SMB_PASSWORD "${SMB_PASSWORD:-}"     # records only whether it is set
+record_write_settings /tftp/build-info/rpi-uefi
+```
+
+| Function | Does |
+|---|---|
+| `record_begin IMAGE` | starts the records of an image |
+| `record_component NAME [for="MODEL ..."] [source=URL] [version=V] [commit=C] [built=TIME]` | adds a component without patches and options; an empty value leaves the field out |
+| `record_patch FILE...` | adds patches to the component added last, in this order |
+| `record_option NAME VALUE` | adds a build option to the component added last |
+| `record_setting NAME VALUE DEFAULT [EFFECT]` | adds a setting |
+| `record_secret NAME VALUE` | adds a secret: only whether `VALUE` is empty is recorded |
+| `record_write_build DIR` | writes `DIR/build.json` |
+| `record_write_settings DIR` | writes `DIR/settings.json` with the time now as `started` |
+| `record_now` | prints the time now in the records' form |
+
+Every function returns non-zero when it fails, so a script under `set -e` stops instead of writing half a record. A file is written under another name and renamed, so a reader never sees half of one.
+
+A program that has no shell tools to spare (an unchanged upstream image) can write its one-component record with `printf`:
+
+```sh
+printf '{"format":1,"image":"dnsmasq","built_by":{"repository":"unknown","commit":"unknown","run":"by hand"},"components":[{"name":"dnsmasq","version":"%s","patches":[],"options":[]}]}\n' \
+    "$(dnsmasq --version | sed -n '1s/.*version \([^ ]*\).*/\1/p')" > /log/build-info/dnsmasq/build.json
+```
+
+## Checking a record
+
+```sh
+sh build-info/check.sh out/tftp/build-info/rpi-uboot/build.json out/tftp/build-info/rpi-uboot/settings.json
+```
+
+It prints one line per fault and ends with status 1 when a record does not fit. A file named `settings.json` is checked as a settings record, every other file as a build record.
+
+`--patches` also compares a component's `patches` with the patch files in the repository, so that a patch that was not applied (or not recorded) fails the build:
+
+```sh
+sh build-info/check.sh \
+    --patches 'U-Boot@rpi4=rpi-uboot-build/patches:.' \
+    --patches 'U-Boot@rpi5=rpi-uboot-build/patches:.,rpi5' \
+    --patches 'Trusted Firmware-A@rpi4=tfa/patches:.' \
+    out/tftp/build-info/rpi-uboot/build.json
+```
+
+`COMPONENT[@MODEL]=ROOT:SUB[,SUB...]`: `ROOT` is a patches directory, each `SUB` a directory below it (`.` for `ROOT` itself). A patch is named by its path below `ROOT`. With `@MODEL` the component whose `for` lists the model is taken.
+
+## Tests
+
+```sh
+sh build-info/test.sh
+```
+
+The good records it checks are [ui-build/testdata/records/](../ui-build/testdata/records/), the fixtures of the ui's own tests: what the checker accepts and what the ui reads are the same files.

@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 )
@@ -220,55 +219,6 @@ func serialDirs(tftp string) []SerialDir {
 		}
 		out = append(out, s)
 	}
-	return out
-}
-
-// ImageInfo: build-info/<image>/ of a stage image in the TFTP root.
-type ImageInfo struct {
-	Image     string     `json:"image"`
-	Files     []InfoFile `json:"files"`
-	Published int        `json:"published_files"`
-}
-
-type InfoFile struct {
-	Name    string `json:"name"`
-	Content string `json:"content"`
-}
-
-func buildInfo(tftp string) []ImageInfo {
-	root := filepath.Join(tftp, "build-info")
-	ents, err := os.ReadDir(root)
-	if err != nil {
-		return nil
-	}
-	var out []ImageInfo
-	for _, e := range ents {
-		if !e.IsDir() {
-			continue
-		}
-		im := ImageInfo{Image: e.Name()}
-		files, _ := os.ReadDir(filepath.Join(root, e.Name()))
-		for _, f := range files {
-			if f.IsDir() {
-				continue
-			}
-			b, err := readSmall(filepath.Join(root, e.Name(), f.Name()))
-			if err != nil {
-				continue
-			}
-			if f.Name() == "published-files" {
-				im.Published = strings.Count(string(b), "\n")
-				continue
-			}
-			// headers and long lists are of little use on the page
-			if strings.HasSuffix(f.Name(), ".h") || f.Name() == "files.sha256" || f.Name() == "autoexec.ipxe.embedded" || len(b) > 4096 {
-				continue
-			}
-			im.Files = append(im.Files, InfoFile{Name: f.Name(), Content: strings.TrimRight(string(b), "\n")})
-		}
-		out = append(out, im)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Image < out[j].Image })
 	return out
 }
 

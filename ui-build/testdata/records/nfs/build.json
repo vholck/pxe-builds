@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "image": "nfs",
+  "built_by": {
+    "repository": "unknown",
+    "commit": "unknown",
+    "run": "by hand"
+  },
+  "components": [
+    { "name": "NFS-Ganesha", "version": "6.5-2", "patches": [], "options": [] }
+  ]
+}
