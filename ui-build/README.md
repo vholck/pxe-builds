@@ -206,6 +206,8 @@ A TFTP request names the client's IP address but not its MAC; a ProxyDHCP answer
 4. a Raspberry Pi's `<serial>/` folder, once that serial is known for a MAC (from the `serial` label the Pi sent to Matchbox, or an earlier join);
 5. when none of these is known: exactly one MAC got a ProxyDHCP answer from 60 s before to 5 s after the request. With two or more the request is not given to anyone.
 
+The neighbour table says which machine has an address, not that the machine asked to boot. A binding known from it alone therefore starts no boot: it joins a request to a machine that is in a boot (it asked ProxyDHCP, or named itself in a path as in 3), and otherwise the request counts as not joined. So a host that only reads files from the TFTP server (monitoring, a test) is not listed as a booting machine.
+
 A request that cannot be joined is tried again for 2 minutes of log time and then listed under its address ("Addresses without a known MAC"). Addresses change hands: each binding keeps the time it was valid, so an address reused by another machine later is joined to the right one.
 
 ### Boots and stages

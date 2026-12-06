@@ -371,20 +371,65 @@ func TestJoinByNeighbourTable(t *testing.T) {
 	d := newDeployment(t)
 	d.write(t, "proc/net/arp", "IP address       HW type     Flags       HW address            Mask     Device\n"+
 		"192.0.2.60       0x1         0x2         52:54:00:00:00:20     *        eth0\n"+
-		"192.0.2.61       0x1         0x0         00:00:00:00:00:00     *        eth0\n")
+		"192.0.2.61       0x1         0x0         00:00:00:00:00:00     *        eth0\n"+
+		"192.0.2.62       0x1         0x2         52:54:00:00:00:22     *        eth0\n")
 	now := mustTime("2026-12-03T21:00:00Z")
 	a := d.app(t, now)
 	p := newPoller(a)
 	p.once(true)
-	// a TFTP request after the table was read, without any DHCP line
-	d.write(t, "log/dnsmasq.log", fileLog("Dec  3 21:00:05 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to 192.0.2.60",
-		"Dec  3 21:00:05 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to 192.0.2.61"))
+	// after the table was read: a machine asks ProxyDHCP (the line has no
+	// address) and fetches a file; two other addresses fetch files and never
+	// asked DHCP
+	d.write(t, "log/dnsmasq.log", fileLog(
+		"Dec  3 21:00:04 dnsmasq-dhcp[1]: 1 vendor class: PXEClient:Arch:00007:UNDI:003001",
+		"Dec  3 21:00:04 dnsmasq-dhcp[1]: 1 PXE(eth0) 52:54:00:00:00:20 proxy",
+		"Dec  3 21:00:05 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to 192.0.2.60",
+		"Dec  3 21:02:00 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to 192.0.2.61",
+		"Dec  3 21:02:00 dnsmasq-tftp[1]: sent @ipxe/ipxe.kpxe to 192.0.2.62",
+		"Dec  3 21:02:00 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to 192.0.2.62"))
 	p.once(true)
 	if m := a.eng.Machines["52:54:00:00:00:20"]; m == nil || len(m.Boots) != 1 || m.Boots[0].Stage != StBoot {
 		t.Fatalf("not joined by the neighbour table: %+v", m)
 	}
 	if a.eng.Unknown["192.0.2.61"] == nil {
 		t.Errorf("incomplete neighbour entry was used")
+	}
+	// a host that only reads files (monitoring, a test) is not a booting
+	// machine, although the neighbour table knows its MAC
+	if m := a.eng.Machines["52:54:00:00:00:22"]; m != nil {
+		t.Errorf("TFTP requests alone made a machine: %+v, boots %d", m, len(m.Boots))
+	}
+	if u := a.eng.Unknown["192.0.2.62"]; u == nil || u.Requests != 2 {
+		t.Errorf("requests of the reading host not listed by address: %+v", a.eng.Unknown)
+	}
+	for _, r := range a.machinesView().Machines {
+		if r.MAC == "52:54:00:00:00:22" {
+			t.Errorf("the reading host has a row on the Machines page")
+		}
+	}
+}
+
+// The request for boot.ipxe comes milliseconds before the one that names the
+// MAC (ipxe/hosts/<mac>.ipxe): with the address known from the neighbour
+// table only and no DHCP line (the network's own DHCP server pointed the
+// machine here), both still make one boot of that machine.
+func TestNeighbourTableAndNamingPath(t *testing.T) {
+	d := newDeployment(t)
+	d.write(t, "proc/net/arp", "IP address       HW type     Flags       HW address            Mask     Device\n"+
+		"192.0.2.63       0x1         0x2         52:54:00:00:00:23     *        eth0\n")
+	a := d.app(t, mustTime("2026-12-03T21:00:00Z"))
+	p := newPoller(a)
+	p.once(true)
+	d.write(t, "log/dnsmasq.log", fileLog(
+		"Dec  3 21:00:05 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to 192.0.2.63",
+		"Dec  3 21:00:05 dnsmasq-tftp[1]: file @ipxe/hosts/52-54-00-00-00-23.ipxe not found for 192.0.2.63"))
+	p.once(true)
+	m := a.eng.Machines["52:54:00:00:00:23"]
+	if m == nil || len(m.Boots) != 1 || m.Boots[0].Stage < StBoot || len(m.Boots[0].Events) != 2 {
+		t.Fatalf("boot.ipxe and the host script request are not one boot: %+v", m)
+	}
+	if len(a.eng.Unknown) != 0 {
+		t.Errorf("listed by address: %+v", a.eng.Unknown)
 	}
 }
 

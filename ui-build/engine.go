@@ -23,6 +23,9 @@ import (
 // before to 5 s after the request (with two or more the request stays
 // unjoined and is listed under its address). A TFTP request that cannot be
 // joined is retried for 2 minutes of log time, then listed by address.
+// A binding from the neighbour table alone starts no boot: it joins a request
+// to a machine that is in a boot (it asked DHCP, or named itself), otherwise
+// the request is listed by address like an unjoined one.
 //
 // Boots: the events of one MAC, in time order, grouped as described in
 // README.md ("Boots and stages"): a new boot starts after 15 minutes without
@@ -170,6 +173,11 @@ func (e *Engine) bind(ip, mac string, t time.Time, src string) {
 			continue
 		}
 		if b.MAC == mac {
+			if b.Src == srcNeighbour && src != srcNeighbour {
+				// the machine itself confirmed what the table said
+				b.Src = src
+				e.dirtyH = true
+			}
 			if t.Sub(b.Last) > time.Minute || t.Before(b.From) {
 				e.dirtyH = true
 			}
@@ -195,8 +203,12 @@ func (e *Engine) bind(ip, mac string, t time.Time, src string) {
 	e.dirtyH = true
 }
 
-// lookup returns the MAC that used ip at t.
-func (e *Engine) lookup(ip string, t time.Time) string {
+// srcNeighbour: a binding read from the neighbour table. It says which
+// machine has an address, not that the machine asked this server to boot.
+const srcNeighbour = "neighbour table"
+
+// lookup returns the MAC that used ip at t, and where that is known from.
+func (e *Engine) lookup(ip string, t time.Time) (mac, src string) {
 	best := -1
 	for i, b := range e.Bindings {
 		if b.IP != ip || b.From.After(t.Add(bindAhead)) || t.After(b.Last.Add(bindValid)) {
@@ -207,9 +219,19 @@ func (e *Engine) lookup(ip string, t time.Time) string {
 		}
 	}
 	if best < 0 {
-		return ""
+		return "", ""
 	}
-	return e.Bindings[best].MAC
+	return e.Bindings[best].MAC, e.Bindings[best].Src
+}
+
+// booting: the machine has a boot that an event at t would belong to.
+func (e *Engine) booting(mac string, t time.Time) bool {
+	m := e.Machines[mac]
+	if m == nil || len(m.Boots) == 0 {
+		return false
+	}
+	last := m.Boots[len(m.Boots)-1]
+	return !t.After(last.End.Add(bootGap))
 }
 
 // ipOf returns the latest IP bound to mac.
@@ -466,7 +488,15 @@ func (e *Engine) addDHCP(d *DHCPEvent) {
 
 func (e *Engine) addTFTP(t *TFTPEvent) bool {
 	in := classifyTFTP(t)
-	mac := e.lookup(t.IP, t.T)
+	mac, src := e.lookup(t.IP, t.T)
+	if src == srcNeighbour && in.hostsMAC == "" && !e.booting(mac, t.T) {
+		// Known only from the neighbour table, and that machine is not in a
+		// boot: a file fetched over TFTP is no boot by itself (a monitoring
+		// or test host that reads the published files was listed as a
+		// booting machine, with the platform of the file it fetched). A
+		// machine that boots asks DHCP first or names itself in a path.
+		mac = ""
+	}
 	if mac == "" && in.serial != "" {
 		if m := e.Serials[in.serial]; m != "" {
 			mac = m
@@ -693,7 +723,7 @@ func (e *Engine) LearnARP(entries []arpEntry, now time.Time) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, a := range entries {
-		e.bind(a.IP, a.MAC, now, "neighbour table")
+		e.bind(a.IP, a.MAC, now, srcNeighbour)
 	}
 }
 
