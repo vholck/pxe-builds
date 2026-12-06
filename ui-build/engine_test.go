@@ -286,6 +286,44 @@ func TestBootsPerPlatform(t *testing.T) {
 	}
 }
 
+// boot.ipxe twice in one boot: the first round found no Matchbox group and
+// loaded the default, then boot.ipxe was chained again (from the iPXE shell)
+// and Matchbox answered with a profile. The boot was decided by Matchbox.
+func TestDecisionMadeAgain(t *testing.T) {
+	d := newDeployment(t)
+	var seq []string
+	for _, l := range seqPi5 {
+		if strings.Contains(l, " 404 ") {
+			break
+		}
+		seq = append(seq, l)
+	}
+	seq = append(seq,
+		"Dec  3 20:31:00 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to "+ipPi5,
+		"Dec  3 20:31:00 dnsmasq-tftp[1]: file @ipxe/hosts/2c-cf-67-00-00-02.ipxe not found for "+ipPi5,
+		"Dec  3 20:31:00 dnsmasq-tftp[1]: sent @ipxe/matchbox.ipxe to "+ipPi5,
+	)
+	mb := append(append([]string{}, mbPi5...),
+		`time="2026-12-03T20:31:00Z" level=info msg="HTTP GET /ipxe?mac=2c-cf-67-00-00-02&uuid=00d03115-0000-0000-1000-00009abcdef0&serial=100000009ABCDEF0&hostname=&domain=localdomain&arch=arm64"`,
+		`time="2026-12-03T20:31:01Z" level=info msg="HTTP GET /assets/debian/vmlinuz"`,
+	)
+	d.write(t, "log/dnsmasq.log", fileLog(seq...))
+	d.write(t, "log/matchbox.log", strings.Join(mb, "\n")+"\n")
+	d.write(t, "tftp/ipxe/matchbox.ipxe", "#!ipxe\n")
+	a := d.app(t, mustTime("2026-12-03T21:00:00Z"))
+	newPoller(a).once(true)
+	m, b := lastBoot(t, a, macPi5)
+	if len(m.Boots) != 1 {
+		t.Fatalf("%d boots, want 1", len(m.Boots))
+	}
+	if b.Default || b.MBMatch == nil || !*b.MBMatch {
+		t.Errorf("default %v, Matchbox match %v: want the second round's answer", b.Default, b.MBMatch)
+	}
+	if got := b.decidedText(); got != "Matchbox profile" {
+		t.Errorf("decided %q, want %q", got, "Matchbox profile")
+	}
+}
+
 func TestDecisions(t *testing.T) {
 	_, a := fullDeployment(t)
 	v := a.machinesView()

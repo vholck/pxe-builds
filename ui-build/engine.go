@@ -514,6 +514,12 @@ func (e *Engine) addTFTP(t *TFTPEvent) bool {
 	if in.piModel != "" && b.PiModel == "" {
 		b.PiModel = in.piModel
 	}
+	if in.stage == StBoot && (b.Default || b.HostRan || b.MBAsked) {
+		// boot.ipxe again in the same boot (chained by hand from the iPXE
+		// shell, or by a script that came back): the decision is made anew,
+		// and what the earlier round decided no longer says what booted
+		b.Default, b.HostRan, b.MBAsked, b.MBMatch, b.Chained = false, false, false, nil, ""
+	}
 	switch in.decided {
 	case "host script":
 		b.HostRan = true
