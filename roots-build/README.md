@@ -61,7 +61,11 @@ To hear about new builds, watch this repository's releases (GitHub: Watch → Cu
 
 ## Stage image
 
-`ghcr.io/vholck/pxe-builds/roots-stage` (tags: the commit SHA and `latest`), from [Dockerfile.stage](Dockerfile.stage) and [stage.sh](stage.sh): Alpine with curl, zstd and GNU tar. One image for every root; run it once per root as a one-shot service.
+`ghcr.io/vholck/pxe-builds/roots-stage` (tags: the commit SHA and `latest`), from [Dockerfile.stage](Dockerfile.stage) and [stage.sh](stage.sh): Alpine with curl, zstd, GNU tar and jq. One image for every root; run it once per root as a one-shot service. To build it yourself, from the top of the repository:
+
+```sh
+docker build --build-context build-info=build-info -f roots-build/Dockerfile.stage -t local/roots-stage roots-build
+```
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -98,6 +102,22 @@ Example service (Docker Compose):
     volumes:
       - ./nfs:/out
 ```
+
+### Records
+
+The image writes the two [build and settings records](../README.md#build-and-settings-records) into `/out/build-info/roots-stage-<name>/`, next to `ro/`, at every start (also when `ROOT_TAG` is empty), after its checks and before any download. One container runs per root against the same directory, so each root has its own directory, and both files name the image `roots-stage-<name>`.
+
+- `build.json`: written when the image is built, copied there with the root's name filled in. It lists no components: the image ships no source of its own, and the root it stages has its own release assets (`.info`, `.packages`).
+- `settings.json`: the settings this run used, replaced at every start.
+
+| Setting | Default | Note |
+|---|---|---|
+| `ROOT_NAME` | empty | required |
+| `ROOT_TAG` | empty | the effect says what is staged, or that nothing is |
+| `ROOT_ACTIVATE` | `1` | the effect says whether `<name>@current` moves |
+| `ROOT_URL_BASE` | `https://github.com/vholck/pxe-builds/releases/download` | without a trailing `/` |
+| `PUID` | `500` | |
+| `PGID` | `500` | |
 
 ### The `@current` contract
 

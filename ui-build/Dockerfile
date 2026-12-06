@@ -11,12 +11,19 @@ FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine3.24 AS build
 ARG TARGETOS=linux
 ARG TARGETARCH
 ARG VERSION=dev
+# What built the image, for the record the program writes about itself
+# (build-info/ui/build.json in its data directory). Given by the CI workflow.
+ARG BUILT_BY_REPOSITORY=unknown
+ARG BUILT_BY_COMMIT=unknown
+ARG BUILT_BY_RUN="by hand"
 WORKDIR /src
 COPY go.mod ./
 COPY . .
 RUN go vet ./... \
  && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o /out/pxe-ui . \
+    go build -trimpath -ldflags "-s -w -X main.version=$VERSION \
+      -X main.builtRepository=$BUILT_BY_REPOSITORY -X main.builtCommit=$BUILT_BY_COMMIT \
+      -X 'main.builtRun=$BUILT_BY_RUN'" -o /out/pxe-ui . \
  && mkdir -p /out/data
 
 # scratch: the binary is static and needs no shell, CA certificates or time

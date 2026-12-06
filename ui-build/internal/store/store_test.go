@@ -43,3 +43,26 @@ func TestSaveLoad(t *testing.T) {
 		}
 	}
 }
+
+func TestSub(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data")
+	s, err := Open(dir, -1, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub, err := s.Sub("build-info/ui")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sub.Save("build.json", map[string]int{"format": 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "build-info", "ui", "build.json")); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"", "..", "../x", "a/../b", "a//b", ".hidden", "a/.b", "/abs", `a\b`, "c:x"} {
+		if _, err := s.Sub(bad); err == nil {
+			t.Errorf("opened %q", bad)
+		}
+	}
+}

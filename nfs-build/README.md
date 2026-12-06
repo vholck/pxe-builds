@@ -2,7 +2,7 @@
 
 An NFS server for diskless machines: it serves root file systems over NFSv4.2 and NFSv3 from a host directory. It runs [nfs-ganesha](https://github.com/nfs-ganesha/nfs-ganesha), a user-space server, so the host needs no kernel NFS server or module. The image also has `nfs-root`, a tool that makes one root per machine from a shared clean root.
 
-Image: `ghcr.io/vholck/pxe-builds/nfs` (tags: the commit SHA and `latest`). Built by [build-nfs.yml](../.github/workflows/build-nfs.yml); by hand: `docker build -t local/pxe-nfs nfs-build`.
+Image: `ghcr.io/vholck/pxe-builds/nfs` (tags: the commit SHA and `latest`). Built by [build-nfs.yml](../.github/workflows/build-nfs.yml); by hand, from the top of the repository: `docker build --build-context build-info=build-info -t local/pxe-nfs nfs-build`.
 
 ## Exports
 
@@ -187,6 +187,15 @@ The container keeps the output of `nfs-root list --json` in `status.json` at the
 | `clients[].last_seen` | The client's last request (UTC). |
 
 The clients come from Ganesha's DBus interface (`ShowClients`); `clients` is `[]` when the server is not running. Names made by `nfs-root` need no escaping; in a name made by hand, control characters are written as `?`.
+
+## Records
+
+At every start, also while `NFS_ENABLED` is not `1`, the container writes two files into `build-info/nfs/` at the top of the directory mounted at `/srv/nfs` ([format](../README.md#build-and-settings-records)); mode 644, owner `PUID:PGID`. The directory is beside `rw/` and `ro/`, so no client can mount it. A failure to write them is logged and never stops the server.
+
+| File | Holds |
+|---|---|
+| `build.json` | the NFS-Ganesha package version, and the commit and CI run that built the image |
+| `settings.json` | `NFS_ENABLED`, `NFS_CLIENTS`, `LAN_SUBNET` (with which of the two decides who may mount), `NFS_LOG_LEVEL`, `PUID`, `PGID`, each beside the image's default. None is a secret |
 
 ## Versioned clean roots
 

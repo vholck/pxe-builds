@@ -24,6 +24,42 @@ done
 # Temporary files of a status.json write that a stop cut short
 rm -f "$DATA"/.status.json.* 2>/dev/null || true
 
+# build-info/iscsi/ in the data directory: what this image was built from
+# (build.json) and the settings of this start (settings.json), for monitoring
+# and web pages. Also while the service is off. In a subshell and guarded: a
+# failure never stops the service.
+write_records() (
+  # shellcheck source=build-info/record.sh
+  . /record.sh
+  RECORD_OWNER="$PUID:$PGID"
+  record_begin iscsi
+  record_install_build /build-info/build.json "$DATA/build-info/iscsi"
+  if [ "${ISCSI_ENABLED:-0}" = 1 ]; then on="the target runs"; else on="not started"; fi
+  record_setting ISCSI_ENABLED "${ISCSI_ENABLED:-0}" 0 "$on"
+  if [ -n "${ISCSI_CLIENTS:-}" ]; then
+    record_setting ISCSI_CLIENTS "$ISCSI_CLIENTS" "" "these may connect"
+    record_setting LAN_SUBNET "${LAN_SUBNET:-}" "" "not used: ISCSI_CLIENTS is set"
+  elif [ -n "${LAN_SUBNET:-}" ]; then
+    record_setting ISCSI_CLIENTS "" "" "not set: the LAN subnet may connect"
+    record_setting LAN_SUBNET "$LAN_SUBNET" "" "these may connect"
+  else
+    record_setting ISCSI_CLIENTS "" "" "not set, nor LAN_SUBNET: the target cannot start"
+    record_setting LAN_SUBNET "" "" "not set, nor ISCSI_CLIENTS: the target cannot start"
+  fi
+  # Target names use it in lower case (iscsi-disk)
+  iqn=${ISCSI_IQN:-iqn.2026-11.pxe.stack}
+  lower=$(printf '%s' "$iqn" | tr '[:upper:]' '[:lower:]')
+  if [ "$lower" = "$iqn" ]; then
+    record_setting ISCSI_IQN "$iqn" iqn.2026-11.pxe.stack
+  else
+    record_setting ISCSI_IQN "$iqn" iqn.2026-11.pxe.stack "targets are named $lower:<disk>"
+  fi
+  record_setting PUID "$PUID" 500
+  record_setting PGID "$PGID" 500
+  record_write_settings "$DATA/build-info/iscsi"
+)
+write_records || echo "[iscsi] could not write the records in $DATA/build-info/iscsi" >&2
+
 # status.json (iscsi-disk list --json) in the data directory, for monitoring
 # and web pages. In the background and guarded: it never holds up or stops
 # the service. A refresh still running is not started twice.

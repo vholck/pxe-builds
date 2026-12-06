@@ -5,7 +5,7 @@
 #   PROXMOX_MODE=answer  serves answer files to the automated installer,
 #                        picked by MAC address (answer.py)
 # Built by .github/workflows/build-proxmox.yml; by hand:
-#   docker build -t local/pxe-proxmox proxmox-build
+#   docker build --build-context build-info=build-info -t local/pxe-proxmox proxmox-build
 FROM debian:trixie-slim
 
 # Proxmox's archive key for trixie, checked against the sha256 Proxmox
@@ -14,7 +14,9 @@ ARG PROXMOX_KEY_URL=https://enterprise.proxmox.com/debian/proxmox-archive-keyrin
 ARG PROXMOX_KEY_SHA256=136673be77aba35dcce385b28737689ad64fd785a797e57897589aed08db6e45
 
 # proxmox-auto-install-assistant: prepare-iso; xorriso is only a Recommends of
-# it but is what prepare-iso runs. python3 for the answer server.
+# it but is what prepare-iso runs. python3 for the answer server. jq for the
+# image's records (build-info/proxmox-stage/ and build-info/proxmox-answer/,
+# README "Records").
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       ca-certificates curl \
@@ -25,10 +27,30 @@ RUN apt-get update \
       > /etc/apt/sources.list.d/pve.sources \
  && apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      proxmox-auto-install-assistant xorriso python3 \
+      proxmox-auto-install-assistant xorriso python3 jq \
  && rm -rf /var/lib/apt/lists/* \
  && proxmox-auto-install-assistant --version \
  && dpkg-query -W -f='${Package} ${Version}\n' proxmox-auto-install-assistant xorriso python3 > /proxmox.version
+
+# What the image was built from, once per mode: the two modes run as two
+# containers that write to different directories, and a record's "image"
+# names its directory. stage.sh and start.sh copy them out. The three
+# arguments come from the CI workflow.
+ARG BUILT_BY_REPOSITORY=unknown
+ARG BUILT_BY_COMMIT=unknown
+ARG BUILT_BY_RUN="by hand"
+COPY --from=build-info record.sh /record.sh
+RUN . /record.sh \
+ && record_begin proxmox-stage \
+ && record_component "proxmox-auto-install-assistant" source='https://git.proxmox.com/?p=pve-installer.git' \
+      version="$(dpkg-query -W -f='${Version}' proxmox-auto-install-assistant)" \
+ && record_component "xorriso" source=https://www.gnu.org/software/xorriso/ \
+      version="$(dpkg-query -W -f='${Version}' xorriso)" \
+ && record_write_build /build-info/proxmox-stage \
+ && record_begin proxmox-answer \
+ && record_component "python3" source=https://github.com/python/cpython \
+      version="$(dpkg-query -W -f='${Version}' python3)" \
+ && record_write_build /build-info/proxmox-answer
 
 COPY start.sh stage.sh answer.py /
 

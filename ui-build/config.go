@@ -16,13 +16,15 @@ type Paths struct {
 	Matchbox string // Matchbox data directory (groups/, profiles/)
 	NFS      string // data directory of the nfs service (status.json)
 	ISCSI    string // data directory of the iscsi service (status.json)
+	SMB      string // data directory of the smb service (only build-info/ is read)
+	Proxmox  string // data directory of the proxmox answer service (only build-info/ is read)
 	Log      string // dnsmasq.log(.1), matchbox.log(.1)
 	Data     string // the ui's own data (read-write)
 	Proc     string // /proc (net/arp, net/dev)
 }
 
 func defaultPaths() Paths {
-	return Paths{TFTP: "/tftp", Matchbox: "/matchbox", NFS: "/nfs", ISCSI: "/iscsi",
+	return Paths{TFTP: "/tftp", Matchbox: "/matchbox", NFS: "/nfs", ISCSI: "/iscsi", SMB: "/smb", Proxmox: "/proxmox",
 		Log: "/log", Data: "/data", Proc: "/proc"}
 }
 

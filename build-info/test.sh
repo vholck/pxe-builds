@@ -51,8 +51,11 @@ bad $b 'del(.components[3].commit)' 'neither "version" nor "commit"'
 bad $b '.components[0].built = "yesterday"' '"built" is not a time'
 bad $b '.components[0].for = []' '"for" is a list'
 bad $b '.components[0].for = "rpi3"' '"for" is a list'
-bad $b '.components[1].for = ["rpi4", "rpi5"]' 'U-Boot for rpi4 is listed 2 times'
+bad $b '.components[1].for = ["rpi4", "rpi5"]' 'U-Boot v2026.10 for rpi4 is listed 2 times'
 bad $b '.components[2].options[0] = {"name": "X"}' 'no "value"'
+# two versions of one source side by side are allowed
+jq '.components[1].version = "v2026.07" | .components[1].for = ["rpi4", "rpi5"]' "$good/$b" >"$tmp/build.json"
+sh "$here/check.sh" "$tmp/build.json" >"$tmp/out" 2>&1 || { cat "$tmp/out" >&2; fail "two versions of one component were refused"; }
 bad $b '.components[0] = "U-Boot"' 'not an object'
 bad $b 'del(.settings[0].default)' 'UBOOT_RPI4_ARMSTUB: no "default"'
 bad $b '.settings = {}' 'settings: not a list'
@@ -153,6 +156,30 @@ sh "$here/check.sh" "$tmp/hand/build.json" >"$tmp/out" 2>&1 || { cat "$tmp/out" 
 (RECORD_IMAGE=''; record_setting A b c) 2>/dev/null && fail "record.sh: record_setting before record_begin succeeded"
 (record_begin x && record_patch a.patch) 2>/dev/null && fail "record.sh: record_patch without a component succeeded"
 (record_begin x && record_component N colour=blue) 2>/dev/null && fail "record.sh: an unknown argument was accepted"
+
+# a service copies the build.json it carries to its data directory at start
+(
+    set -e
+    record_begin byhand
+    record_install_build "$tmp/hand/build.json" "$tmp/data/build-info/byhand"
+    record_setting ENABLED 1 0 "the server runs"
+    record_write_settings "$tmp/data/build-info/byhand"
+) || fail "record.sh: record_install_build failed"
+cmp -s "$tmp/hand/build.json" "$tmp/data/build-info/byhand/build.json" || fail "record.sh: the installed build.json differs from the one built"
+[ "$(stat -c %a "$tmp/data/build-info/byhand/settings.json" 2>/dev/null)" = 644 ] || fail "record.sh: settings.json is not mode 644"
+(record_begin x && record_install_build "$tmp/none.json" "$tmp/data/x") 2>/dev/null && fail "record.sh: record_install_build of a missing file succeeded"
+[ ! -e "$tmp/data/x/build.json" ] || fail "record.sh: record_install_build of a missing file wrote one"
+if [ "$(id -u)" = 0 ]; then
+    (
+        set -e
+        RECORD_OWNER=1234:1234
+        record_begin owned
+        record_write_settings "$tmp/owned/build-info/owned"
+    ) || fail "record.sh: RECORD_OWNER: writing failed"
+    for f in "$tmp/owned/build-info" "$tmp/owned/build-info/owned" "$tmp/owned/build-info/owned/settings.json"; do
+        [ "$(stat -c %u:%g "$f")" = 1234:1234 ] || fail "record.sh: RECORD_OWNER: $f belongs to $(stat -c %u:%g "$f")"
+    done
+fi
 
 if [ "$failed" -gt 0 ]; then
     echo "build-info/test.sh: $failed failed" >&2

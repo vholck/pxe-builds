@@ -9,6 +9,7 @@ on:
     branches: [main]
     paths:
       - ui-build/**
+      - build-info/check.sh
       - .github/workflows/build-ui.yml
       # documentation only: no rebuild, no pin, no redeploy
       - '!**.md'
@@ -48,10 +49,14 @@ jobs:
 
       - name: Tests
         run: |
-          set -eu
-          docker run --rm -v "$PWD/ui-build:/src" -w /src "$GO_IMAGE" \
+          # pipefail: without it the step passed when a test failed (tee's status)
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ui-records"
+          docker run --rm -v "$PWD/ui-build:/src" -v "$RUNNER_TEMP/ui-records:/records" -e UI_RECORDS_OUT=/records -w /src "$GO_IMAGE" \
             sh -c 'test -z "$(gofmt -l .)" || { gofmt -l .; echo "gofmt: files above need formatting"; exit 1; }; go vet ./... && go test ./...' \
             | tee -a "$GITHUB_STEP_SUMMARY"
+          # the records the program writes about itself (TestOwnRecords) must fit the format
+          sh build-info/check.sh "$RUNNER_TEMP/ui-records/build.json" "$RUNNER_TEMP/ui-records/settings.json"
 
       - uses: docker/login-action@v4
         with:
@@ -74,7 +79,11 @@ jobs:
           fi
           # shellcheck disable=SC2086  # $tags holds several arguments
           docker buildx build --platform linux/amd64,linux/arm64 \
-            --build-arg VERSION="${SHA:0:12}" $tags --push ui-build
+            --build-arg VERSION="${SHA:0:12}" \
+            --build-arg "BUILT_BY_REPOSITORY=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --build-arg "BUILT_BY_COMMIT=${SHA}" \
+            --build-arg "BUILT_BY_RUN=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            $tags --push ui-build
           docker buildx imagetools inspect "${IMAGE_NAME}:${SHA}" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Pin the image in the stacks repository

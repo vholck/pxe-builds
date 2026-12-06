@@ -27,6 +27,14 @@
 #   BUILT_BY_REPOSITORY  URL of the repository that was built (default "unknown")
 #   BUILT_BY_COMMIT      its commit (default "unknown")
 #   BUILT_BY_RUN         URL of the CI run (default "by hand")
+#
+# An image that is a service writes build.json into itself at build time and
+# copies it to its data directory at start:
+#
+#   record_install_build /build-info/build.json /srv/data/build-info/nfs
+#
+# RECORD_OWNER (uid:gid), when set, becomes the owner of the files written
+# and of a directory that had to be made.
 
 RECORD_FORMAT=1
 RECORD_IMAGE=
@@ -132,10 +140,23 @@ record_secret() {
 # _record_put DIR FILE: stdin becomes DIR/FILE in one step, so that a reader
 # never sees half a file.
 _record_put() {
-    mkdir -p "$1" || return 1
+    if [ ! -d "$1" ]; then
+        mkdir -p "$1" || return 1
+        [ -z "${RECORD_OWNER:-}" ] || chown "$RECORD_OWNER" "$1" "${1%/*}" 2>/dev/null || true
+    fi
     cat > "$1/.$2.tmp" || return 1
     [ -s "$1/.$2.tmp" ] || { rm -f "$1/.$2.tmp"; echo "record: nothing to write to $1/$2" >&2; return 1; }
+    chmod 644 "$1/.$2.tmp" || true
+    [ -z "${RECORD_OWNER:-}" ] || chown "$RECORD_OWNER" "$1/.$2.tmp" 2>/dev/null || true
     mv -f "$1/.$2.tmp" "$1/$2"
+}
+
+# record_install_build FILE DIR: copies a build.json written at build time
+# (FILE, inside the image) to DIR/build.json.
+record_install_build() {
+    [ -n "${1:-}" ] && [ -n "${2:-}" ] || { echo "record_install_build: needs FILE and DIR" >&2; return 1; }
+    [ -s "$1" ] || { echo "record_install_build: no file $1" >&2; return 1; }
+    _record_put "$2" build.json < "$1"
 }
 
 # record_write_build DIR: writes DIR/build.json (components, and the settings

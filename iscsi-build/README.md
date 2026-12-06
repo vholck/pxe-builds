@@ -2,7 +2,7 @@
 
 An iSCSI target for machines that boot from a network disk: one disk file per machine, served over iSCSI from a host directory. It runs [tgt](https://github.com/fujita/tgt), a user-space target, so the host needs no kernel iSCSI target (LIO) or module, and the container is not privileged. The image also has `iscsi-disk`, a tool that makes, copies and deletes the disks.
 
-Image: `ghcr.io/vholck/pxe-builds/iscsi` (tags: the commit SHA and `latest`). Built by [build-iscsi.yml](../.github/workflows/build-iscsi.yml); by hand: `docker build -t local/pxe-iscsi iscsi-build`.
+Image: `ghcr.io/vholck/pxe-builds/iscsi` (tags: the commit SHA and `latest`). Built by [build-iscsi.yml](../.github/workflows/build-iscsi.yml); by hand, from the top of the repository: `docker build --build-context build-info=build-info -t local/pxe-iscsi iscsi-build`.
 
 ## Disks and targets
 
@@ -150,6 +150,20 @@ The container keeps the output of `iscsi-disk list --json` in `status.json` at t
 | `disks[].connected` | The machines logged in to the target: initiator name and address. A machine that was switched off stays here until tgt drops its connection (up to 75 s). |
 
 Names made by `iscsi-disk` need no escaping; in a name made by hand, control characters are written as `?`.
+
+## Records
+
+At every start, also while `ISCSI_ENABLED` is not `1`, the container writes `build-info/iscsi/build.json` (what the image was built from: tgt and its version) and `build-info/iscsi/settings.json` (the settings of this start, each beside the image's default) at the top of the directory mounted at `/srv/iscsi`; mode 644, owner `PUID:PGID`. The format is in [Build and settings records](../README.md#build-and-settings-records). A failure to write them is logged and ignored.
+
+| Setting | Recorded as |
+|---|---|
+| `ISCSI_ENABLED` | value, with whether the target runs |
+| `ISCSI_CLIENTS` | value, with who may connect |
+| `LAN_SUBNET` | value, with whether it is used as the client list |
+| `ISCSI_IQN` | value, with the lower-case target name when it differs |
+| `PUID`, `PGID` | value |
+
+None of them is a secret.
 
 ## Copies that share the base (reflinks)
 

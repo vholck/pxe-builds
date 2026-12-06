@@ -26,6 +26,40 @@ for d in "$DATA" "$DATA/unattend"; do
   if [ "$(stat -c %u "$d")" = 0 ]; then chown "$PUID:$PGID" "$d"; fi
 done
 
+# build-info/smb/ in the data directory: what this image was built from
+# (build.json) and the settings of this start (settings.json), for monitoring
+# and web pages. Also while the service is off. In a subshell and guarded: a
+# failure never stops the service. The data directory is the share, so
+# clients can read these files too; the password is recorded only as set or
+# not set.
+write_records() (
+  # shellcheck source=build-info/record.sh
+  . /record.sh
+  RECORD_OWNER="$PUID:$PGID"
+  record_begin smb
+  record_install_build /build-info/build.json "$DATA/build-info/smb"
+  if [ "${SMB_ENABLED:-0}" = 1 ]; then on="the server runs"; else on="not started"; fi
+  record_setting SMB_ENABLED "${SMB_ENABLED:-0}" 0 "$on"
+  if [ -n "${SMB_CLIENTS:-}" ]; then
+    record_setting SMB_CLIENTS "$SMB_CLIENTS" "" "these may connect"
+    record_setting LAN_SUBNET "${LAN_SUBNET:-}" "" "not used: SMB_CLIENTS is set"
+  elif [ -n "${LAN_SUBNET:-}" ]; then
+    record_setting SMB_CLIENTS "" "" "not set: the LAN subnet may connect"
+    record_setting LAN_SUBNET "$LAN_SUBNET" "" "these may connect"
+  else
+    record_setting SMB_CLIENTS "" "" "not set, nor LAN_SUBNET: the server cannot start"
+    record_setting LAN_SUBNET "" "" "not set, nor SMB_CLIENTS: the server cannot start"
+  fi
+  record_setting SMB_USER "${SMB_USER:-install}" install
+  # Not set: the image's default password is used
+  record_secret SMB_PASSWORD "${SMB_PASSWORD:-}"
+  record_setting SMB_LOG_LEVEL "${SMB_LOG_LEVEL:-1}" 1
+  record_setting PUID "$PUID" 500
+  record_setting PGID "$PGID" 500
+  record_write_settings "$DATA/build-info/smb"
+)
+write_records || echo "[smb] could not write the records in $DATA/build-info/smb" >&2
+
 if [ "${SMB_ENABLED:-0}" != 1 ]; then
   echo "[smb] SMB_ENABLED=${SMB_ENABLED:-0}: not started"
   exec sleep infinity

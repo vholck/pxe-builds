@@ -2,13 +2,25 @@
 # .github/workflows/build-roots.yml: downloads one pinned root from the
 # release assets and unpacks it into the NFS server's ro/ directory
 # (stage.sh, README.md). Built in CI by the same workflow; by hand:
-#   docker build -f roots-build/Dockerfile.stage -t local/roots-stage roots-build
+#   docker build --build-context build-info=build-info \
+#     -f roots-build/Dockerfile.stage -t local/roots-stage roots-build
 FROM alpine:3.24
 
 # GNU tar (busybox tar has no extended attributes, so file capabilities would
-# be lost), zstd, curl
-RUN apk add --no-cache curl zstd tar \
+# be lost), zstd, curl; jq for the image's records (README "Records")
+RUN apk add --no-cache curl zstd tar jq \
  && tar --version | grep -q 'GNU tar'
+
+# What the image was built from (/build-info/build.json; stage.sh copies it,
+# under the name of the root it stages, next to the NFS data). The three
+# arguments come from the CI workflow.
+ARG BUILT_BY_REPOSITORY=unknown
+ARG BUILT_BY_COMMIT=unknown
+ARG BUILT_BY_RUN="by hand"
+COPY --from=build-info record.sh /record.sh
+RUN . /record.sh \
+ && record_begin roots-stage \
+ && record_write_build /build-info
 
 # stage.sh replaces the <name>@current symlink with "mv -T -f <new link>
 # <name>@current". Make sure this mv renames the link itself (atomic, the old

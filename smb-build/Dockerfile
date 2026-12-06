@@ -2,17 +2,30 @@
 # from which Windows Setup, started over the network in Windows PE, reads
 # its files (the contents of a Windows ISO).
 # Built by .github/workflows/build-smb.yml; by hand:
-#   docker build -t local/pxe-smb smb-build
+#   docker build --build-context build-info=build-info -t local/pxe-smb smb-build
 FROM debian:trixie-slim
 
 # samba: smbd only (no nmbd, no winbind, no AD DC); smbpasswd comes with
 # samba-common-bin, a dependency. --no-install-recommends keeps out the
-# printing and AD extras.
+# printing and AD extras. jq for the image's records (build-info/smb/,
+# README "Records").
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      samba \
+      samba jq \
  && rm -rf /var/lib/apt/lists/* /etc/samba/smb.conf \
  && dpkg-query -W -f='${Package} ${Version}\n' samba > /samba.version
+
+# What the image was built from (/build-info/build.json; start.sh copies it
+# to the data directory). The three arguments come from the CI workflow.
+ARG BUILT_BY_REPOSITORY=unknown
+ARG BUILT_BY_COMMIT=unknown
+ARG BUILT_BY_RUN="by hand"
+COPY --from=build-info record.sh /record.sh
+RUN . /record.sh \
+ && record_begin smb \
+ && record_component "Samba" source=https://gitlab.com/samba-team/samba \
+      version="$(dpkg-query -W -f='${Version}' samba)" \
+ && record_write_build /build-info
 
 COPY start.sh /start.sh
 

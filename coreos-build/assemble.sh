@@ -11,8 +11,10 @@
 #    is built only once.
 # 3. Writes <out-dir>/tftp: the fixed files from tftp/ next to this script,
 #    the extra initrds under coreos/initrd/, the newest release in
-#    ipxe/coreos/fedora-coreos-stable.ipxe, and build-info/coreos/.
-# 4. Prints "content=<hash>" of the tree (the image tag; same content, same tag).
+#    ipxe/coreos/fedora-coreos-stable.ipxe, and build-info/coreos/ (build.json
+#    with ../build-info/record.sh, which needs jq).
+# 4. Prints "content=<hash>" of the tree and of the stage image's own files
+#    (the image tag; same content, same tag).
 set -euo pipefail
 
 STORE=${1:?store dir}
@@ -51,16 +53,27 @@ T=$OUT/tftp
 rm -rf "$T"
 mkdir -p "$T/coreos/initrd" "$T/ipxe/coreos" "$T/build-info/coreos"
 cp -r "$HERE/tftp/." "$T/"
+# build-info/coreos/build.json (README.md of the repository, "Build and
+# settings records"): one component per release. No "for", because nothing
+# here is per Pi model (the extra initrd serves every aarch64 machine). built_by comes from BUILT_BY_* in the environment (CI).
+# shellcheck source=build-info/record.sh
+. "$HERE/../build-info/record.sh"
+record_begin coreos
 : > "$T/build-info/coreos/releases"
 for v in "${RELEASES[@]}"; do
   n=fedora-coreos-$v-aarch64
+  record_component "Fedora CoreOS" source=https://fedoraproject.org/coreos/ version="$v"
   if [ -f "$STORE/$n.cpio" ]; then
     cp "$STORE/$n.cpio" "$T/coreos/initrd/"
     echo "$v extra-initrd" >> "$T/build-info/coreos/releases"
+    record_option "extra initrd (aarch64)" "built: coreos/initrd/$n.cpio"
   else
     echo "$v none-needed" >> "$T/build-info/coreos/releases"
+    record_option "extra initrd (aarch64)" "none needed"
   fi
 done
+record_setting KEEP "$KEEP" 6 "the last $KEEP stable releases; $NEWEST boots when no fcos_version is set"
+record_write_build "$T/build-info/coreos"
 
 cat > "$T/ipxe/coreos/fedora-coreos-stable.ipxe" <<EOF
 #!ipxe
@@ -70,8 +83,15 @@ cat > "$T/ipxe/coreos/fedora-coreos-stable.ipxe" <<EOF
 set fcos_version $NEWEST
 EOF
 
-(cd "$T" && find . -type f ! -path ./build-info/coreos/files.sha256 | LC_ALL=C sort | xargs sha256sum) > "$T/build-info/coreos/files.sha256"
-CONTENT=$(sha256sum "$T/build-info/coreos/files.sha256" | cut -c1-16)
+# The tag hashes the published files and the files that make the stage image
+# (a change to stage.sh must ship too). build.json is left out: it names the
+# CI run, which differs every day, and would make a new tag daily for the
+# same content.
+(cd "$T" && find . -type f ! -path ./build-info/coreos/files.sha256 ! -path ./build-info/coreos/build.json \
+  | LC_ALL=C sort | xargs sha256sum) > "$T/build-info/coreos/files.sha256"
+CONTENT=$( { cat "$T/build-info/coreos/files.sha256"
+             (cd "$HERE/.." && sha256sum coreos-build/stage.sh coreos-build/Dockerfile.stage build-info/record.sh); } \
+  | sha256sum | cut -c1-16)
 echo "[assemble] newest: $NEWEST; content $CONTENT"
 echo "content=$CONTENT"
 echo "newest=$NEWEST"

@@ -2,7 +2,7 @@
 
 An SMB file server for installation media: one read-only share from which an installer started over the network reads its files. Made for Windows Setup run from Windows PE (booted with iPXE and wimboot), which cannot install from HTTP. It runs [Samba](https://www.samba.org/) (`smbd` only: no NetBIOS, no Active Directory, no printing).
 
-Image: `ghcr.io/vholck/pxe-builds/smb` (tags: the commit SHA and `latest`). Built by [build-smb.yml](../.github/workflows/build-smb.yml); by hand: `docker build -t local/pxe-smb smb-build`.
+Image: `ghcr.io/vholck/pxe-builds/smb` (tags: the commit SHA and `latest`). Built by [build-smb.yml](../.github/workflows/build-smb.yml); by hand, from the top of the repository: `docker build --build-context build-info=build-info -t local/pxe-smb smb-build`.
 
 ## The share
 
@@ -58,6 +58,22 @@ TCP 445 only (no NetBIOS on 137 to 139). No added capabilities and no `--privile
 | `acl allow execute always = yes` | Files unpacked from an ISO have no execute bits; without this Windows refuses to run `setup.exe` from the share ("Access is denied") |
 | `follow symlinks = no` | Nothing outside the share is served |
 | printing off | Not a print server |
+
+## Records
+
+At every start, also while `SMB_ENABLED` is not `1`, the container writes `build-info/smb/build.json` (what the image was built from: Samba and its version) and `build-info/smb/settings.json` (the settings of this start, each beside the image's default) at the top of the directory mounted at `/srv/smb`; mode 644, owner `PUID:PGID`. The format is in [Build and settings records](../README.md#build-and-settings-records). A failure to write them is logged and ignored.
+
+That directory is the share, so clients see `build-info\smb\` in it too. Nothing in the two files is secret: the password is recorded only as set or not set (not set means the default password is in use).
+
+| Setting | Recorded as |
+|---|---|
+| `SMB_ENABLED` | value, with whether the server runs |
+| `SMB_CLIENTS` | value, with who may connect |
+| `LAN_SUBNET` | value, with whether it is used as the client list |
+| `SMB_USER` | value |
+| `SMB_PASSWORD` | secret: only whether it is set |
+| `SMB_LOG_LEVEL` | value |
+| `PUID`, `PGID` | value |
 
 ## Example: Windows Setup over the network
 

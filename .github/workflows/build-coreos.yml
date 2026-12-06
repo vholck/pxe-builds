@@ -15,6 +15,7 @@ on:
     paths:
       - coreos-build/**
       - .github/workflows/build-coreos.yml
+      - build-info/record.sh
       # documentation only: no rebuild, no pin, no redeploy
       - '!**.md'
   schedule:
@@ -65,11 +66,20 @@ jobs:
 
       - name: Build missing extra initrds and assemble the TFTP tree
         id: assemble
+        env:
+          # built_by of build-info/coreos/build.json
+          BUILT_BY_REPOSITORY: ${{ github.server_url }}/${{ github.repository }}
+          BUILT_BY_RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -eu
+          set -o pipefail
+          BUILT_BY_COMMIT=$(git rev-parse HEAD)
+          export BUILT_BY_COMMIT
           docker build -t coreos-build coreos-build
           bash coreos-build/assemble.sh store output | tee assemble.log
           grep -E '^(content|newest)=' assemble.log >> "$GITHUB_OUTPUT"
+          # a record that does not fit the format fails the build
+          sh build-info/check.sh output/tftp/build-info/coreos/build.json
           ls -lR output/tftp
 
       - name: Save new extra initrds
@@ -106,6 +116,7 @@ jobs:
           mkdir stage-context
           cp -r output/tftp stage-context/tftp
           cp coreos-build/stage.sh stage-context/stage.sh
+          cp build-info/record.sh stage-context/record.sh
           docker build -f coreos-build/Dockerfile.stage \
             --label org.opencontainers.image.revision="$(git rev-parse HEAD)" \
             -t "${IMAGE_NAME}:${CONTENT}" stage-context

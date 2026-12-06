@@ -24,6 +24,14 @@ import (
 
 var version = "dev" // set at build time (-ldflags -X main.version=...)
 
+// What built this program, for its own build record (records.go). Set at
+// build time like version; the defaults are those of a build by hand.
+var (
+	builtRepository = "unknown"
+	builtCommit     = "unknown"
+	builtRun        = "by hand"
+)
+
 const (
 	machinesFileName = "machines.json"
 	historyFileName  = "history.json"
@@ -334,6 +342,10 @@ func main() {
 	}
 	if err := dropPrivileges(cfg.PUID, cfg.PGID); err != nil {
 		log.Fatalf("[ui] switching to %d:%d: %v", cfg.PUID, cfg.PGID, err)
+	}
+	// after the switch, so that the files belong to PUID:PGID; never fatal
+	if err := a.writeOwnRecords(); err != nil {
+		log.Printf("[ui] could not write the records in %s/build-info/%s: %v", cfg.Paths.Data, ownImage, err)
 	}
 	ln, err := net.Listen("tcp", ":"+strconv.Itoa(cfg.Port))
 	if err != nil {

@@ -26,6 +26,32 @@ done
 # Temporary files of a status.json write that a stop cut short
 rm -f "$DATA"/.status.json.* 2>/dev/null || true
 
+# build-info/nfs/ in the data directory: what this image was built from
+# (build.json) and the settings of this start (settings.json), for monitoring
+# and web pages. Also while the service is off. In a subshell and guarded: a
+# failure never stops the service.
+write_records() (
+  # shellcheck source=build-info/record.sh
+  . /record.sh
+  RECORD_OWNER="$PUID:$PGID"
+  record_begin nfs
+  record_install_build /build-info/build.json "$DATA/build-info/nfs"
+  if [ "${NFS_ENABLED:-0}" = 1 ]; then on="the server runs"; else on="not started"; fi
+  record_setting NFS_ENABLED "${NFS_ENABLED:-0}" 0 "$on"
+  if [ -n "${NFS_CLIENTS:-}" ]; then
+    record_setting NFS_CLIENTS "$NFS_CLIENTS" "" "these may mount"
+    record_setting LAN_SUBNET "${LAN_SUBNET:-}" "" "not used: NFS_CLIENTS is set"
+  else
+    record_setting NFS_CLIENTS "" "" "not set: the LAN subnet may mount"
+    record_setting LAN_SUBNET "${LAN_SUBNET:-}" "" "these may mount"
+  fi
+  record_setting NFS_LOG_LEVEL "${NFS_LOG_LEVEL:-EVENT}" EVENT
+  record_setting PUID "$PUID" 500
+  record_setting PGID "$PGID" 500
+  record_write_settings "$DATA/build-info/nfs"
+)
+write_records || echo "[nfs] could not write the records in $DATA/build-info/nfs" >&2
+
 # status.json (nfs-root list --json) in the data directory, for monitoring
 # and web pages. In the background and guarded: it never holds up or stops
 # the service. A refresh still running is not started twice.

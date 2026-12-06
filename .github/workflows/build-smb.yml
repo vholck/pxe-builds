@@ -8,6 +8,7 @@ on:
     branches: [main]
     paths:
       - smb-build/**
+      - build-info/record.sh
       - .github/workflows/build-smb.yml
       # documentation only: no rebuild, no pin, no redeploy
       - '!**.md'
@@ -54,7 +55,14 @@ jobs:
           SHA: ${{ steps.sha.outputs.sha }}
         run: |
           set -eu
-          docker build -t "${IMAGE_NAME}:${SHA}" smb-build
+          docker build --build-context build-info=build-info \
+            --build-arg "BUILT_BY_REPOSITORY=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --build-arg "BUILT_BY_COMMIT=${SHA}" \
+            --build-arg "BUILT_BY_RUN=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            -t "${IMAGE_NAME}:${SHA}" smb-build
+          # the record the image carries (README "Build and settings records") must fit the format
+          docker run --rm --entrypoint cat "${IMAGE_NAME}:${SHA}" /build-info/build.json > "$RUNNER_TEMP/build.json"
+          sh build-info/check.sh "$RUNNER_TEMP/build.json"
           docker run --rm --entrypoint cat "${IMAGE_NAME}:${SHA}" /samba.version | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Push image

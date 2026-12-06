@@ -53,6 +53,23 @@ func Open(dir string, uid, gid int) (*Store, error) {
 // Dir is the data directory.
 func (s *Store) Dir() string { return s.dir }
 
+// Sub opens a directory below the data directory, made if it is missing.
+// rel is plain names joined by "/"; none may be empty, start with a dot or
+// hold a path separator of its own, so it cannot lead out of the directory.
+func (s *Store) Sub(rel string) (*Store, error) {
+	dir := s.dir
+	for _, part := range strings.Split(rel, "/") {
+		if part == "" || strings.HasPrefix(part, ".") || part != filepath.Base(part) || strings.ContainsAny(part, `\:`) {
+			return nil, fmt.Errorf("store: %q is not a path of plain names", rel)
+		}
+		dir = filepath.Join(dir, part)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	return &Store{dir: dir}, nil
+}
+
 func (s *Store) path(name string) (string, error) {
 	if name == "" || name != filepath.Base(name) || strings.HasPrefix(name, ".") {
 		return "", fmt.Errorf("store: %q is not a plain file name", name)

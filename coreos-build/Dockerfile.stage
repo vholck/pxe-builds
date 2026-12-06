@@ -1,7 +1,12 @@
 # Packages the assembled TFTP tree (assemble.sh) into the small coreos stage
 # image. Built in CI by
-# .github/workflows/build-coreos.yml; the build context must contain tftp/.
+# .github/workflows/build-coreos.yml; the build context must contain tftp/,
+# stage.sh and record.sh (from build-info/).
 FROM alpine:3.24
+
+# jq and record.sh: stage.sh writes build-info/coreos/settings.json at each start
+RUN apk add --no-cache jq
+COPY record.sh /record.sh
 
 COPY tftp/ /assets/tftp/
 COPY stage.sh /stage.sh

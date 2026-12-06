@@ -15,6 +15,7 @@
 #   PUID, PGID     owner of what this script creates outside the root itself
 #                  (ro/, the @current link, marker files); default 500
 # Mount: the NFS data directory (the one that holds ro/) at /out.
+# Records: /out/build-info/roots-stage-<name>/build.json and settings.json.
 #
 # Result in /out/ro:
 #   <name>@<tag>/              the root, never changed or deleted here
@@ -48,13 +49,53 @@ own() { chown -h "${PUID:-500}:${PGID:-500}" "$@"; }
 
 [ -n "$NAME" ] || die "ROOT_NAME is not set"
 case "$NAME" in *[!A-Za-z0-9._-]*|.*) die "ROOT_NAME '$NAME': only letters, digits, '.', '_' and '-'" ;; esac
+
+# The records (README.md of the repository, "Build and settings records") in
+# /out/build-info/roots-stage-<name>/: one container runs per root against
+# the same directory, so each root has its own, and build.json carries that
+# name too. In a subshell and guarded: never stops the staging ("set -e" does
+# not apply in a function called with ||, hence the explicit exits).
+REC=$OUT/build-info/roots-stage-$NAME
+write_records() (
+  # shellcheck source=build-info/record.sh
+  . /record.sh || exit 1
+  RECORD_OWNER="${PUID:-500}:${PGID:-500}"
+  tmp=$(mktemp) || exit 1
+  jq --arg image "roots-stage-$NAME" '.image = $image' /build-info/build.json > "$tmp" \
+    && record_install_build "$tmp" "$REC"
+  ok=$?
+  rm -f "$tmp"
+  [ "$ok" = 0 ] || exit 1
+  record_begin "roots-stage-$NAME" || exit 1
+  record_setting ROOT_NAME "$NAME" ""
+  if [ -z "$TAG" ]; then
+    record_setting ROOT_TAG "" "" "not pinned: nothing is staged"
+    record_setting ROOT_ACTIVATE "$ACTIVATE" 1 "not used: not pinned"
+  else
+    record_setting ROOT_TAG "$TAG" "" "stages ro/$NAME@$TAG"
+    if [ "$ACTIVATE" = 1 ]; then
+      record_setting ROOT_ACTIVATE 1 1 "$NAME@current is pointed at $NAME@$TAG"
+    else
+      record_setting ROOT_ACTIVATE 0 1 "staged only: $NAME@current is left as it is"
+    fi
+  fi
+  record_setting ROOT_URL_BASE "$BASE" https://github.com/vholck/pxe-builds/releases/download
+  record_setting PUID "${PUID:-500}" 500
+  record_setting PGID "${PGID:-500}" 500
+  record_write_settings "$REC"
+)
+
 if [ -z "$TAG" ]; then
+  if [ -d "$OUT" ]; then
+    write_records || echo "[roots-stage] could not write the records in $REC" >&2
+  fi
   log "$NAME: not pinned (ROOT_TAG empty), nothing to do"
   exit 0
 fi
 case "$TAG" in *[!A-Za-z0-9._-]*|.*) die "ROOT_TAG '$TAG': only letters, digits, '.', '_' and '-'" ;; esac
 [ -d "$OUT" ] || die "$OUT is not mounted"
 case "$ACTIVATE" in 0|1) ;; *) die "ROOT_ACTIVATE '$ACTIVATE': 0 or 1" ;; esac
+write_records || echo "[roots-stage] could not write the records in $REC" >&2
 
 VER=$NAME@$TAG
 DIR=$RO/$VER

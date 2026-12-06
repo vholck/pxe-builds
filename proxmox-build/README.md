@@ -5,7 +5,7 @@ Network installation of [Proxmox VE](https://www.proxmox.com/en/proxmox-virtual-
 - **stage** downloads a pinned Proxmox VE ISO, checks it, and prepares it for network boot with Proxmox's own `proxmox-auto-install-assistant prepare-iso --pxe` (official since PVE 8.2): the kernel, the installer's initrd, and the ISO with your answer URL inside. Put the result where an HTTP server serves it (for example Matchbox's `assets/`) and boot it with iPXE.
 - **answer** is the answer server for the automated installer. The installer POSTs a description of the machine (MAC addresses, DMI serial and UUID) to the answer URL; the server answers with that machine's answer file (TOML). [Matchbox](https://matchbox.psdn.io) serves GET requests only, so it cannot be the answer URL.
 
-Image: `ghcr.io/vholck/pxe-builds/proxmox` (tags: the commit SHA and `latest`). Built by [build-proxmox.yml](../.github/workflows/build-proxmox.yml); by hand: `docker build -t local/pxe-proxmox proxmox-build`. It is Debian 13 with `proxmox-auto-install-assistant` and `xorriso` from Proxmox's `pve-no-subscription` repository (the archive key is checked against the sha256 Proxmox publishes) and Python for the answer server.
+Image: `ghcr.io/vholck/pxe-builds/proxmox` (tags: the commit SHA and `latest`). Built by [build-proxmox.yml](../.github/workflows/build-proxmox.yml); by hand, from the top of the repository: `docker build --build-context build-info=build-info -t local/pxe-proxmox proxmox-build`. It is Debian 13 with `proxmox-auto-install-assistant` and `xorriso` from Proxmox's `pve-no-subscription` repository (the archive key is checked against the sha256 Proxmox publishes) and Python for the answer server.
 
 Proxmox publishes no network-bootable arm64 installer for the Raspberry Pi; this is for x86-64 machines, BIOS and UEFI.
 
@@ -95,6 +95,34 @@ docker run --rm -v "$PWD":/a:ro --entrypoint proxmox-auto-install-assistant ghcr
 ```
 
 Give each machine a fixed `fqdn`: `fqdn.source = "from-dhcp"` needs a host name from the DHCP server, which a ProxyDHCP setup does not send. An example: [examples/proxmox/answer.toml](../examples/proxmox/answer.toml).
+
+## Records
+
+Each mode writes two files about itself: `build.json` (what the image was built from, with versions: the components that mode uses) and `settings.json` (the settings of this run, each beside the image's default). The format is in [Build and settings records](../README.md#build-and-settings-records). Mode 644, owner `PUID:PGID`; a failure to write them is logged and ignored.
+
+| Mode | Directory | Written | `build.json` lists |
+|---|---|---|---|
+| stage | `build-info/proxmox-stage/` at the top of `/out` | at each run, after the settings are checked and before the download; also when `PROXMOX_ISO` is empty | `proxmox-auto-install-assistant`, `xorriso` |
+| answer | `build-info/proxmox-answer/` in `PROXMOX_ANSWER_DIR` | at each start, also while `PROXMOX_ENABLED` is not `1` | `python3` |
+
+Stage mode's directory is below the HTTP server's directory, so the HTTP server serves the two files too. The answer server never serves them: it only sends `.toml` files.
+
+| Setting | Mode | Recorded as |
+|---|---|---|
+| `PROXMOX_ISO` | stage | value |
+| `PROXMOX_ISO_SHA256` | stage | value |
+| `PROXMOX_ISO_URL_BASE` | stage | value (without a trailing `/`) |
+| `PROXMOX_ANSWER_URL` | stage | value, with the URL the installer asks when it is not set |
+| `PXE_LAN_IP` | stage | value, with whether it is used |
+| `PROXMOX_ANSWER_PORT` | stage | value, with whether it is used |
+| `PROXMOX_ANSWER_CERT_FINGERPRINT` | stage | value (a fingerprint is not secret) |
+| `PROXMOX_ENABLED` | answer | value, with whether the server runs |
+| `PROXMOX_ANSWER_DIR` | answer | value |
+| `PROXMOX_ANSWER_PORT` | answer | value |
+| `PROXMOX_ANSWER_LOG` | answer | value, with what is logged |
+| `PUID`, `PGID` | stage and answer | value |
+
+None of them is a secret.
 
 ## Compose
 

@@ -48,6 +48,7 @@ func newDeployment(t *testing.T) *deployment {
 	d := &deployment{root: root, paths: Paths{
 		TFTP: filepath.Join(root, "tftp"), Matchbox: filepath.Join(root, "matchbox"),
 		NFS: filepath.Join(root, "nfs"), ISCSI: filepath.Join(root, "iscsi"),
+		SMB: filepath.Join(root, "smb"), Proxmox: filepath.Join(root, "proxmox"),
 		Log: filepath.Join(root, "log"), Data: filepath.Join(root, "data"), Proc: filepath.Join(root, "proc"),
 	}}
 	for _, p := range []string{d.paths.TFTP, d.paths.Matchbox, d.paths.Log, filepath.Join(d.paths.Proc, "net")} {

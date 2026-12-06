@@ -202,3 +202,95 @@ func TestCommitURL(t *testing.T) {
 		t.Errorf("modelNames: %q", got)
 	}
 }
+
+// The ui writes its own two records into its data directory, and its
+// Deployed page shows them like those of every other image. With
+// UI_RECORDS_OUT set, the files are also copied there, for the format
+// checker (build-info/check.sh) in the build workflow.
+func TestOwnRecords(t *testing.T) {
+	d, a := fullDeployment(t)
+	if err := a.writeOwnRecords(); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(d.paths.Data, "build-info", "ui")
+	var b BuildRecord
+	var s SettingsRecord
+	if st := readRecord(filepath.Join(dir, buildFile), &b); st != "ok" {
+		t.Fatalf("build.json: %s", st)
+	}
+	if st := readRecord(filepath.Join(dir, settingsFile), &s); st != "ok" {
+		t.Fatalf("settings.json: %s", st)
+	}
+	if b.Image != "ui" || b.BuiltBy.Run != "by hand" || len(b.Components) != 1 || !strings.HasPrefix(b.Components[0].Version, "go") ||
+		b.Components[0].Patches == nil || b.Components[0].Options == nil {
+		t.Errorf("build record: %+v", b)
+	}
+	if len(s.Settings) != len(settingNames) || s.Started.IsZero() || s.Started.Nanosecond() != 0 {
+		t.Errorf("settings record: %+v", s)
+	}
+	for _, x := range s.Settings {
+		if x.Value == nil || x.Default == nil {
+			t.Errorf("%s: no value or default", x.Name)
+			continue
+		}
+		if _, ok := settingDefaults[x.Name]; !ok {
+			t.Errorf("%s: no default in settingDefaults", x.Name)
+		}
+		switch x.Name {
+		case "UI_PORT": // not set in the test deployment: the default is the value
+			if *x.Value != "8082" || x.Changed() {
+				t.Errorf("%+v", x)
+			}
+		case "UI_INSTANCE_NAME":
+			if *x.Value != "test-lab" || !x.Changed() {
+				t.Errorf("%+v", x)
+			}
+		}
+	}
+	// the files as written must also be a patches/options list, not null
+	raw, _ := os.ReadFile(filepath.Join(dir, buildFile))
+	if !strings.Contains(string(raw), `"patches": []`) || !strings.Contains(string(raw), `"options": []`) {
+		t.Errorf("build.json: %s", raw)
+	}
+	if im := deployedImages(t, a)["ui"]; im.Build == nil || im.Run == nil || len(im.Notes) != 0 {
+		t.Errorf("the ui's own records on the Deployed page: %+v", im)
+	}
+	if out := os.Getenv("UI_RECORDS_OUT"); out != "" {
+		for _, n := range []string{buildFile, settingsFile} {
+			raw, err := os.ReadFile(filepath.Join(dir, n))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(out, n), raw, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+// Records are read from every data directory, and from the two places below
+// the top of one where an image writes them: Matchbox's assets (the proxmox
+// stage) and the answer directory of the proxmox answer service.
+func TestRecordDirs(t *testing.T) {
+	d, a := fullDeployment(t)
+	for image, rel := range map[string]string{
+		"at-matchbox": "matchbox", "proxmox-stage": "matchbox/assets", "at-iscsi": "iscsi", "smb": "smb",
+		"at-proxmox": "proxmox", "proxmox-answer": "proxmox/answers", "dnsmasq": "log",
+	} {
+		d.write(t, rel+"/build-info/"+image+"/build.json", `{"format": 1, "image": "`+image+`",
+			"built_by": {"repository": "unknown", "commit": "unknown", "run": "by hand"}, "components": []}`)
+	}
+	ims := deployedImages(t, a)
+	for image, rel := range map[string]string{
+		"at-matchbox": "/matchbox", "proxmox-stage": "/matchbox/assets", "at-iscsi": "/iscsi", "smb": "/smb",
+		"at-proxmox": "/proxmox", "proxmox-answer": "/proxmox/answers", "dnsmasq": "/log",
+	} {
+		if im := ims[image]; im.Build == nil || !strings.HasSuffix(filepath.ToSlash(im.Where), rel) {
+			t.Errorf("%s: %+v", image, im)
+		}
+	}
+	// a path that is not set is skipped, not read as a relative one
+	if got := (Paths{TFTP: "/tftp"}).recordDirs(); len(got) != 1 || got[0] != filepath.FromSlash("/tftp") {
+		t.Errorf("recordDirs: %v", got)
+	}
+}

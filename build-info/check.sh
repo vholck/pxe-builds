@@ -133,9 +133,12 @@ def common:
   (if .format == 1 then empty else "format: is not 1" end),
   (if (.image | str) then empty else "image: missing or empty" end);
 
-# the same component twice for the same model (or twice without "for")
+# the same version of a component twice for the same model (or twice without
+# "for"). Several versions of one source side by side are allowed: an image
+# may carry more than one release.
 def twice:
-  [ .components[] | select(type == "object" and (.name | str)) | .name as $n
+  [ .components[] | select(type == "object" and (.name | str))
+    | (.name + (if (.version | type) == "string" then " " + .version else "" end)) as $n
     | (if (.for | type) == "array" then .for[] | select(type == "string") else "" end) | [$n, .] ]
   | group_by(.)[] | select(length > 1)
   | "components: \(.[0][0])\(if .[0][1] != "" then " for \(.[0][1])" else "" end) is listed \(length) times";

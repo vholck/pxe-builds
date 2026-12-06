@@ -123,7 +123,7 @@ The [ui](ui-build/) shows them on its Deployed page; on the host, `jq . build-in
 | `format` | version of this format, now `1` | a reader ignores fields it does not know, and shows the file as written when it does not know the number |
 | `image` | the image's name, as in `build-info/<image>/` | |
 | `built_by` | repository, commit and CI run that built the image | a build by hand has `"run": "by hand"`; a repository or commit that was not passed to the build is `"unknown"` |
-| `components[]` | each source built into or shipped by the image | a flat list. A source that is built differently per Pi model is listed once per difference, with the models in `for`; an image that is not per model leaves `for` out. No component appears twice for the same model. The list may be empty |
+| `components[]` | each source built into or shipped by the image | a flat list. A source that is built differently per Pi model is listed once per difference, with the models in `for`; an image that is not per model leaves `for` out. The same version of a component appears once per model; an image that carries several releases of one source lists each. The list may be empty |
 | `version`, `commit` | the upstream tag or release, and the exact commit | at least one of them. `commit` is the full id of what was checked out, read from the source at build time, not copied from a setting. A component that is a distribution package has `version` only |
 | `built` | when the component was built (UTC, `2026-01-31T12:00:00Z`) | optional |
 | `patches[]` | the patches applied, in the order applied, each named by its path below the image's `patches/` directory | always present; an empty list means none. Written by the loop that applies the patches |

@@ -8,6 +8,7 @@
 #                                           Pi 5 extra initrds, last six stable releases
 #   coreos/ignition/README.txt              how to add Ignition configs
 #   build-info/coreos/                      what was built, from which sources
+#                                           (build.json), and settings.json
 # Files in coreos/ignition/ other than the README are the user's and never touched.
 set -eu
 
@@ -17,6 +18,21 @@ OUT=/out
 own() { chown "${PUID:-500}:${PGID:-500}" "$@"; }
 
 echo "[coreos-stage] publishing $(cat "$SRC/build-info/coreos/releases" | tr '\n' ' ')"
+
+# build-info/coreos/settings.json: the settings this run uses (README.md of
+# the repository, "Build and settings records"). Not in the manifest: it is
+# written here, not shipped, and replaced at every start. In a subshell and
+# guarded, so it never stops the staging.
+write_records() (
+  # shellcheck source=build-info/record.sh
+  . /record.sh
+  RECORD_OWNER="${PUID:-500}:${PGID:-500}"
+  record_begin coreos
+  record_setting PUID "${PUID:-500}" 500
+  record_setting PGID "${PGID:-500}" 500
+  record_write_settings "$OUT/build-info/coreos"
+)
+write_records || echo "[coreos-stage] could not write the records in $OUT/build-info/coreos" >&2
 
 # Copy to a temporary name and rename, so a client never downloads a
 # half-written file. Ownership file by file: the other stage containers work

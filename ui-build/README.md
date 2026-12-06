@@ -12,7 +12,7 @@ Every page is rendered on the server from the same data the API returns; the pag
 
 Image: `ghcr.io/vholck/pxe-builds/ui` (tags: the commit SHA and `latest`), for linux/amd64 and linux/arm64. Built by [build-ui.yml](../.github/workflows/build-ui.yml); by hand: `docker build -t local/pxe-ui ui-build` (BuildKit), or `docker buildx build --platform linux/amd64,linux/arm64 ...`. One static Go binary (standard library only) in an empty (`scratch`) image of about 14 MB.
 
-It only reads the deployment. The one thing it writes is its own data directory: the names and notes given to machines and the boot history it has read from the logs.
+It only reads the deployment. The one thing it writes is its own data directory: the names and notes given to machines, the boot history it has read from the logs, and its own two records (`build-info/ui/build.json` with the Go version and the commit and CI run that built the image, `build-info/ui/settings.json` with its variables as started, each beside its default; [format](../README.md#build-and-settings-records)). It has no secret among its variables.
 
 ## How it gets its data
 

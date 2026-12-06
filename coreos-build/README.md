@@ -2,7 +2,7 @@
 
 Boot files for [Fedora CoreOS](https://fedoraproject.org/coreos/) over the network: iPXE scripts that boot Fedora CoreOS stable as a live system (it runs from RAM) on x86-64 and aarch64, Raspberry Pi 5 included, under U-Boot and UEFI, and the extra initrd a Pi 5 needs for each release. Kernel, initramfs and root file system come unmodified over HTTPS from `builds.coreos.fedoraproject.org`; only the scripts, the extra initrd and your Ignition config come from your TFTP server.
 
-Image: `ghcr.io/vholck/pxe-builds/coreos` (tags: a hash of the published files, and `latest`). It is rebuilt daily and changes only when a new stable release appears.
+Image: `ghcr.io/vholck/pxe-builds/coreos` (tags: a hash of its content, and `latest`). It is rebuilt daily and changes only when a new stable release appears.
 
 ## A stage image
 
@@ -17,7 +17,7 @@ It publishes:
 | `ipxe/coreos/fedora-coreos-stable.ipxe` | Sets `fcos_version` to the newest stable release; written at build time |
 | `coreos/initrd/fedora-coreos-<version>-aarch64.cpio` | Extra initrd for the Pi 5, one per release, for the last six stable releases |
 | `coreos/ignition/README.txt` | How to add Ignition configs |
-| `build-info/coreos/` | `releases` (each release and whether it has an extra initrd), `files.sha256`, and the manifest `published-files` |
+| `build-info/coreos/` | `build.json` and `settings.json` (see [Records](#records)), `releases` (each release and whether it has an extra initrd), `files.sha256`, and the manifest `published-files` |
 
 How it copies:
 
@@ -37,6 +37,18 @@ How it copies:
 | `/out` | The TFTP root: a host directory you mount, which your TFTP server serves |
 
 No ports and no added capabilities.
+
+### Records
+
+The image writes the two [build and settings records](../README.md#build-and-settings-records) into `build-info/coreos/` of the TFTP root:
+
+- `build.json` is written when the tree is assembled and is copied like every other published file (it is in the manifest). It has one component per Fedora CoreOS release the image carries (`Fedora CoreOS`, the release as its `version`), with the option `extra initrd (aarch64)`: `built: coreos/initrd/<file>` or `none needed`. Its build setting `KEEP` is the number of releases kept.
+- `settings.json` is written by the container at every start and replaced at the next. It is not shipped and not in the manifest, so the cleanup never deletes it.
+
+| Setting | Default |
+|---|---|
+| `PUID` | `500` |
+| `PGID` | `500` |
 
 ### Example
 
@@ -107,7 +119,7 @@ When a release's initramfs already has `rp1_pci` (the fix landed), the script wr
 
 1. [assemble.sh](assemble.sh) reads the stable release list, takes the extra initrds built earlier from the GitHub release `coreos-extra-initrds`, and builds the missing ones with this directory's [Dockerfile](Dockerfile) (a Fedora image whose entrypoint is `build-extra-initrd.sh`).
 2. New extra initrds are uploaded to that release, so each is built once.
-3. The tree is packaged with [Dockerfile.stage](Dockerfile.stage) (Alpine, entrypoint [stage.sh](stage.sh)). The image tag is a hash of the published files: when an image with that tag exists, nothing is pushed; otherwise the new image is pushed.
+3. The tree is checked with [check.sh](../build-info/check.sh) and packaged with [Dockerfile.stage](Dockerfile.stage) (Alpine with `jq`, entrypoint [stage.sh](stage.sh)). The image tag is a hash of the published files (without `build.json`, which names the CI run) and of `stage.sh`, `Dockerfile.stage` and `record.sh`: when an image with that tag exists, nothing is pushed; otherwise the new image is pushed.
 
 GitHub stops scheduled workflows in a repository without activity for 60 days; then run the workflow by hand or push.
 
@@ -119,7 +131,7 @@ bash coreos-build/assemble.sh <store> <out>   # <out>/tftp is the tree; <store> 
 docker run --rm -v "$PWD/out:/out" coreos-build fedora-coreos 45.20261030.3.1 /out   # one release only
 ```
 
-`assemble.sh` reads `KEEP` (number of releases, default 6) and `BUILD_IMAGE` (default `coreos-build`) from the environment. To make the stage image from the tree, put `<out>/tftp` and `stage.sh` in one directory and run `docker build -f coreos-build/Dockerfile.stage <that directory>`.
+`assemble.sh` needs Docker and `jq`, and reads `KEEP` (number of releases, default 6), `BUILD_IMAGE` (default `coreos-build`) and the `BUILT_BY_*` variables of [build-info](../build-info/README.md) from the environment. To make the stage image from the tree, put `<out>/tftp`, `stage.sh` and `build-info/record.sh` in one directory and run `docker build -f coreos-build/Dockerfile.stage <that directory>`.
 
 ## Differences from upstream
 

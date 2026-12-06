@@ -288,3 +288,28 @@ func modelNames(models []string) string {
 
 // IsSet: a secret that has a value.
 func (s Setting) IsSet() bool { return s.Set != nil && *s.Set }
+
+// recordDirs: every directory whose build-info/ is read, in the order shown
+// for images of the same name. Besides the top of each mounted data
+// directory: Matchbox's assets (the proxmox stage writes into the directory
+// it stages to) and the answer directory of the proxmox answer service.
+func (p Paths) recordDirs() []string {
+	out := []string{}
+	add := func(base string, sub ...string) {
+		if base == "" {
+			return
+		}
+		out = append(out, filepath.Join(append([]string{base}, sub...)...))
+	}
+	add(p.TFTP)
+	add(p.Matchbox)
+	add(p.Matchbox, "assets")
+	add(p.NFS)
+	add(p.ISCSI)
+	add(p.SMB)
+	add(p.Proxmox)
+	add(p.Proxmox, "answers")
+	add(p.Log)
+	add(p.Data)
+	return out
+}

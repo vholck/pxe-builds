@@ -102,6 +102,13 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
+        # Which dnsmasq runs, for the ui's Deployed page: a one-component
+        # record in the format the images write about themselves (README of
+        # pxe-builds, "Build and settings records"). printf, because this
+        # image is upstream's and has no jq.
+        d=/log/build-info/dnsmasq; mkdir -p $$d
+        printf '{"format":1,"image":"dnsmasq","built_by":{"repository":"unknown","commit":"unknown","run":"by hand"},"components":[{"name":"dnsmasq","source":"https://thekelleys.org.uk/dnsmasq/doc.html","version":"%s","patches":[],"options":[]}]}\n' \
+          "$$(dnsmasq --version | sed -n '1s/.*version \([^ ]*\).*/\1/p')" > $$d/.build.json.tmp && mv -f $$d/.build.json.tmp $$d/build.json
         dnsmasq -d --conf-file=/config/dnsmasq.conf --log-facility=/log/dnsmasq.log &
         pid=$$!
         trap 'kill $$pid' TERM INT
@@ -149,6 +156,10 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
+        # Which Matchbox runs, for the ui's Deployed page (as for dnsmasq above)
+        d=/log/build-info/matchbox; mkdir -p $$d
+        printf '{"format":1,"image":"matchbox","built_by":{"repository":"unknown","commit":"unknown","run":"by hand"},"components":[{"name":"Matchbox","source":"https://github.com/poseidon/matchbox","version":"%s","patches":[],"options":[]}]}\n' \
+          "$$(/matchbox -version 2>&1 | head -n 1 | tr -cd 'A-Za-z0-9._+-')" > $$d/.build.json.tmp && mv -f $$d/.build.json.tmp $$d/build.json
         mkfifo /tmp/log.fifo 2>/dev/null
         tee -a /log/matchbox.log < /tmp/log.fifo &
         /matchbox -address=0.0.0.0:8080 -data-path=/var/lib/matchbox -assets-path=/var/lib/matchbox/assets > /tmp/log.fifo 2>&1 &
@@ -278,6 +289,8 @@ services:
       - { type: bind, source: "${MATCHBOX_DIR:-./matchbox}", target: /matchbox, read_only: true, bind: { create_host_path: true } }
       - { type: bind, source: "${NFS_DIR:-./nfs}", target: /nfs, read_only: true, bind: { create_host_path: true } }
       - { type: bind, source: "${ISCSI_DIR:-./iscsi}", target: /iscsi, read_only: true, bind: { create_host_path: true } }
+      # only build-info/ in it is read (what the proxmox answer service recorded about itself)
+      - { type: bind, source: "${PROXMOX_DIR:-./proxmox}", target: /proxmox, read_only: true, bind: { create_host_path: true } }
       - { type: volume, source: logs, target: /log, read_only: true }
       - { type: bind, source: "${UI_DIR:-./ui}", target: /data, bind: { create_host_path: true } }
 

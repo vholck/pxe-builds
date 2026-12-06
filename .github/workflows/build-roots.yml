@@ -15,6 +15,7 @@ on:
     paths:
       - roots-build/**
       - .github/workflows/build-roots.yml
+      - build-info/record.sh
       # documentation only: no rebuild
       - '!**.md'
   schedule:
@@ -79,7 +80,7 @@ jobs:
                 changed=$(git diff --name-only "$BEFORE" HEAD)
                 echo "$changed"
                 if echo "$changed" | grep -qE '^(roots-build/(get-debian-root|check-root)\.sh|\.github/workflows/build-roots\.yml)$'; then roots=true; fi
-                if echo "$changed" | grep -qE '^(roots-build/(stage\.sh|Dockerfile\.stage)|\.github/workflows/build-roots\.yml)$'; then stage=true; fi
+                if echo "$changed" | grep -qE '^(roots-build/(stage\.sh|Dockerfile\.stage)|build-info/record\.sh|\.github/workflows/build-roots\.yml)$'; then stage=true; fi
               fi ;;
           esac
           echo "roots=$roots stage=$stage"
@@ -266,9 +267,19 @@ jobs:
         env:
           SHA: ${{ steps.sha.outputs.sha }}
           TAG_LATEST: ${{ github.event_name == 'push' || inputs.ref == '' }}
+          # built_by of the image's build.json
+          BUILT_BY_REPOSITORY: ${{ github.server_url }}/${{ github.repository }}
+          BUILT_BY_RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -eu
-          docker build -f roots-build/Dockerfile.stage -t "${STAGE_IMAGE}:${SHA}" roots-build
+          docker build --build-context build-info=build-info \
+            --build-arg BUILT_BY_REPOSITORY="$BUILT_BY_REPOSITORY" \
+            --build-arg BUILT_BY_COMMIT="$SHA" \
+            --build-arg BUILT_BY_RUN="$BUILT_BY_RUN" \
+            -f roots-build/Dockerfile.stage -t "${STAGE_IMAGE}:${SHA}" roots-build
+          # a record that does not fit the format fails the build
+          docker run --rm --entrypoint cat "${STAGE_IMAGE}:${SHA}" /build-info/build.json > build.json
+          sh build-info/check.sh build.json
           docker push "${STAGE_IMAGE}:${SHA}"
           if [ "${TAG_LATEST}" = "true" ]; then
             docker tag "${STAGE_IMAGE}:${SHA}" "${STAGE_IMAGE}:latest"

@@ -59,8 +59,23 @@ record_write_settings /tftp/build-info/rpi-uefi
 | `record_setting NAME VALUE DEFAULT [EFFECT]` | adds a setting |
 | `record_secret NAME VALUE` | adds a secret: only whether `VALUE` is empty is recorded |
 | `record_write_build DIR` | writes `DIR/build.json` |
+| `record_install_build FILE DIR` | copies a `build.json` written at build time (`FILE`, inside the image) to `DIR/build.json` |
 | `record_write_settings DIR` | writes `DIR/settings.json` with the time now as `started` |
 | `record_now` | prints the time now in the records' form |
+
+An image that is a service has no build output to put the record in. Its Dockerfile writes `build.json` into the image (`record_write_build /build-info`), and its start script copies it to the data directory and writes the settings beside it, as [nfs-build](../nfs-build/) does:
+
+```sh
+write_records() (
+  . /record.sh
+  RECORD_OWNER="$PUID:$PGID"            # owner of the files and of a directory it has to make
+  record_begin nfs
+  record_install_build /build-info/build.json "$DATA/build-info/nfs"
+  record_setting NFS_ENABLED "${NFS_ENABLED:-0}" 0
+  record_write_settings "$DATA/build-info/nfs"
+)
+write_records || echo "[nfs] could not write the records" >&2      # never stops the service
+```
 
 Every function returns non-zero when it fails, so a script under `set -e` stops instead of writing half a record. A file is written under another name and renamed, so a reader never sees half of one.
 

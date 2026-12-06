@@ -30,6 +30,7 @@
 # initrd, so a changed URL prepares the version again. Other versions this
 # script staged (they have a .complete marker) are deleted once current points
 # to the new one; nothing else in /out/proxmox is touched.
+# Records in /out/build-info/proxmox-stage: build.json and settings.json.
 set -eu
 # shellcheck disable=SC3040
 set -o pipefail
@@ -48,7 +49,47 @@ FP=${PROXMOX_ANSWER_CERT_FINGERPRINT:-}
 OUT=/out
 P=$OUT/proxmox
 
+# build-info/proxmox-stage/ in /out: what this image was built from
+# (build.json) and the settings of this run (settings.json), for monitoring
+# and web pages. Written after the checks, before the download, and also when
+# nothing is pinned. In a subshell and guarded: a failure never stops the
+# stage.
+write_records() (
+  # shellcheck source=build-info/record.sh
+  . /record.sh
+  RECORD_OWNER="${PUID:-500}:${PGID:-500}"
+  record_begin proxmox-stage
+  record_install_build /build-info/proxmox-stage/build.json "$OUT/build-info/proxmox-stage"
+  if [ -n "$ISO" ]; then
+    record_setting PROXMOX_ISO "$ISO" ""
+  else
+    record_setting PROXMOX_ISO "" "" "nothing is staged"
+  fi
+  record_setting PROXMOX_ISO_SHA256 "$SUM" ""
+  record_setting PROXMOX_ISO_URL_BASE "$BASE" https://download.proxmox.com/iso
+  # URL is the address the installer asks, after the default was applied
+  if [ -n "${PROXMOX_ANSWER_URL:-}" ]; then
+    record_setting PROXMOX_ANSWER_URL "$PROXMOX_ANSWER_URL" "" "the installer asks this URL"
+    record_setting PXE_LAN_IP "${PXE_LAN_IP:-}" "" "not used: PROXMOX_ANSWER_URL is set"
+    record_setting PROXMOX_ANSWER_PORT "$PORT" 8081 "not used: PROXMOX_ANSWER_URL is set"
+  elif [ -n "$URL" ]; then
+    record_setting PROXMOX_ANSWER_URL "" "" "not set: the installer asks $URL"
+    record_setting PXE_LAN_IP "${PXE_LAN_IP:-}" ""
+    record_setting PROXMOX_ANSWER_PORT "$PORT" 8081
+  else
+    # Nothing is pinned: the default URL was not worked out
+    record_setting PROXMOX_ANSWER_URL "" ""
+    record_setting PXE_LAN_IP "${PXE_LAN_IP:-}" ""
+    record_setting PROXMOX_ANSWER_PORT "$PORT" 8081
+  fi
+  record_setting PROXMOX_ANSWER_CERT_FINGERPRINT "$FP" ""
+  record_setting PUID "${PUID:-500}" 500
+  record_setting PGID "${PGID:-500}" 500
+  record_write_settings "$OUT/build-info/proxmox-stage"
+)
+
 if [ -z "$ISO" ]; then
+  write_records || echo "[proxmox-stage] could not write the records in $OUT/build-info/proxmox-stage" >&2
   log "PROXMOX_ISO is empty: nothing to stage"
   exit 0
 fi
@@ -61,6 +102,7 @@ if [ -z "$URL" ]; then
 fi
 case "$URL" in http://*|https://*) ;; *) die "PROXMOX_ANSWER_URL '$URL' is not an http(s) URL" ;; esac
 [ -d "$OUT" ] || die "$OUT is not mounted"
+write_records || echo "[proxmox-stage] could not write the records in $OUT/build-info/proxmox-stage" >&2
 
 NAME=${ISO%.iso}
 DIR=$P/$NAME
