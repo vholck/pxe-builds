@@ -6,10 +6,14 @@
 # 2. Matchbox, when MATCHBOX_ENABLED=1: ipxe/matchbox.ipxe (written by tftp-stage
 #    only then) asks Matchbox for this machine's profile. A machine no Matchbox
 #    group matches gets HTTP 404, and the default runs.
-# 3. The boot menu, when UI_MENU=1: ipxe/menu.ipxe (written by tftp-stage only
-#    then) asks the ui service for the menu of this machine: the systems this
-#    boot server can boot on it, the default, the local disk. When the ui does
-#    not answer, the default runs.
+#    A host script or a Matchbox profile can also send the machine to its local
+#    disk: ipxe/local.ipxe (chained by a host script, or named as the "kernel"
+#    of a profile) sets ${boot_local}, and this script then leaves iPXE.
+# 3. The boot menu, unless UI_MENU=0: ipxe/menu.ipxe (written by tftp-stage
+#    unless then) asks the ui service for the menu of this machine: the systems
+#    this boot server can boot on it, the default, the local disk. Without a key
+#    the default runs; so it does when the ui does not answer or offers this
+#    machine nothing.
 # 4. Otherwise the default, IPXE_CHAIN_URI, which dnsmasq delivers as the
 #    ProxyDHCP boot filename. The embedded script hands it over in ${chain_target}
 #    (the DHCP server's own boot filename when there is no ProxyDHCP answer).
@@ -19,8 +23,11 @@
 # again after it ran, also when it failed, so a host script that ends with an
 # error would otherwise sit in front of the initramfs of the Matchbox profile
 # or default that boots next (Pi 5: "VFS: Unable to mount root fs", 2026-11-22).
+clear boot_local
 chain --autofree tftp://${next-server}/ipxe/hosts/${netX/mac:hexhyp}.ipxe && exit ||
+iseq x${boot_local} x1 && goto local ||
 chain --autofree tftp://${next-server}/ipxe/matchbox.ipxe && exit ||
+iseq x${boot_local} x1 && goto local ||
 # A Matchbox profile that failed half-way (one of its initrds missing, for
 # example) leaves its kernel and initrds loaded; under UEFI they would be
 # handed to whatever boots next. This script is running and so not affected.
@@ -28,15 +35,17 @@ imgfree ||
 
 # The boot menu. Its script (made by the ui for this machine) boots the entry
 # that is picked and does not return then. It returns in three ways:
-#   - "local disk" picked, or no key within its timeout: ${menu_choice} is
-#     "local" and the status is 1. This script then ends the way it does when
-#     netboot.xyz's "Boot from local hdd" is picked (see below): the embedded
-#     script leaves iPXE with a failure status and the firmware goes on with its
-#     boot order. The dnsmasq log shows a request for ipxe/log/menu-local-leaving-ipxe.
-#   - the default picked: ${menu_choice} is "default"; the default runs below.
-#   - no menu: ipxe/menu.ipxe does not exist (UI_MENU is not 1), or the ui gave
-#     no script (stopped: refused at once; not answering: given up after 3 s;
-#     its menu off: 404). ${menu_choice} is not set; the default runs below.
+#   - the default picked, or no key within its timeout: ${menu_choice} is
+#     "default"; the default runs below, as it would without the menu.
+#   - "local disk" picked: ${menu_choice} is "local" and the status is 1. This
+#     script then ends the way it does when netboot.xyz's "Boot from local hdd"
+#     is picked (see below): the embedded script leaves iPXE with a failure
+#     status and the firmware goes on with its boot order. The dnsmasq log shows
+#     a request for ipxe/log/menu-local-leaving-ipxe.
+#   - no menu: ipxe/menu.ipxe does not exist (UI_MENU=0), or the ui gave no
+#     script (stopped: refused at once; not answering: given up after 3 s; its
+#     menu off, or no system offered to this machine: 404). ${menu_choice} is
+#     not set; the default runs below.
 clear menu_choice
 chain --autofree tftp://${next-server}/ipxe/menu.ipxe ||
 iseq x${menu_choice} xlocal && goto menu_local ||
@@ -72,6 +81,12 @@ goto default
 :leave
 echo ${chain_target} ended without booting anything; leaving iPXE
 imgfetch tftp://${next-server}/ipxe/log/chain-ended-leaving-ipxe ||
+set chain_ended 1
+exit 1
+
+:local
+echo Local disk (ipxe/local.ipxe, from this machine's host script or Matchbox profile); leaving iPXE
+imgfetch tftp://${next-server}/ipxe/log/local-disk-leaving-ipxe ||
 set chain_ended 1
 exit 1
 

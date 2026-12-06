@@ -602,16 +602,18 @@ func (a *App) menuView(m *Machine, mac string, q url.Values, mb *MatchboxData) M
 	menuFile := exists(filepath.Join(a.cfg.Paths.TFTP, "ipxe", "menu.ipxe"))
 	switch {
 	case !a.cfg.Menu && menuFile:
-		v.Notes = append(v.Notes, "The menu is off here (UI_MENU is not 1) although ipxe/menu.ipxe asks for it: /menu.ipxe answers 404 and every boot goes on with the default. This is what it would list.")
+		v.Notes = append(v.Notes, "The menu is off here (UI_MENU=0) although ipxe/menu.ipxe asks for it: /menu.ipxe answers 404 and every boot goes on with the default. This is what it would list.")
 	case !a.cfg.Menu:
-		v.Notes = append(v.Notes, "The menu is off (UI_MENU is not 1): /menu.ipxe answers 404 and no machine is shown it. This is what it would list.")
+		v.Notes = append(v.Notes, "The menu is off (UI_MENU=0): /menu.ipxe answers 404 and no machine is shown it. This is what it would list.")
 	case !menuFile:
-		v.Notes = append(v.Notes, "No boot script asks for the menu: ipxe/menu.ipxe is not in the TFTP root (the ipxe stage writes it with UI_MENU=1). /menu.ipxe answers, but no machine is shown it.")
+		v.Notes = append(v.Notes, "No boot script asks for the menu: ipxe/menu.ipxe is not in the TFTP root (the ipxe stage writes it unless its UI_MENU is 0). /menu.ipxe answers, but no machine is shown it.")
 	}
 	if !a.matchboxOn() {
-		v.Notes = append(v.Notes, "Matchbox is off, so there are no offers: the menu has only the default, the iPXE shell and the local disk.")
+		v.Notes = append(v.Notes, "Matchbox is off, so there are no offers: no menu is shown and every boot goes on with the default.")
 	} else if len(v.Offers) == 0 {
-		v.Notes = append(v.Notes, "No Matchbox group offers a system: a group with the selector menu=<id> and metadata.menu.arch makes one an entry.")
+		v.Notes = append(v.Notes, "No Matchbox group offers a system: a group with the selector menu=<id> and metadata.menu.arch makes one an entry. Without an entry no menu is shown.")
+	} else if !v.any() {
+		v.Notes = append(v.Notes, "None of the offers is for this machine now (reasons below), so it is shown no menu: its boot goes on with the default.")
 	}
 	if mac != "" {
 		u := url.Values{"mac": {macHyphen(mac)}}
@@ -641,17 +643,40 @@ func ipxeText(s string, n int) string {
 	return out
 }
 
+// any reports whether the machine is offered at least one system. Without one
+// there is no menu: /menu.ipxe answers 404 and the boot goes on with the
+// default, as it does without the menu.
+func (v MenuView) any() bool {
+	for _, o := range v.Offers {
+		if o.Offered {
+			return true
+		}
+	}
+	return false
+}
+
+// menuNone is the body of the 404 for a machine that is offered nothing: for
+// a person who asks with curl, the same reasons the script ends with.
+func menuNone(v MenuView, script string) string {
+	out := "# No system of this boot server is offered to this machine (" + v.Target.Describe() + "): no menu, the boot goes on with the default.\n"
+	if i := strings.Index(script, "# Not offered to this machine:"); i >= 0 {
+		out += script[i:]
+	}
+	return out
+}
+
 // menuScript writes the iPXE script of a menu.
 //
 // How the script ends, for the script that chained it (ipxe/menu.ipxe of the
 // ipxe-build image):
 //
 //   - an offer that boots does not return;
-//   - "default" sets ${menu_choice} to "default" and exits with success: the
-//     caller goes on with the deployment's default (IPXE_CHAIN_URI);
-//   - "local", also what the timeout picks, sets ${menu_choice} to "local"
-//     and exits with status 1: the caller leaves iPXE, and the firmware goes
-//     on with its boot order.
+//   - "default", also what the timeout picks (and Esc), sets ${menu_choice}
+//     to "default" and exits with success: the caller goes on with the
+//     deployment's default (IPXE_CHAIN_URI), which is what the machine did
+//     before there was a menu;
+//   - "local" sets ${menu_choice} to "local" and exits with status 1: the
+//     caller leaves iPXE, and the firmware goes on with its boot order.
 func menuScript(v MenuView, instance, version, defaultChain string, now time.Time) string {
 	var lines []string
 	w := func(s ...string) { lines = append(lines, strings.Join(s, "")) }
@@ -708,7 +733,7 @@ func menuScript(v MenuView, instance, version, defaultChain string, now time.Tim
 		entries = append(entries, e)
 		w("item ", e.label, " ", ipxeText(o.Name, 72))
 	}
-	w("choose --timeout ", itoa(menuTimeoutMS), " --default local selected || goto local")
+	w("choose --timeout ", itoa(menuTimeoutMS), " --default default selected || goto default")
 	w("goto ${selected}")
 	for _, e := range entries {
 		w()

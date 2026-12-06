@@ -276,7 +276,7 @@ func TestMenuScript(t *testing.T) {
 		"item --gap Installers that ERASE a disk",
 		// iPXE must not expand what a group's name holds
 		"item o3 Installer $ {not_expanded}\n",
-		"choose --timeout 30000 --default local selected || goto local\n",
+		"choose --timeout 30000 --default default selected || goto default\n",
 		"chain --autofree http://${next-server}:8080/ipxe?menu=live-x86&hwaddr=${netX/mac:hexhyp}&uuid=${uuid}&serial=${serial:uristring}&hostname=${hostname:uristring}&domain=${domain:uristring}&arch=${buildarch:uristring} || goto failed\n",
 		":default\nclear menu_id\nset menu_choice default\nexit 0\n",
 		"set menu_id live-x86\nchain --autofree",
@@ -311,9 +311,12 @@ func TestMenuScript(t *testing.T) {
 		}
 	}
 
-	// no offers: still a menu
+	// no offer for the machine: no menu (404, so the boot script goes on with
+	// the default), and the reasons for a person who asks
 	w = do(t, h, "GET", "/menu.ipxe", lanClient, nil, nil)
-	if w.Code != 200 || strings.Contains(w.Body.String(), "item o1") || !strings.Contains(w.Body.String(), "item local") {
+	if w.Code != 404 || strings.Contains(w.Body.String(), "item ") || strings.Contains(w.Body.String(), "#!ipxe") ||
+		!strings.Contains(w.Body.String(), "no menu, the boot goes on with the default") ||
+		!strings.Contains(w.Body.String(), "#   live-x86 (groups/menu-live-x86.json): this machine's architecture is not known") {
 		t.Errorf("no arch: %d\n%s", w.Code, w.Body.String())
 	}
 	if w := do(t, h, "GET", "/menu.ipxe?mac=nonsense", lanClient, nil, nil); w.Code != 400 {
@@ -419,8 +422,9 @@ func TestMenuDecidesBoot(t *testing.T) {
 		}
 		return "", ""
 	}
-	if k, steps := kind(); k != "menu" || !strings.Contains(steps, "decides: boot menu (ipxe/menu.ipxe asks this ui)") || !strings.Contains(steps, "passed: default:") {
-		t.Errorf("menu on: %s\n%s", k, steps)
+	// this deployment offers nothing: the menu is on, but no menu is shown
+	if k, steps := kind(); k != "default" || !strings.Contains(steps, "passed: boot menu: no system is offered to this machine, so no menu is shown") || !strings.Contains(steps, "decides: default:") {
+		t.Errorf("menu on, nothing offered: %s\n%s", k, steps)
 	}
 	a.cfg.Menu = false
 	if k, steps := kind(); k != "default" || !strings.Contains(steps, "off: boot menu: ipxe/menu.ipxe asks this ui, whose menu is off") {
@@ -436,12 +440,66 @@ func TestMenuDecidesBoot(t *testing.T) {
 	}
 }
 
+// With an offer for the machine the menu is what its boot comes to, and the
+// default is what runs without a key.
+func TestMenuDecidesBootWithOffers(t *testing.T) {
+	d, a := menuDeployment(t)
+	mac := "52:54:00:00:00:42"
+	d.write(t, "tftp/ipxe/menu.ipxe", "#!ipxe\n")
+	d.write(t, "log/dnsmasq.log", fileLog(
+		"Dec  3 20:00:00 dnsmasq-dhcp[1]: 100 PXE(eth0) "+mac+" proxy",
+		"Dec  3 20:00:00 dnsmasq-dhcp[1]: 101 PXE(eth0) 192.0.2.42 "+mac+" ipxe/ipxe.kpxe",
+		"Dec  3 20:00:02 dnsmasq-tftp[1]: sent @ipxe/ipxe.kpxe to 192.0.2.42",
+		"Dec  3 20:00:04 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to 192.0.2.42",
+	))
+	newPoller(a).once(true)
+	for _, r := range a.machinesView().Machines {
+		if r.MAC != mac {
+			continue
+		}
+		var steps []string
+		for _, s := range r.Decision.Steps {
+			steps = append(steps, s.State+": "+s.Text)
+		}
+		all := strings.Join(steps, "\n")
+		if r.Decision.Kind != "menu" || !strings.Contains(all, "decides: boot menu (ipxe/menu.ipxe asks this ui)") ||
+			!strings.Contains(all, "no key for 30 s: the default") || !strings.Contains(all, "passed: default:") ||
+			!strings.Contains(r.Decision.What, "without a key for 30 s the default") {
+			t.Errorf("menu with offers: %s, %q\n%s", r.Decision.Kind, r.Decision.What, all)
+		}
+		return
+	}
+	t.Errorf("machine %s not listed", mac)
+}
+
+// The menu is on unless UI_MENU is 0.
+func TestMenuOnByDefault(t *testing.T) {
+	for v, want := range map[string]bool{"": true, "1": true, "0": false, " 0 ": false, "yes": true} {
+		c, err := loadConfig(func(k string) string {
+			switch k {
+			case "UI_MENU":
+				return v
+			case "LAN_SUBNET":
+				return "192.0.2.0/24"
+			}
+			return ""
+		})
+		if err != nil {
+			t.Fatalf("UI_MENU=%q: %v", v, err)
+		}
+		if c.Menu != want {
+			t.Errorf("UI_MENU=%q: menu %v, want %v", v, c.Menu, want)
+		}
+	}
+}
+
 func TestMenuOnMachinePage(t *testing.T) {
 	_, a := fullDeployment(t)
+	a.cfg.Menu = false
 	h := a.handler()
 	w := do(t, h, "GET", "/machines/"+macPi5, lanClient, nil, nil)
 	body := w.Body.String()
-	for _, want := range []string{"<h2>Boot menu</h2>", "arm64, Raspberry Pi 5, uefi", "The menu is off (UI_MENU is not 1)", "No Matchbox group offers a system"} {
+	for _, want := range []string{"<h2>Boot menu</h2>", "arm64, Raspberry Pi 5, uefi", "The menu is off (UI_MENU=0)", "No Matchbox group offers a system"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("Pi 5 page lacks %q", want)
 		}

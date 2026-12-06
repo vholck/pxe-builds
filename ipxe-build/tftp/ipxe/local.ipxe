@@ -1,0 +1,16 @@
+#!ipxe
+# Sends this machine to its local disk: ipxe/boot.ipxe leaves iPXE with a
+# failure status after this script, and the firmware goes on with its boot
+# order (the dnsmasq log shows a request for ipxe/log/local-disk-leaving-ipxe).
+#
+# From a host script (ipxe/hosts/<mac>.ipxe):
+#     chain tftp://${next-server}/ipxe/local.ipxe
+# From Matchbox, as a profile that a group gives to a machine:
+#     "boot": { "kernel": "tftp://${next-server}/ipxe/local.ipxe" }
+# (Matchbox writes "kernel <that address>" and "boot", and iPXE runs a script
+# it is told to boot.)
+#
+# It ends with a failure on purpose: that is what makes the scripts that
+# chained it return to boot.ipxe.
+set boot_local 1
+exit 1

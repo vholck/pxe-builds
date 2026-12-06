@@ -282,8 +282,10 @@ func markerText(m string) string {
 		return "chain of the default failed (" + strings.ReplaceAll(strings.TrimPrefix(m, "chain-failed-"), "-", " ") + ")"
 	case strings.HasPrefix(m, "netbootxyz-signature-check-failed"):
 		return "netboot.xyz signature check failed (" + strings.TrimPrefix(m, "netbootxyz-signature-check-failed-") + ")"
+	case m == "local-disk-leaving-ipxe":
+		return "sent to the local disk by its host script or Matchbox profile (ipxe/local.ipxe); left iPXE"
 	case m == "menu-local-leaving-ipxe":
-		return "boot menu: local disk (picked, or no key in time); left iPXE"
+		return "boot menu: local disk picked; left iPXE"
 	case strings.HasPrefix(m, "menu-chose-"):
 		return "boot menu: " + strings.TrimPrefix(m, "menu-chose-") + " picked"
 	case strings.HasPrefix(m, "menu-entry-failed-error-"):

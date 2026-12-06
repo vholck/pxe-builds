@@ -4,7 +4,7 @@ Web pages and a JSON API that show a network-boot deployment built from these im
 
 - **Machines**: every machine that has asked the deployment for anything, known or not, with its platform and firmware, what it boots, what decides that, when it last booted and how far that boot got.
 - **A page per machine**: what decides its boot and why (host script, Matchbox group, default, in the order the boot script tries them), what Matchbox would answer it now, its host script, and a timeline of its boots read from the logs. A name and a note can be given to it.
-- **The boot menu** (optional, `UI_MENU=1`): an iPXE script, made at the moment a machine asks, that lists the systems this deployment can boot on that machine. The machine's page shows the same list and, for every system left out, why. See [Boot menu](#boot-menu).
+- **The boot menu** (on unless `UI_MENU=0`): an iPXE script, made at the moment a machine asks, that lists the systems this deployment can boot on that machine. The machine's page shows the same list and, for every system left out, why. See [Boot menu](#boot-menu).
 - **Roots**: the NFS roots (clean roots with their versions, machine roots), the NFS clients, and which machines are configured to use each root.
 - **Disks**: the iSCSI bases and disks, which machine is connected to each, and which machines are configured to use it.
 - **Deployed**: what each image recorded about itself in `build-info/` of the mounted data directories (what it was built from and the settings it started with, see [Build and settings records](../README.md#build-and-settings-records); the older files of an image without these records are shown as they are), which optional services are on, which Raspberry Pis have their own firmware directory (UEFI), the ui's own settings (as set and as in effect), the logs it reads, free disk space.
@@ -106,7 +106,7 @@ The image has a health check (`/pxe-ui healthcheck`, a request to `/healthz`).
 | `UI_CLIENTS` | `LAN_SUBNET` | Who may connect: addresses and networks in CIDR notation, separated by commas or spaces (for example `192.0.2.0/24, 198.51.100.7`). Host names are not accepted. Others get HTTP 403. The container's own loopback is always allowed (health check). |
 | `UI_HIDE_MACS` | _(empty)_ | Machines left out of every page and API answer: MAC addresses separated by commas or spaces (for example `02:00:00:00:00:01, 02-00-00-00-00-02`). For addresses that are not machines, such as the made-up ones a DHCP test tool sends. Their requests are still read, so they are not shown under another machine. `/api/v1/instance` lists the setting as `hidden_macs`. The container stops with an error on a value that is not a MAC address. |
 | `LAN_SUBNET` | none | Your network in CIDR notation, used as the client list when `UI_CLIENTS` is empty. The container stops with an error when neither is set. |
-| `UI_MENU` | `0` | `1`: `/menu.ipxe` serves the [boot menu](#boot-menu). Any other value: it answers 404, and the machine pages show what the menu would list. Give the ipxe-build stage the same value: it makes the boot script ask for the menu. |
+| `UI_MENU` | `1` | `/menu.ipxe` serves the [boot menu](#boot-menu) to a machine that is offered at least one system. `0`: it answers 404 to every machine, and the machine pages show what the menu would list. Give the ipxe-build stage the same value: it makes the boot script ask for the menu. |
 | `MATCHBOX_ENABLED` | _(not set)_ | `1`: Matchbox is on, `0`: off, as for the ipxe-build stage. Not set: on while `ipxe/matchbox.ipxe` exists in the TFTP root (the stage writes it only with `MATCHBOX_ENABLED=1`). Decides whether Matchbox groups count in "what decides the boot". |
 | `UI_MATCHBOX_URL` | `http://127.0.0.1:8080` | Where Matchbox is asked for the preview. |
 | `PUID` | `500` | User the program runs as, and owner given to a root-owned `/data`. |
@@ -186,7 +186,7 @@ The pages are then at `http://<dnsmasq's address>:8082/`.
 | `/roots` | `GET /api/v1/roots` | NFS roots and clients. |
 | `/disks` | `GET /api/v1/disks` | iSCSI bases and disks. |
 | `/deployed` | `GET /api/v1/deployed` | What each image recorded about itself (`images`: per image the directory it was read from, `build` and `settings` when it has those records, `notes` on a record that could not be read, the other small files in `files`), services, Pis with their own firmware directory, the ui's own settings (`ui_settings`), logs, free space. |
-| | `GET /menu.ipxe?mac=<mac>&arch=<arch>&platform=<platform>` | The [boot menu](#boot-menu) of one machine as an iPXE script (plain text, not in the API envelope). 404 while `UI_MENU` is not `1`. |
+| | `GET /menu.ipxe?mac=<mac>&arch=<arch>&platform=<platform>` | The [boot menu](#boot-menu) of one machine as an iPXE script (plain text, not in the API envelope). 404 with `UI_MENU=0`, and for a machine that is offered no system (the body then says why, as text). |
 | | `GET /api/v1/instance` | The instance: name, colour, peers, version, port, clients, whether the boot menu is on, the state of each source directory. |
 | | `GET /healthz` | `{"status": "ok"}`. |
 | | `POST /machines/<mac>/name` | The one write: form fields `name` (up to 64 characters) and `note` (up to 500). Answers with a redirect to the machine's page. |
@@ -243,7 +243,8 @@ The boot scripts of these images ask the TFTP server for a file under `ipxe/log/
 | `chain-ended-leaving-ipxe` | the chain target ended without booting (netboot.xyz: "Boot from local hdd", also its choice after 5 minutes without a key); iPXE leaves with a failure status and the firmware goes on with its boot order |
 | `chain-failed-attempt-<n>-error-<e>` | chaining the default failed, attempt n of 5, iPXE error e |
 | `netbootxyz-signature-check-failed-error-<e>` | netboot.xyz's menu signature could not be checked |
-| `menu-local-leaving-ipxe` | "Boot from local disk" was picked in the [boot menu](#boot-menu), or no key was pressed in time; iPXE leaves with a failure status and the firmware goes on with its boot order |
+| `menu-local-leaving-ipxe` | "Boot from local disk" was picked in the [boot menu](#boot-menu); iPXE leaves with a failure status and the firmware goes on with its boot order |
+| `local-disk-leaving-ipxe` | the machine's host script or Matchbox profile ran `ipxe/local.ipxe`: sent to its local disk, iPXE leaves the same way |
 | `menu-chose-<id>` | the entry `<id>` was picked in the [boot menu](#boot-menu) |
 | `menu-entry-failed-error-<e>` | the picked entry did not start, iPXE error e; the menu is shown again |
 | `fcos-failed-<version>`, `fcos-no-extra-initrd-<version>`, `fcos-no-tree-<file>` | Fedora CoreOS boot of the coreos image failed, found no extra initrd, found no device tree |
@@ -268,7 +269,7 @@ In the order of `ipxe/boot.ipxe` of [ipxe-build](../ipxe-build/):
 
 1. the host script `ipxe/hosts/<mac>.ipxe` in the TFTP root, when it exists (if it fails or returns, the boot goes on with step 2);
 2. with Matchbox on, the group Matchbox matches for the machine's labels, and its profile;
-3. with the [boot menu](#boot-menu) on (`ipxe/menu.ipxe` in the TFTP root and `UI_MENU=1` here), the menu: what is picked in it, and the local disk when no key is pressed;
+3. with the [boot menu](#boot-menu) on (`ipxe/menu.ipxe` in the TFTP root, `UI_MENU` not `0` here) and at least one system offered to the machine, the menu: what is picked in it, and the default when no key is pressed;
 4. otherwise the default, `IPXE_CHAIN_URI` (shown as the boot file dnsmasq last named to iPXE).
 
 The labels are those of the machine's last request to Matchbox (`mac`, `uuid`, `serial`, `hostname`, `domain`, `arch`, as `ipxe/matchbox.ipxe` sends them; other labels are left out, and the request of a [boot menu](#boot-menu) entry is not counted at all). For a machine that never asked Matchbox only its MAC and the `arch` of its platform are known; the page says so, since a group that selects on other labels may match it as well.
@@ -277,9 +278,9 @@ The group is chosen with Matchbox's own rule, taken from its source (`storagepb/
 
 ## Boot menu
 
-With `UI_MENU=1` the ui answers `GET /menu.ipxe` with an iPXE menu of the systems this deployment can boot on the machine that asks. The script is made for each request from the files the ui already reads, so it is never out of date, and nothing is written into the deployment. A machine with a host script or a Matchbox group of its own never asks for it: those are tried first, as before.
+Unless `UI_MENU=0` the ui answers `GET /menu.ipxe` with an iPXE menu of the systems this deployment can boot on the machine that asks. A machine that is offered nothing gets no menu (404), so a deployment without offers boots as it did before. The script is made for each request from the files the ui already reads, so it is never out of date, and nothing is written into the deployment. A machine with a host script or a Matchbox group of its own never asks for it: those are tried first, as before.
 
-The ui only serves the script; a boot script has to chain it. With `UI_MENU=1` the stage of [ipxe-build](../ipxe-build/README.md#the-boot-menu) writes `ipxe/menu.ipxe` for that, and its `ipxe/boot.ipxe` chains it after the host script and Matchbox and goes on with the default when the ui gives no script. Set `UI_MENU=1` and the same `UI_PORT` for both. The line that asks:
+The ui only serves the script; a boot script has to chain it. Unless `UI_MENU=0` the stage of [ipxe-build](../ipxe-build/README.md#the-boot-menu) writes `ipxe/menu.ipxe` for that, and its `ipxe/boot.ipxe` chains it after the host script and Matchbox and goes on with the default when the ui gives no script. Give both the same `UI_MENU` and `UI_PORT`. The line that asks:
 
 ```
 chain --autofree --timeout 3000 http://${next-server}:8082/menu.ipxe?mac=${netX/mac:hexhyp}&arch=${buildarch:uristring}&platform=${platform:uristring}
@@ -329,7 +330,7 @@ An offer is listed when all of this holds; otherwise the machine's page and a co
 
 ### The script
 
-Sections of offers, then `Other` (the deployment's default, an iPXE shell, the local disk), then the installers that erase a disk. Without a key the entry "Boot from local disk" is picked after 30 seconds.
+Sections of offers, then `Other` (the deployment's default, an iPXE shell, the local disk), then the installers that erase a disk. The preselected entry is the deployment's default, and without a key it is picked after 30 seconds: the menu delays what the machine did before, it does not change it.
 
 A picked offer chains `http://${next-server}:8080/ipxe?menu=<id>&hwaddr=<mac>&uuid=...&serial=...&hostname=...&domain=...&arch=...`: the labels a boot script sends to Matchbox, except that the MAC goes as `hwaddr`. A group that selects the machine by `mac` and an offer therefore never match the same request. Before it chains, the entry sets `${menu_id}` to its id, for the profile's own requests to Matchbox: with `&menu=${menu_id}` in a template address the request carries both `mac` and `menu`, the offer and a group that selects by `mac` both match, and Matchbox takes the offer (of two groups with one selector each it takes the one whose `key=value` is the greater string, and `menu=` is greater than `mac=`). Booted through the machine's own group the variable is not set, the address ends in `&menu=`, and no offer matches an empty value. The ui shows such a request in the machine's boot ("boot menu entry `<id>`") and does not take its labels for the machine's own.
 
@@ -338,8 +339,8 @@ How the script ends, for the script that chained it:
 | Picked | The script | The caller should |
 |---|---|---|
 | an offer | does not return when the system boots; when it fails, it says so, asks the TFTP server for `ipxe/log/menu-entry-failed-error-<e>` and shows the menu again | nothing |
-| the default | sets `${menu_choice}` to `default` and exits with success | go on with its default (`IPXE_CHAIN_URI`) |
-| the local disk, or no key for 30 s | sets `${menu_choice}` to `local` and exits with status 1 | leave iPXE with a failure status, so that the firmware goes on with its boot order |
+| the default, or no key for 30 s | sets `${menu_choice}` to `default` and exits with success | go on with its default (`IPXE_CHAIN_URI`) |
+| the local disk | sets `${menu_choice}` to `local` and exits with status 1 | leave iPXE with a failure status, so that the firmware goes on with its boot order |
 
 `mac` may be left out of the request (a menu for "any machine of that architecture"; offers that need the machine's own root or disk are then left out). For trying by hand, `model=rpi4` and `firmware=uboot` fill in what the ui does not know about the machine:
 

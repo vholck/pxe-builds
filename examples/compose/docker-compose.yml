@@ -49,9 +49,10 @@ services:
     environment:
       <<: [*net_env, *user_env]
       MATCHBOX_ENABLED: ${MATCHBOX_ENABLED:-0}
-      # 1: machines without a script or Matchbox group of their own get the
-      # boot menu the ui service makes (profile "ui"), before the default
-      UI_MENU: ${UI_MENU:-0}
+      # machines without a script or Matchbox group of their own get the boot
+      # menu the ui service makes, before the default; 0 turns it off. Without
+      # the ui, or without a system to offer, the default runs as before.
+      UI_MENU: ${UI_MENU:-1}
       UI_PORT: ${UI_PORT:-8082}
       # ipxe.kpxe (iPXE's own drivers, default) or undionly.kpxe for BIOS clients;
       # MACs listed in IPXE_BIOS_UNDI_MACS get undionly.kpxe anyway
@@ -286,7 +287,7 @@ services:
       UI_PEERS: ${UI_PEERS:-}
       UI_CLIENTS: ${UI_CLIENTS:-}
       UI_HIDE_MACS: ${UI_HIDE_MACS:-}
-      UI_MENU: ${UI_MENU:-0}
+      UI_MENU: ${UI_MENU:-1}
       LAN_SUBNET: ${LAN_SUBNET:?set LAN_SUBNET in .env}
       MATCHBOX_ENABLED: ${MATCHBOX_ENABLED:-0}
     volumes:

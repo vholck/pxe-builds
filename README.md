@@ -146,7 +146,7 @@ The boot flow it gives:
 ```
 PC firmware (BIOS/UEFI) ─┐                      ┌─ ipxe/hosts/<mac>.ipxe  (one machine)
 Pi boot ROM → U-Boot ────┼─→ iPXE → boot.ipxe ──┼─ Matchbox profile       (optional)
-Pi boot ROM → UEFI ──────┘                      ├─ boot menu of the ui    (optional: what this server can boot on the machine)
+Pi boot ROM → UEFI ──────┘                      ├─ boot menu of the ui    (when it has a system to offer the machine)
                                                 └─ IPXE_CHAIN_URI         (default: netboot.xyz menu)
 ```
 

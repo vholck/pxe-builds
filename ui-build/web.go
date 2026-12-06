@@ -201,7 +201,7 @@ func (a *App) handler() http.Handler {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		if !a.cfg.Menu {
-			http.Error(w, "the boot menu of instance "+a.cfg.Instance+" is off (UI_MENU is not 1)", http.StatusNotFound)
+			http.Error(w, "the boot menu of instance "+a.cfg.Instance+" is off (UI_MENU=0)", http.StatusNotFound)
 			return
 		}
 		q := r.URL.Query()
@@ -221,7 +221,15 @@ func (a *App) handler() http.Handler {
 		a.eng.mu.RLock()
 		chain := a.eng.DefaultChain
 		a.eng.mu.RUnlock()
-		_, _ = w.Write([]byte(menuScript(a.menuView(m, mac, q, &mb), a.cfg.Instance, a.version, chain, a.now())))
+		v := a.menuView(m, mac, q, &mb)
+		script := menuScript(v, a.cfg.Instance, a.version, chain, a.now())
+		if !v.any() {
+			// no entry, no menu: the chain fails and boot.ipxe runs the default
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(menuNone(v, script)))
+			return
+		}
+		_, _ = w.Write([]byte(script))
 	})
 
 	// Pages

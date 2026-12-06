@@ -44,7 +44,7 @@ type Config struct {
 	Clients      []netip.Prefix
 	ClientsText  string
 	HideMACs     map[string]bool // machines left out of every page and API answer
-	Menu         bool            // UI_MENU=1: /menu.ipxe serves the boot menu
+	Menu         bool            // /menu.ipxe serves the boot menu; on unless UI_MENU=0
 	Matchbox     string          // "on", "off" or "auto" (from ipxe/matchbox.ipxe in the TFTP root)
 	MatchboxURL  string
 	PUID, PGID   int
@@ -64,7 +64,7 @@ var colourRE = regexp.MustCompile(`^(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|[a-zA-Z]{3,
 func loadConfig(getenv func(string) string) (Config, error) {
 	c := Config{
 		Enabled:      getenv("UI_ENABLED") == "1",
-		Menu:         strings.TrimSpace(getenv("UI_MENU")) == "1",
+		Menu:         strings.TrimSpace(getenv("UI_MENU")) != "0",
 		Port:         8082,
 		Instance:     strings.TrimSpace(getenv("UI_INSTANCE_NAME")),
 		Colour:       strings.TrimSpace(getenv("UI_INSTANCE_COLOUR")),

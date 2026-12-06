@@ -59,18 +59,28 @@ Enabled in `config/local/` by [build-ipxe.sh](build-ipxe.sh):
 
 ## The boot menu
 
-With `UI_MENU=1` the stage writes `ipxe/menu.ipxe`, and `boot.ipxe` chains it for every machine that has no script of its own in `ipxe/hosts/` and no Matchbox group: it asks the [ui](../ui-build/README.md#boot-menu) service on `UI_PORT` of the boot server for the menu of that machine (the systems the deployment can boot on it, then the default `IPXE_CHAIN_URI`, an iPXE shell and the local disk). Set `UI_MENU=1` and the same `UI_PORT` for the ui as well; it makes the menu.
+Unless `UI_MENU=0` the stage writes `ipxe/menu.ipxe`, and `boot.ipxe` chains it for every machine that has no script of its own in `ipxe/hosts/` and no Matchbox group: it asks the [ui](../ui-build/README.md#boot-menu) service on `UI_PORT` of the boot server for the menu of that machine (the systems the deployment can boot on it, then the default `IPXE_CHAIN_URI`, an iPXE shell and the local disk). The menu is a stop on the way to the default, not a replacement for it:
 
 | What happens | Then |
 |---|---|
+| No key is pressed for 30 s, or the default is picked | `IPXE_CHAIN_URI` runs, as without the menu |
 | A system is picked | it boots; if it fails, the menu says so and comes back |
-| The default is picked | `IPXE_CHAIN_URI` runs, as without the menu |
-| The local disk is picked, or no key is pressed for 30 s | iPXE is left with a failure status and the firmware goes on with its boot order; the dnsmasq log shows a request for `ipxe/log/menu-local-leaving-ipxe` |
-| The ui is stopped | the connection is refused at once; `IPXE_CHAIN_URI` runs |
+| The local disk is picked | iPXE is left with a failure status and the firmware goes on with its boot order; the dnsmasq log shows a request for `ipxe/log/menu-local-leaving-ipxe` |
+| The ui has no system to offer the machine (no Matchbox group with a `menu` selector fits it) | it answers 404: no menu is shown, `IPXE_CHAIN_URI` runs |
+| The ui is not running (`UI_ENABLED` is not `1`, or stopped) | the connection is refused at once; `IPXE_CHAIN_URI` runs |
 | The ui does not answer | given up after 3 s; `IPXE_CHAIN_URI` runs |
-| `UI_MENU` is not `1` | `ipxe/menu.ipxe` does not exist, no machine asks the ui; `IPXE_CHAIN_URI` runs |
+| `UI_MENU=0` | `ipxe/menu.ipxe` does not exist, no machine asks the ui; `IPXE_CHAIN_URI` runs |
 
-So an unattended machine without a script or group of its own now ends at the local disk after 30 s, where it used to load `IPXE_CHAIN_URI` (with netboot.xyz as the default that was its menu, which picks the local disk after 5 minutes).
+So a deployment without menu groups, or without the ui, boots exactly as before; with them, an unattended machine reaches the default 30 s later.
+
+## Sending a machine to its local disk
+
+`ipxe/local.ipxe` makes `boot.ipxe` leave iPXE with a failure status, so that the firmware goes on with its boot order (the dnsmasq log shows a request for `ipxe/log/local-disk-leaving-ipxe`). Use it for a machine that is installed and should start from its disk although it still asks the network first:
+
+- from a host script `ipxe/hosts/<mac>.ipxe`: `chain tftp://${next-server}/ipxe/local.ipxe`
+- from Matchbox, as a profile that a group gives to a machine: `"boot": { "kernel": "tftp://${next-server}/ipxe/local.ipxe" }` (Matchbox writes `kernel <address>` and `boot`; iPXE runs a script it is told to boot)
+
+Such a machine never gets to the menu or the default.
 
 ## Records
 
@@ -84,7 +94,7 @@ The image writes the two [build and settings records](../README.md#build-and-set
 | `PXE_LAN_IP`, `LAN_GATEWAY`, `LAN_NETMASK` | none (required) | as given |
 | `IPXE_CHAIN_URI` | none (required) | as used: a bare netboot.xyz address is recorded as the wrapper it is replaced by, with the given value in `effect` |
 | `MATCHBOX_ENABLED` | `0` | `1` or `0`; a value that is neither is recorded as `0`, with the given value in `effect` |
-| `UI_MENU` | `0` | `1` or `0`; a value that is neither is recorded as `0`, with the given value in `effect` |
+| `UI_MENU` | `1` | `1` or `0`; a value that is neither is recorded as `1`, with the given value in `effect` |
 | `UI_PORT` | `8082` | the port the boot menu is asked for on; a value that is not a number is recorded as `8082` |
 | `IPXE_BIOS_FILE` | `ipxe.kpxe` | the file BIOS clients get; a value that is neither file is recorded as `ipxe.kpxe`, with the given value in `effect` |
 | `IPXE_BIOS_UNDI_MACS` | _(empty)_ | the valid MAC addresses, lower case with colons, and their count in `effect` (with the number of entries ignored) |

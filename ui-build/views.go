@@ -218,21 +218,25 @@ func (a *App) decide(m *Machine, mb *MatchboxData, defaultChain string) Decision
 		}
 	}
 	// the boot menu: asked for by ipxe/menu.ipxe (written by the ipxe stage
-	// with UI_MENU=1), served by this program with UI_MENU=1
+	// unless its UI_MENU is 0), served by this program unless UI_MENU is 0,
+	// and only to a machine that is offered at least one system. It is a
+	// stop on the way, not an end: without a key the default runs.
 	menuFile := exists(filepath.Join(a.cfg.Paths.TFTP, "ipxe", "menu.ipxe"))
 	switch {
-	case menuFile && a.cfg.Menu:
+	case menuFile && a.cfg.Menu && a.menuView(m, m.MAC, nil, mb).any():
 		st := "passed"
 		if d.Kind == "" {
 			st = "decides"
 			d.Kind, d.By = "menu", "boot menu"
-			d.What = "the boot menu (listed below); without a key for 30 s the local disk"
+			d.What = "the boot menu (listed below); without a key for 30 s the default: " + describeChain(defaultChain)
 		}
-		d.Steps = append(d.Steps, Step{"boot menu (ipxe/menu.ipxe asks this ui): the machine picks a system, the default or the local disk; no key for 30 s: the local disk", st})
+		d.Steps = append(d.Steps, Step{"boot menu (ipxe/menu.ipxe asks this ui): the machine picks a system, the default or the local disk; no key for 30 s: the default", st})
+	case menuFile && a.cfg.Menu:
+		d.Steps = append(d.Steps, Step{"boot menu: no system is offered to this machine, so no menu is shown (ipxe/menu.ipxe asks this ui, which answers 404)", "passed"})
 	case menuFile:
-		d.Steps = append(d.Steps, Step{"boot menu: ipxe/menu.ipxe asks this ui, whose menu is off (UI_MENU is not 1), so it answers 404 and the boot goes on", "off"})
+		d.Steps = append(d.Steps, Step{"boot menu: ipxe/menu.ipxe asks this ui, whose menu is off (UI_MENU=0), so it answers 404 and the boot goes on", "off"})
 	default:
-		d.Steps = append(d.Steps, Step{"boot menu: off (no ipxe/menu.ipxe: UI_MENU of the ipxe stage is not 1)", "off"})
+		d.Steps = append(d.Steps, Step{"boot menu: off (no ipxe/menu.ipxe: UI_MENU of the ipxe stage is 0)", "off"})
 	}
 	st := "passed"
 	text := "default: " + describeChain(defaultChain)
@@ -661,7 +665,7 @@ func (a *App) settings() []SettingRow {
 	}
 	menu := "off: /menu.ipxe answers 404"
 	if c.Menu {
-		menu = "on: /menu.ipxe serves the boot menu"
+		menu = "on: /menu.ipxe serves the boot menu to a machine that is offered a system"
 	}
 	effect := map[string]string{
 		"UI_ENABLED": enabled, "UI_PORT": itoa(c.Port), "UI_INSTANCE_NAME": c.Instance, "UI_INSTANCE_COLOUR": c.Colour,
