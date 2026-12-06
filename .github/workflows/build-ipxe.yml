@@ -121,10 +121,13 @@ jobs:
         run: |
           set -eu
           docker push "${IMAGE_NAME}:${SHA}"
-          # Marks this set of build inputs as built (see the check step above)
-          docker tag "${IMAGE_NAME}:${SHA}" "${IMAGE_NAME}:${INPUTS_TAG}"
-          docker push "${IMAGE_NAME}:${INPUTS_TAG}"
           if [ "${TAG_LATEST}" = "true" ]; then
+            # Marks this set of build inputs as built (see the check step above).
+            # Only a build that is also pinned sets the mark: after a test build
+            # of another ref, a push of the same inputs to main would otherwise
+            # find the mark, skip, and leave the previous image pinned.
+            docker tag "${IMAGE_NAME}:${SHA}" "${IMAGE_NAME}:${INPUTS_TAG}"
+            docker push "${IMAGE_NAME}:${INPUTS_TAG}"
             docker tag "${IMAGE_NAME}:${SHA}" "${IMAGE_NAME}:latest"
             docker push "${IMAGE_NAME}:latest"
           fi
