@@ -280,6 +280,10 @@ func markerText(m string) string {
 		return "chain target ended without booting (menu: local disk); left iPXE"
 	case m == "chain-target-is-this-ipxe":
 		return "the DHCP server named this iPXE's own binary as the chain target; left iPXE instead of loading it again"
+	case m == "matchbox-answer-not-a-script":
+		return "port 8080 answered with something that is not an iPXE script (not Matchbox?); not run, went on"
+	case m == "menu-answer-not-a-script":
+		return "the boot menu port answered with something that is not an iPXE script (not the ui?); not run, went on to the default"
 	case strings.HasPrefix(m, "chain-failed-attempt-"):
 		return "chain of the default failed (" + strings.ReplaceAll(strings.TrimPrefix(m, "chain-failed-"), "-", " ") + ")"
 	case strings.HasPrefix(m, "netbootxyz-signature-check-failed"):

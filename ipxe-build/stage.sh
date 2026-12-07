@@ -98,7 +98,27 @@ case "${MATCHBOX_ENABLED:-0}" in
 # script of the profile whose group matches this machine; for a machine no
 # group matches it answers 404, this chain fails, and boot.ipxe goes on with
 # the default (IPXE_CHAIN_URI). Same labels as Matchbox's own /boot.ipxe.
-chain --autofree http://${next-server}:8080/ipxe?mac=${netX/mac:hexhyp}&uuid=${uuid}&serial=${serial:uristring}&hostname=${hostname:uristring}&domain=${domain:uristring}&arch=${buildarch:uristring}
+#
+# The answer is run only when it is an iPXE script. Under BIOS iPXE takes any
+# file it knows no other type for as a PXE program and runs it: another server
+# on that port that answered with a web page hung the machine. iPXE has no
+# command that tests an image's type, so the answer is fetched, its bytes are
+# put in a setting (imgset), and the first four, read as an IPv4 address, must
+# be 35.33.105.112 ("#!ip"). Anything else is dropped, the TFTP log gets a
+# request for ipxe/log/matchbox-answer-not-a-script, and boot.ipxe goes on.
+imgfetch --name mbx-answer http://${next-server}:8080/ipxe?mac=${netX/mac:hexhyp}&uuid=${uuid}&serial=${serial:uristring}&hostname=${hostname:uristring}&domain=${domain:uristring}&arch=${buildarch:uristring} || exit 1
+imgset --keep mbx_head mbx-answer || goto not_a_script
+iseq ${mbx_head:ipv4} 35.33.105.112 || goto not_a_script
+clear mbx_head
+chain --autofree mbx-answer && exit ||
+exit 1
+
+:not_a_script
+echo Port 8080 of ${next-server} answered with something that is not an iPXE script; not run.
+imgfree mbx-answer ||
+clear mbx_head
+imgfetch tftp://${next-server}/ipxe/log/matchbox-answer-not-a-script ||
+exit 1
 EOF
     own "$OUT/ipxe/matchbox.ipxe.stage-tmp"
     mv -f "$OUT/ipxe/matchbox.ipxe.stage-tmp" "$OUT/ipxe/matchbox.ipxe"
@@ -153,8 +173,26 @@ case "${UI_MENU:-1}" in
 # The ui service listens on port ${MENU_PORT} of this boot server and answers with
 # the boot menu of this machine; how the menu ends is described in boot.ipxe.
 # When the ui gives no script (not running, or nothing to offer this machine),
-# this chain fails and boot.ipxe goes on with the default (IPXE_CHAIN_URI).
-chain --autofree --timeout 3000 http://\${next-server}:${MENU_PORT}/menu.ipxe?mac=\${netX/mac:hexhyp}&arch=\${buildarch:uristring}&platform=\${platform:uristring}
+# this script fails and boot.ipxe goes on with the default (IPXE_CHAIN_URI).
+#
+# As in ipxe/matchbox.ipxe the answer is run only when it begins like an iPXE
+# script ("#!ip", 35.33.105.112 when its first four bytes are read as an IPv4
+# address): under BIOS iPXE would run a web page from another server on that
+# port as a program. The TFTP log then gets a request for
+# ipxe/log/menu-answer-not-a-script.
+imgfetch --name menu-answer --timeout 3000 http://\${next-server}:${MENU_PORT}/menu.ipxe?mac=\${netX/mac:hexhyp}&arch=\${buildarch:uristring}&platform=\${platform:uristring} || exit 1
+imgset --keep menu_head menu-answer || goto not_a_script
+iseq \${menu_head:ipv4} 35.33.105.112 || goto not_a_script
+clear menu_head
+chain --autofree menu-answer && exit ||
+exit 1
+
+:not_a_script
+echo Port ${MENU_PORT} of \${next-server} answered with something that is not an iPXE script; not run.
+imgfree menu-answer ||
+clear menu_head
+imgfetch tftp://\${next-server}/ipxe/log/menu-answer-not-a-script ||
+exit 1
 EOF
     own "$OUT/ipxe/menu.ipxe.stage-tmp"
     mv -f "$OUT/ipxe/menu.ipxe.stage-tmp" "$OUT/ipxe/menu.ipxe"

@@ -69,9 +69,12 @@ Unless `UI_MENU=0` the stage writes `ipxe/menu.ipxe`, and `boot.ipxe` chains it 
 | The ui has no system to offer the machine (no Matchbox group with a `menu` selector fits it) | it answers 404: no menu is shown, `IPXE_CHAIN_URI` runs |
 | The ui is not running (`UI_ENABLED` is not `1`, or stopped) | the connection is refused at once; `IPXE_CHAIN_URI` runs |
 | The ui does not answer | given up after 3 s; `IPXE_CHAIN_URI` runs |
+| Something else answers on that port with a file that is not an iPXE script (a web page, for example) | it is not run; the dnsmasq log shows a request for `ipxe/log/menu-answer-not-a-script`; `IPXE_CHAIN_URI` runs |
 | `UI_MENU=0` | `ipxe/menu.ipxe` does not exist, no machine asks the ui; `IPXE_CHAIN_URI` runs |
 
 So a deployment without menu groups, or without the ui, boots exactly as before; with them, an unattended machine reaches the default 30 s later.
+
+The answers of the ui and of Matchbox (`ipxe/matchbox.ipxe`, port 8080) are checked before they are run: both scripts fetch the answer and run it only when it begins like an iPXE script. Under BIOS iPXE runs a file of no other known type as a PXE program, so a web page from another server on one of these ports would be run as code and hang the machine (UEFI builds refuse it). iPXE has no command that tests an image's type; the scripts put the answer's bytes in a setting with `imgset` and compare the first four (`#!ip`), which is as far as a script can look. For a Matchbox answer that fails the check the dnsmasq log shows a request for `ipxe/log/matchbox-answer-not-a-script`, and the boot goes on as for a machine without a Matchbox group.
 
 ## Sending a machine to its local disk
 
