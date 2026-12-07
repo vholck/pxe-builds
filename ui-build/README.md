@@ -297,7 +297,7 @@ A Matchbox group whose only selector is `menu`. The group is the offer; nothing 
   "profile": "debian-nfs-shared-aarch64",
   "selector": { "menu": "debian-nfs-shared-aarch64" },
   "metadata": {
-    "menu": { "arch": ["arm64"], "section": "From this server", "erases_disk": false }
+    "menu": { "arch": ["arm64"], "section": "live", "erases_disk": false }
   }
 }
 ```
@@ -309,7 +309,7 @@ A Matchbox group whose only selector is `menu`. The group is the offer; nothing 
 | `metadata.menu.arch` | The architectures it fits: `x86_64`, `arm64`. | Required. An offer without it is offered to nobody (never guessed). An x86 machine under BIOS counts as `x86_64`. |
 | `metadata.menu.models` | The Raspberry Pi models it is limited to: `rpi3`, `rpi4`, `rpi5`. | Optional. Left out: every machine of the architecture. |
 | `metadata.menu.firmware` | The firmware it is limited to: `bios`, `uefi`, `uboot`. | Optional. Left out: every firmware. |
-| `metadata.menu.section` | The heading it is listed under. | Optional; `From this server` when left out. |
+| `metadata.menu.section` | The heading it is listed under, as one of three kinds: `live` (runs from RAM or from a shared read-only root; nothing is kept), `own` (the machine's own system, kept on the server: its own NFS root or iSCSI disk), `installer` (an installer that asks before it changes a disk). The menu prints the heading for the kind, the same words on every machine, in this order: live systems, own systems, entries without a section ("Systems of this server"), installers. | Optional. Any other text is printed as a heading of your own, after the entries without a section. Say what the entry does to the machine, not which hardware it is for: `models` and `arch` already keep an entry away from machines it does not fit. |
 | `metadata.menu.erases_disk` | `true`: the system installs onto a disk of the machine. | Such an entry is listed in its own section at the bottom, asks for the word `yes` before anything is loaded, and is never the entry the timeout picks. |
 
 Matchbox ignores `metadata.menu` (it passes a group's metadata to the profile's templates).

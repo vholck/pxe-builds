@@ -47,7 +47,7 @@ func menuDeployment(t *testing.T) (*deployment, *App) {
 	d.write(t, "tftp/coreos/initrd/extra.cpio", "x")
 	// the machine's own root: there for one machine only
 	group("menu-own-root", `{"id": "menu-own-root", "name": "Debian 13, the machine's own root", "profile": "debian-own",
-	 "selector": {"menu": "debian-own"}, "metadata": {"menu": {"arch": ["arm64", "x86_64"]}}}`)
+	 "selector": {"menu": "debian-own"}, "metadata": {"menu": {"arch": ["arm64", "x86_64"], "section": "own"}}}`)
 	profile("debian-own", nfsBoot("rw/debian-${mac:hexhyp}"))
 	// the machine's own iSCSI disk: there for the x86-64 UEFI machine only
 	group("menu-own-disk", `{"id": "menu-own-disk", "name": "Raspberry Pi OS on the machine's own disk", "profile": "own-disk",
@@ -55,7 +55,7 @@ func menuDeployment(t *testing.T) (*deployment, *App) {
 	profile("own-disk", `"boot": {"kernel": "https://example.org/k", "initrd": [], "args": ["iscsi_target_name=iqn.2026-11.pxe.stack:debian-${mac:hexhyp}"]}`)
 	// x86-64, assets there; with a template that names the menu entry
 	group("menu-live-x86", `{"id": "menu-live-x86", "name": "Debian live", "profile": "live-x86",
-	 "selector": {"menu": "live-x86"}, "metadata": {"menu": {"arch": ["x86_64"]}}}`)
+	 "selector": {"menu": "live-x86"}, "metadata": {"menu": {"arch": ["x86_64"], "section": "live"}}}`)
 	d.write(t, "matchbox/profiles/live-x86.json", `{"id": "live-x86", "generic_id": "hook.tmpl", `+
 		`"boot": {"kernel": "http://${next-server}:8080/assets/live/vmlinuz", "initrd": ["http://${next-server}:8080/assets/live/initrd.img"], "args": ["hooks='http://${next-server}:8080/generic?mac=${mac:hexhyp}&menu=${menu_id}'"]}}`)
 	d.write(t, "matchbox/assets/live/vmlinuz", "k")
@@ -268,7 +268,9 @@ func TestMenuScript(t *testing.T) {
 	for _, want := range []string{
 		"# Boot menu of instance test-lab for 52:54:00:00:00:21 (x86_64, uefi)",
 		"menu test-lab: systems of boot server ${next-server}",
-		"item --gap From this server:",
+		// a section key becomes its heading; no section is the plain heading, after it
+		"item --gap Live systems (run from RAM or a shared root, nothing is kept):\nitem o1 Debian live\n",
+		"item --gap Systems of this server:\nitem o2 UEFI only\n",
 		"item o1 Debian live\n",
 		"item o2 UEFI only\n",
 		"item default The default of this boot server\n",

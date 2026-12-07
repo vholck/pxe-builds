@@ -21,7 +21,7 @@ import (
 //	{"id": "menu-debian", "name": "Debian 13, shared root", "profile": "debian-nfs-shared-aarch64",
 //	 "selector": {"menu": "debian-nfs-shared-aarch64"},
 //	 "metadata": {"menu": {"arch": ["arm64"], "models": ["rpi4"], "firmware": ["uboot"],
-//	                       "section": "From this server", "erases_disk": false}}}
+//	                       "section": "live", "erases_disk": false}}}
 //
 // An offer is listed for a machine only when it fits the machine and what its
 // profile loads from this server is there. Every offer left out has its
@@ -34,8 +34,36 @@ var (
 	menuFirmwares = map[string]bool{"bios": true, "uefi": true, "uboot": true}
 )
 
+// Sections of the menu. A group names one of the three kinds by its key in
+// metadata.menu.section, and the menu prints the heading: what the entry does
+// to the machine in front of the reader, the same words on every platform. Any
+// other text is a heading of the deployment's own; no section is the plain
+// heading.
+var menuSectionHeadings = map[string]string{
+	"live":      "Live systems (run from RAM or a shared root, nothing is kept)",
+	"own":       "This machine's own system (kept on the server)",
+	"installer": "Installers (they ask before they change a disk)",
+}
+
+// menuSectionRank: live systems, own systems, entries without a section, the
+// deployment's own headings (by name), installers. Entries that erase a disk
+// are listed after all of these, under menuErasesSection.
+func menuSectionRank(section string) int {
+	switch section {
+	case menuSectionHeadings["live"]:
+		return 0
+	case menuSectionHeadings["own"]:
+		return 1
+	case menuDefaultSection:
+		return 2
+	case menuSectionHeadings["installer"]:
+		return 4
+	}
+	return 3
+}
+
 const (
-	menuDefaultSection = "From this server"
+	menuDefaultSection = "Systems of this server"
 	menuErasesSection  = "Installers that ERASE a disk (each asks for the word yes first)"
 	menuTimeoutMS      = 30000
 	// statusMaxAge: the nfs and iscsi services write their status file every
@@ -289,7 +317,9 @@ func (s *menuSources) offers(t MenuTarget, known map[string]string) []MenuOffer 
 			}
 		}
 		o.Section, o.Erases, o.Fits = mm.Section, mm.ErasesDisk, mm.fitsText()
-		if o.Section == "" {
+		if h, ok := menuSectionHeadings[o.Section]; ok {
+			o.Section = h
+		} else if o.Section == "" {
 			o.Section = menuDefaultSection
 		}
 		p := s.mb.profile(g.Profile)
@@ -402,9 +432,8 @@ func (s *menuSources) offers(t MenuTarget, known map[string]string) []MenuOffer 
 			return !a.Erases
 		}
 		if a.Section != b.Section {
-			// the default section first
-			if (a.Section == menuDefaultSection) != (b.Section == menuDefaultSection) {
-				return a.Section == menuDefaultSection
+			if ra, rb := menuSectionRank(a.Section), menuSectionRank(b.Section); ra != rb {
+				return ra < rb
 			}
 			return a.Section < b.Section
 		}
