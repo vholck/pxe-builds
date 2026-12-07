@@ -42,6 +42,8 @@ services:
       # shared device tree sources (Dockerfile: COPY --from=dts)
       additional_contexts:
         dts: ../dts
+        # Trusted Firmware-A patches (Dockerfile: COPY --from=tfa)
+        tfa: ../tfa
         # record.sh, which writes build-info/rpi-uboot/build.json (Dockerfile: COPY --from=build-info)
         build-info: ../build-info
     restart: "no"
@@ -58,6 +60,7 @@ services:
       UBOOT_PRE_DHCP_SLEEP: ${UBOOT_PRE_DHCP_SLEEP:-}
       UBOOT_LOCAL_BOOT_ORDER: ${UBOOT_LOCAL_BOOT_ORDER:-}
       UBOOT_RPI5_EFI_FDT: ${UBOOT_RPI5_EFI_FDT:-firmware}
+      UBOOT_RPI4_ARMSTUB: ${UBOOT_RPI4_ARMSTUB:-tfa}
       UBOOT_RPI5_ARMSTUB: ${UBOOT_RPI5_ARMSTUB:-tfa}
       CONSOLE_MAIN: ${CONSOLE_MAIN:-}
       UBOOT_VERSION_SUFFIX: ${UBOOT_VERSION_SUFFIX:-}

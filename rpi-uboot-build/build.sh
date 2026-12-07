@@ -76,6 +76,7 @@ build_model() {
   local MODEL=$1
   # Only the Pi 5 sets it (below): no upstream tree is handed over on the others.
   local UPSTREAM_DT=0
+  local LOCAL_ORDER=""
 
 # ── model config ──────────────────────────────────────────────────────────────
 case "${MODEL}" in
@@ -185,6 +186,17 @@ esac
 # ── skip build if artifacts already exist ────────────────────────────────────
 if [ "${FORCE_UBOOT_REBUILD:-0}" = "1" ]; then
   echo "[rpi-uboot-build] FORCE_UBOOT_REBUILD=1; removing existing artifacts."
+  rm -rf "$GENERIC"
+  [ "$NEEDS_BOOTCODE" = "1" ] && rm -f /out/bootcode.bin
+fi
+
+# The firmware files in the cache belong to the FIRMWARE_VERSION they were
+# fetched with (kept in firmware-version beside them). With another version the
+# cached build is redone: its files would otherwise stay, while the info file
+# and the build record name the new version. A cache from before this file
+# existed is redone once.
+if [ -d "$GENERIC" ] && [ "$(cat "$GENERIC/firmware-version" 2>/dev/null)" != "${FIRMWARE_VERSION}" ]; then
+  echo "[rpi-uboot-build] cached files are not from firmware ${FIRMWARE_VERSION}; removing them."
   rm -rf "$GENERIC"
   [ "$NEEDS_BOOTCODE" = "1" ] && rm -f /out/bootcode.bin
 fi
@@ -434,6 +446,8 @@ else
       "${RPI_FIRMWARE_URL}/raw/${FIRMWARE_VERSION}/boot/overlays/${dtbo}" \
       "$GENERIC/overlays/${dtbo}"
   done
+
+  echo "${FIRMWARE_VERSION}" > "$GENERIC/firmware-version"
 
   # ── write model tag ────────────────────────────────────────────────────────────
   FIRMWARE_SHA=$(curl -fsSL "https://api.github.com/repos/raspberrypi/firmware/commits/${FIRMWARE_VERSION}" \

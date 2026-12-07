@@ -37,6 +37,8 @@ services:
       # shared device tree sources (Dockerfile: COPY --from=dts)
       additional_contexts:
         dts: ../dts
+        # Trusted Firmware-A patches (Dockerfile: COPY --from=tfa)
+        tfa: ../tfa
         # record.sh, which writes build-info/rpi-uefi/build.json (Dockerfile: COPY --from=build-info)
         build-info: ../build-info
     restart: "no"
