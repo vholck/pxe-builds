@@ -241,6 +241,7 @@ The boot scripts of these images ask the TFTP server for a file under `ipxe/log/
 | Marker | Meaning |
 |---|---|
 | `chain-ended-leaving-ipxe` | the chain target ended without booting (netboot.xyz: "Boot from local hdd", also its choice after 5 minutes without a key); iPXE leaves with a failure status and the firmware goes on with its boot order |
+| `chain-target-is-this-ipxe` | the DHCP or ProxyDHCP server answered iPXE with the file iPXE itself was loaded as (it does not answer this build's user class with a script); iPXE leaves with a failure status instead of loading itself again and again |
 | `chain-failed-attempt-<n>-error-<e>` | chaining the default failed, attempt n of 5, iPXE error e |
 | `netbootxyz-signature-check-failed-error-<e>` | netboot.xyz's menu signature could not be checked |
 | `menu-local-leaving-ipxe` | "Boot from local disk" was picked in the [boot menu](#boot-menu); iPXE leaves with a failure status and the firmware goes on with its boot order |

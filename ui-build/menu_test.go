@@ -376,7 +376,7 @@ func TestMenuBootInLog(t *testing.T) {
 	if b.MenuAsk {
 		t.Errorf("menu asked for without ipxe/menu.ipxe in the log")
 	}
-	if markerText("menu-local-leaving-ipxe") == "menu-local-leaving-ipxe" || markerText("menu-chose-live-x86") != "boot menu: live-x86 picked" || !strings.Contains(markerText("menu-entry-failed-error-0x2d126001"), "0x2d126001") {
+	if markerText("chain-target-is-this-ipxe") == "chain-target-is-this-ipxe" || markerText("menu-local-leaving-ipxe") == "menu-local-leaving-ipxe" || markerText("menu-chose-live-x86") != "boot menu: live-x86 picked" || !strings.Contains(markerText("menu-entry-failed-error-0x2d126001"), "0x2d126001") {
 		t.Errorf("markers")
 	}
 }
