@@ -470,6 +470,42 @@ func TestJoinAmbiguousWindowAndAddressReuse(t *testing.T) {
 	}
 }
 
+// A host that reads published files over TFTP while exactly one machine
+// boots (a test, monitoring): the machine was seen at its own address seconds
+// before, so the other address's requests are not joined to its boot by time.
+// Seen on a deployment: a Pi 5 restarted from its OS (no boot ROM stage in the
+// boot), a test host fetched rpi/u-boot-rpi3.bin 16 s later, and the machine
+// was a "Raspberry Pi 3" with a Pi 3's menu until its next power-on.
+func TestOtherHostsDownloadIsNotTheBootingMachines(t *testing.T) {
+	d := newDeployment(t)
+	d.write(t, "log/dnsmasq.log", fileLog(
+		"Dec  7 04:28:33 dnsmasq-dhcp[1]: 1 vendor class: PXEClient",
+		"Dec  7 04:28:33 dnsmasq-dhcp[1]: 1 PXE(eth0) 2c:cf:67:00:00:05 proxy",
+		"Dec  7 04:28:33 dnsmasq-dhcp[1]: 1 tags: pi, eth0",
+		"Dec  7 04:28:33 dnsmasq-tftp[1]: sent @ipxe/snponly-arm64-rpi.efi to 192.0.2.75",
+		"Dec  7 04:28:33 dnsmasq-dhcp[1]: 2 vendor class: PXEClient:Arch:00011:UNDI:003010",
+		"Dec  7 04:28:33 dnsmasq-dhcp[1]: 2 user class: iPXE-mod",
+		"Dec  7 04:28:33 dnsmasq-dhcp[1]: 2 PXE(eth0) 192.0.2.75 2c:cf:67:00:00:05 tftp://192.0.2.1/ipxe/netbootxyz.ipxe",
+		"Dec  7 04:28:34 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to 192.0.2.75",
+		"Dec  7 04:28:49 dnsmasq-tftp[1]: sent @rpi/u-boot-rpi3.bin to 192.0.2.99",
+		"Dec  7 04:28:55 dnsmasq-tftp[1]: sent @rpi/u-boot-rpi4.bin to 192.0.2.99",
+	))
+	a := d.app(t, mustTime("2026-12-07T04:40:00Z"))
+	newPoller(a).once(true)
+	m, b := lastBoot(t, a, "2c:cf:67:00:00:05")
+	if b.PiModel != "" || m.PiModel != "" || b.IP != "192.0.2.75" {
+		t.Errorf("the other host's downloads set the model: boot %q, machine %q, address %s", b.PiModel, m.PiModel, b.IP)
+	}
+	for _, ev := range b.Events {
+		if strings.Contains(ev.Text, "u-boot-rpi") {
+			t.Errorf("the other host's download is an event of the boot: %s", ev.Text)
+		}
+	}
+	if u := a.eng.Unknown["192.0.2.99"]; u == nil || u.Requests != 2 {
+		t.Errorf("the other host's requests are not listed by address: %+v", a.eng.Unknown)
+	}
+}
+
 func TestHistorySurvivesRestartAndCap(t *testing.T) {
 	d, a := fullDeployment(t)
 	a.save()

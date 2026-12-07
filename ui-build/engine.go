@@ -248,6 +248,19 @@ func (e *Engine) ipOf(mac string) (string, time.Time) {
 	return ip, last
 }
 
+// seenElsewhere: mac was bound to an address other than ip, and that binding
+// was confirmed within the window before t in which byWindow joins by time.
+// A machine keeps one address through a boot, so a request from a second
+// address in those seconds is not its own.
+func (e *Engine) seenElsewhere(mac, ip string, t time.Time) bool {
+	for _, b := range e.Bindings {
+		if b.MAC == mac && b.IP != ip && !b.Last.Before(t.Add(-windowBefore)) && !b.From.After(t) {
+			return true
+		}
+	}
+	return false
+}
+
 // byWindow: the single MAC that got a ProxyDHCP answer near t, if exactly one.
 func (e *Engine) byWindow(t time.Time) string {
 	macs := map[string]bool{}
@@ -506,7 +519,11 @@ func (e *Engine) addTFTP(t *TFTPEvent) bool {
 		}
 	}
 	if mac == "" {
-		if m := e.byWindow(t.T); m != "" {
+		// Not when that machine has just been seen at another address: the
+		// request is then another host's (a test or monitoring host reading
+		// the published files while one machine boots; its download of
+		// rpi/u-boot-rpi3.bin made a Pi 5 a "Pi 3" until its next boot).
+		if m := e.byWindow(t.T); m != "" && !e.seenElsewhere(m, t.IP, t.T) {
 			mac = m
 			e.bind(t.IP, mac, t.T, "time")
 		}

@@ -207,7 +207,7 @@ A TFTP request names the client's IP address but not its MAC; a ProxyDHCP answer
 2. a PC firmware's request to port 4011, whose log line has both;
 3. a request for `ipxe/hosts/<mac>.ipxe` or `coreos/ignition/<mac>.ign` (the MAC in the file name);
 4. a Raspberry Pi's `<serial>/` folder, once that serial is known for a MAC (from the `serial` label the Pi sent to Matchbox, or an earlier join);
-5. when none of these is known: exactly one MAC got a ProxyDHCP answer from 60 s before to 5 s after the request. With two or more the request is not given to anyone.
+5. when none of these is known: exactly one MAC got a ProxyDHCP answer from 60 s before to 5 s after the request. With two or more the request is not given to anyone. Nor is it when that one machine was seen at another address in those 60 s: a machine keeps its address through a boot, so the request is another host's (one that reads files while the machine boots).
 
 The neighbour table says which machine has an address, not that the machine asked to boot. A binding known from it alone therefore starts no boot: it joins a request to a machine that is in a boot (it asked ProxyDHCP, or named itself in a path as in 3), and otherwise the request counts as not joined. So a host that only reads files from the TFTP server (monitoring, a test) is not listed as a booting machine.
 
