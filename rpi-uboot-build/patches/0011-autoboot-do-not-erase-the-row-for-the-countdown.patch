@@ -1,0 +1,61 @@
+diff --git a/common/autoboot.c b/common/autoboot.c
+index 4b80ddb..35a4f19 100644
+--- a/common/autoboot.c
++++ b/common/autoboot.c
+@@ -5,7 +5,6 @@
+  */
+ 
+ #include <config.h>
+-#include <ansi.h>
+ #include <autoboot.h>
+ #include <bootretry.h>
+ #include <cli.h>
+@@ -368,24 +367,35 @@ static int abortboot_key_sequence(int bootdelay)
+ 	return abort;
+ }
+ 
+-static void print_boot_delay(int bootdelay)
++/*
++ * The number is printed in a fixed width, so that a shorter number overwrites
++ * all of a longer one. The line is not erased first: on a video console an
++ * erase fills the text row across the whole screen, through a logo or a splash
++ * image shown beside the text.
++ */
++static void print_boot_delay(int bootdelay, int width)
+ {
+-	printf(ANSI_CLEAR_LINE "\rHit any key to stop autoboot: %d", bootdelay);
++	printf("\rHit any key to stop autoboot: %*d", width, bootdelay);
+ }
+ 
+ static int abortboot_single_key(int bootdelay)
+ {
+ 	int abort = 0;
++	int width = 1;
+ 	unsigned long ts;
++	int n;
++
++	for (n = bootdelay; n >= 10; n /= 10)
++		width++;
+ 
+-	print_boot_delay(bootdelay);
++	print_boot_delay(bootdelay, width);
+ 
+ 	/*
+ 	 * Check if key already pressed
+ 	 */
+ 	if (tstc()) {	/* we got a key press	*/
+ 		getchar();	/* consume input	*/
+-		print_boot_delay(0);
++		print_boot_delay(0, width);
+ 		abort = 1;	/* don't auto boot	*/
+ 	}
+ 
+@@ -407,7 +417,7 @@ static int abortboot_single_key(int bootdelay)
+ 			udelay(10000);
+ 		} while (!abort && get_timer(ts) < 1000);
+ 
+-		print_boot_delay(bootdelay);
++		print_boot_delay(bootdelay, width);
+ 	}
+ 
+ 	putc('\n');

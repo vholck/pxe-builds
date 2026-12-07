@@ -83,6 +83,16 @@ The patch masks the register to its low 16 bits where the driver reads it: in th
 
 Tested on a Pi 4 (2026-12-07): with the patch the TFTP file comes at once after the 16 MB download and again after a 100 MB download in the same iPXE session (9,455 acknowledgements for 9,437 data packets over four transfers); without it, on the same network, the transfer after the first download crawled in three of three tries.
 
+### `0011-autoboot-do-not-erase-the-row-for-the-countdown.patch`
+
+Ours; an upstream regression in v2026.10 that shows on every board with a display. U-Boot draws its logo in the top right corner of the screen and prints its text beside it. Since commit `af38567cad` ("autoboot: Fix inconsistent countdown output") the line `Hit any key to stop autoboot: 2` starts with the escape sequence "erase the whole line" every time it is printed. A serial terminal erases its line of text. U-Boot's video console fills the text row with the background colour across the full width of the screen, and the countdown's row lies within the height of the logo: from the first countdown line on, a black band one text row high runs through the logo.
+
+With the patch the countdown no longer erases anything. It returns to the start of the line and prints the line again with the number in a fixed width, the number of digits of the delay it starts from, so a shorter number covers all of a longer one (the reason the erase was added). The output on a serial console is the same line without the escape sequence.
+
+Not fixed upstream when written, and nothing posted about it (checked on `master`, `next` and Patchwork, 2026-12-07). The video console has no notion of where the logo is; upstream's `next` branch also teaches it "erase to the end of the line" (commit `32eb8bb43b`), which fills to the right edge of the screen in the same way, so a countdown that went back to that sequence would cut the logo too.
+
+Tested on a Pi 4 with a display (2026-12-07): without the patch a band of 24 pixel rows is missing from the logo from the first countdown line until iPXE takes the screen; with it the logo is whole in every captured frame, and the serial console shows the three countdown lines without the escape sequence. Built for the Pi 3 and Pi 5, not run there.
+
 ### `rpi5/0001` to `rpi5/0014`: Raspberry Pi 5 support (the RP1 chip)
 
 Upstream U-Boot has no driver for the RP1 chip, which carries the Pi 5's Ethernet and USB, so a stock build starts on a Pi 5 and then has no network. These patches add the missing pieces: the RP1 device with its clock, GPIO and pin drivers, Ethernet (macb) on the RP1, the board code that starts the RP1, and the defconfig changes.
