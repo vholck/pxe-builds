@@ -67,6 +67,13 @@ iseq x${menu_choice} xlocal && goto menu_local ||
 # ${chain_ended} to leave iPXE with a failure status, so the firmware goes on with
 # its boot order. The dnsmasq log shows a request for ipxe/log/chain-ended-leaving-ipxe.
 #
+# Error 0x7f0482ff is the same for a chain target that is an iPXE binary under
+# UEFI or U-Boot: its "exit 1" comes back as "Could not start image" with that
+# number (BIOS never comes back from a chained binary). Loading it again would
+# only repeat what it did. The binary had the network card while it ran, and
+# under U-Boot the card stays closed after its return (every request then ends
+# in "Connection timed out"), so the card is opened again for the log request.
+#
 # The chain target must not be the iPXE binary this iPXE was loaded as
 # (${loaded_as}, kept by the embedded script before its own DHCP request). A
 # DHCP or ProxyDHCP server that does not know this build's user class answers
@@ -74,12 +81,41 @@ iseq x${menu_choice} xlocal && goto menu_local ||
 # without end, and a Pi 3 under U-Boot hung in the second round. Then this
 # script says so, leaves a request for ipxe/log/chain-target-is-this-ipxe in
 # the TFTP log and leaves iPXE with a failure status.
+#
+# A chain target without a scheme (ipxe/menu.ipxe, pxelinux.0: what a DHCP
+# server that is not this image's dnsmasq may name) is a boot file name, and
+# those count from the root of the TFTP server. iPXE reads a name without a
+# scheme as relative to the running script instead, so from here it asks for
+# ipxe/<name>. When TFTP answers "not found" (error 0x2d12618e under UEFI and
+# U-Boot, 0x2d12613b under BIOS; so the name was asked for by TFTP), the same
+# name is asked for from the root ("/<name>"). If
+# it is not there either, the file is missing and the first form is kept for
+# the remaining attempts.
+# Seen 2026-12-08: a Pi under U-Boot asked five times for
+# ipxe/ipxe/snponly-arm64-rpi.efi before the embedded script, which runs with
+# the root as its base, loaded the file.
 isset ${loaded_as} && iseq ${chain_target} ${loaded_as} && goto same_binary ||
 set try:int32 0
+clear from_root
 :default
+iseq x${from_root} x1 && goto default_root ||
 chain --autofree ${chain_target} && exit ||
 set err ${errno}
 iseq ${err} 0x1 && goto leave ||
+iseq ${err} 0x7f0482ff && goto leave_binary ||
+isset ${from_root} && goto default_failed ||
+iseq ${err} 0x2d12618e && set from_root 1 && goto default ||
+iseq ${err} 0x2d12613b && set from_root 1 && goto default ||
+goto default_failed
+:default_root
+chain --autofree /${chain_target} && exit ||
+set root_err ${errno}
+iseq ${root_err} 0x1 && goto leave ||
+iseq ${root_err} 0x7f0482ff && goto leave_binary ||
+iseq ${root_err} 0x2d12618e && set from_root 0 && goto default_failed ||
+iseq ${root_err} 0x2d12613b && set from_root 0 && goto default_failed ||
+set err ${root_err}
+:default_failed
 inc try
 echo Chain of ${chain_target} failed (attempt ${try}, error ${err})
 imgfetch tftp://${next-server}/ipxe/log/chain-failed-attempt-${try}-error-${err} ||
@@ -95,6 +131,8 @@ imgfetch tftp://${next-server}/ipxe/log/chain-target-is-this-ipxe ||
 set chain_ended 1
 exit 1
 
+:leave_binary
+ifopen ||
 :leave
 echo ${chain_target} ended without booting anything; leaving iPXE
 imgfetch tftp://${next-server}/ipxe/log/chain-ended-leaving-ipxe ||

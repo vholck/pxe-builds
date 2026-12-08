@@ -240,7 +240,7 @@ The boot scripts of these images ask the TFTP server for a file under `ipxe/log/
 
 | Marker | Meaning |
 |---|---|
-| `chain-ended-leaving-ipxe` | the chain target ended without booting (netboot.xyz: "Boot from local hdd", also its choice after 5 minutes without a key); iPXE leaves with a failure status and the firmware goes on with its boot order |
+| `chain-ended-leaving-ipxe` | the chain target ended without booting (netboot.xyz: "Boot from local hdd", also its choice after 5 minutes without a key; or an iPXE binary as chain target that left by itself with a failure status); iPXE leaves with a failure status and the firmware goes on with its boot order |
 | `chain-target-is-this-ipxe` | the DHCP or ProxyDHCP server answered iPXE with the file iPXE itself was loaded as (it does not answer this build's user class with a script); iPXE leaves with a failure status instead of loading itself again and again |
 | `matchbox-answer-not-a-script` | port 8080 of the boot server answered the Matchbox request with something that does not begin like an iPXE script (another server on that port); the answer was not run and the boot went on as without a Matchbox group |
 | `menu-answer-not-a-script` | the same for the boot menu request (the ui's port): not run, the default follows |
