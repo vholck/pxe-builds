@@ -6,7 +6,7 @@ set -eux
 : "${CROSS_COMPILE:=aarch64-linux-gnu-}"
 : "${RPI_FIRMWARE_URL:=https://github.com/raspberrypi/firmware}"
 # Pinned raspberrypi/firmware commit the boot files come from
-: "${FIRMWARE_VERSION:=d38af811ee125d19492fc0666a29477619b2bc07}"
+: "${FIRMWARE_VERSION:=56306e81b6701ad72f2fb2a1ff1b543c1d4de332}"
 : "${EFI_ARM64_RPI_FILE:=ipxe/snponly-arm64-rpi.efi}"
 # Main console of the operating system (build.env; the same setting as under
 # UEFI). Becomes the environment variable console_main, read by patches/0007

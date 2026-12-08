@@ -21,9 +21,9 @@ set -eu
 MODELS="${MODEL:-rpi3 rpi4 rpi5}"
 : "${RPI_FIRMWARE_URL:=https://github.com/raspberrypi/firmware}"
 # Raspberry Pi firmware commits the boot files are taken from
-: "${START_ELF_VERSION:=d38af811ee125d19492fc0666a29477619b2bc07}"
-: "${DTB_VERSION:=d38af811ee125d19492fc0666a29477619b2bc07}"
-: "${DTBO_VERSION:=d38af811ee125d19492fc0666a29477619b2bc07}"
+: "${START_ELF_VERSION:=56306e81b6701ad72f2fb2a1ff1b543c1d4de332}"
+: "${DTB_VERSION:=56306e81b6701ad72f2fb2a1ff1b543c1d4de332}"
+: "${DTBO_VERSION:=56306e81b6701ad72f2fb2a1ff1b543c1d4de332}"
 # warn (default) = errors and warnings on serial, asserts do not halt, boots as
 # fast as release (measured on a Pi 4); release = quiet;
 # debug = full EDK2 debug output, asserts halt the boot
