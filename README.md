@@ -158,6 +158,21 @@ On a switch that runs spanning tree, set the port of every machine that network-
 
 How it looks: the machine's DHCP requests reach the DHCP server and the server answers (the switch's own software may pass DHCP on while the port is still closed), but the machine keeps asking; it works on some boots and not on others; a Pi 3 hangs after `bootcode.bin` or reaches the menu 30 s late. With the port set as edge, the same Pi 3 went from 4 failed boots in 7 to none in 10, and each later stage got its address about 3 s sooner.
 
+### Bootloader setting of a Pi 4 or Pi 5: the network install screen
+
+A Pi 4 or Pi 5 keeps a few settings of its own in the bootloader EEPROM on the board. Raspberry Pi's default bootloader images set `NET_INSTALL_AT_POWER_ON=1`: at every power-on the boot ROM shows its network install screen ("Configure this Raspberry Pi", with a QR code) before it goes on to boot. That time passes before any file of these images is fetched, so nothing here can shorten it.
+
+Measured on a Pi 5 (bootloader of 2026-10-30, boot order SD card then network, no SD card in it), power-on to the iPXE menu under U-Boot:
+
+| `NET_INSTALL_AT_POWER_ON` | Display attached | Power-ons | Time to the menu |
+|---|---|---|---|
+| `1` (default) | yes | 15 | 42 to 44 s in 14, 35 s in one |
+| `1` (default) | no | 8 | 36 to 38 s |
+| line removed | yes | 10 | 32 to 34 s |
+| line removed | no | 4 | 32 to 35 s |
+
+So the line costs about 10 s at each power-on of a Pi 5 with a display and about 4 s without one. By Raspberry Pi's documentation the screen is shown after a cold boot only (a restart was not measured here). To remove the line, boot Raspberry Pi OS on the board, run `sudo rpi-eeprom-config --edit`, delete the line and restart; the same command puts it back. With the line removed the bootloader no longer shows the screen by itself; [Raspberry Pi's documentation](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#NET_INSTALL_AT_POWER_ON) describes the setting and the others next to it. Not measured: a Pi 4, whose bootloader has the same setting.
+
 ## Design rules
 
 The builds follow these rules for every platform they serve (x86 BIOS and UEFI, Pi 3, Pi 4, Pi 5). A platform that cannot follow one has a row in [UPSTREAM.md](UPSTREAM.md) with the hardware reason.
