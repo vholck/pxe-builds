@@ -105,7 +105,7 @@ Details: [rpi-uboot-build/patches/README.md](rpi-uboot-build/patches/README.md) 
 | Applies to | What differs | Why | How |
 |---|---|---|---|
 | all | Pi 4 Ethernet: `ID_MODE_DIS` cleared for `rgmii-rxid` | After a firmware netboot, U-Boot's frames did not reach the wire at 1 Gbit/s on the tested board (the MAC counted them as sent), so DHCP never got an answer. Others report the same case as an unstable network rather than a dead one (see UPSTREAM-TRACKING.md) | Patch `0001`; analysis in [GENET-TX-FIX.md](rpi-uboot-build/GENET-TX-FIX.md) |
-| all | `discovered_ram_size` moved out of the area the relocation table uses | v2026.10 corrupts one of its own pointers at start; on the Pi 5 that crashed iPXE. Drop when upstream fixes it | Patch `0002` |
+| all | `discovered_ram_size` moved out of the area the relocation table uses | v2026.10 corrupts one of its own pointers at start; on the Pi 5 that crashed iPXE. Upstream has the same fix from v2027.01-rc4 on: drop at the bump to v2027.01 | Patch `0002` |
 | all | The SD controller wired to the WiFi chip is not scanned for a card | Cost 3.3 s on every Pi 4 boot | Patch `0003` |
 | all | PL011 serial driver drops characters received with an error flag | The Pi 5 firmware leaves a break character in the UART; U-Boot took it for a key and stopped at its prompt. The Pi 3's console is the same driver; the Pi 4's is the mini UART and is not affected | Patch `0005` |
 | all | Pi 3 SD driver forgets a command that failed | Without it every probe of an empty card slot printed `WARNING at drivers/mmc/bcm2835_sdhost.c:414` lines; upstream bug, Linux clears the request | Patch `0006` |
