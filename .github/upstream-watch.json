@@ -19,6 +19,7 @@
     { "id": "uboot-search-sdhci", "type": "patchwork-search", "server": "https://patchwork.ozlabs.org", "project": "uboot", "q": "sdhci", "row": "U-Boot 0003" },
     { "id": "uboot-search-proxydhcp", "type": "patchwork-search", "server": "https://patchwork.ozlabs.org", "project": "uboot", "q": "proxydhcp", "row": "U-Boot 0004" },
 
+    { "id": "linux-series-bcm2712-reorg", "type": "patchwork-series", "server": "https://patchwork.kernel.org", "series": 1237205, "row": "Linux RP1 UART0 node" },
     { "id": "linux-arm-search-rp1", "type": "patchwork-search", "server": "https://patchwork.kernel.org", "project": "linux-arm-kernel", "q": "rp1", "row": "Linux RP1 UART0 node" },
     { "id": "linux-dt-search-rp1", "type": "patchwork-search", "server": "https://patchwork.kernel.org", "project": "devicetree", "q": "rp1", "row": "Linux RP1 UART0 node" },
     { "id": "linux-arm-search-bcm2712", "type": "patchwork-search", "server": "https://patchwork.kernel.org", "project": "linux-arm-kernel", "q": "bcm2712", "row": "Linux RP1 UART0 node" },
