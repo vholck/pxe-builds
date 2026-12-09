@@ -7,7 +7,7 @@
 # The builder runs on the build machine's own architecture and cross-compiles
 # (Go needs no emulator for that); the final image has no RUN step, so a
 # multi-architecture build needs no QEMU either.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine3.24 AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.24 AS build
 ARG TARGETOS=linux
 ARG TARGETARCH
 ARG VERSION=dev
