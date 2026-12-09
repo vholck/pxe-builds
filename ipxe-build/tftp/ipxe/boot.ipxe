@@ -75,7 +75,9 @@ iseq x${menu_choice} xlocal && goto menu_local ||
 # in "Connection timed out"), so the card is opened again for the log request.
 #
 # The chain target must not be the iPXE binary this iPXE was loaded as
-# (${loaded_as}, kept by the embedded script before its own DHCP request). A
+# (${loaded_as}: the URI it was loaded from, tftp://<server>/<boot file> after
+# a firmware's PXE answer, kept by the embedded script; the chain target is
+# compared as it is and as a boot file name of this server). A
 # DHCP or ProxyDHCP server that does not know this build's user class answers
 # iPXE with the same boot file as the firmware; iPXE then started itself again
 # without end, and a Pi 3 under U-Boot hung in the second round. Then this
@@ -94,7 +96,11 @@ iseq x${menu_choice} xlocal && goto menu_local ||
 # Seen 2026-12-08: a Pi under U-Boot asked five times for
 # ipxe/ipxe/snponly-arm64-rpi.efi before the embedded script, which runs with
 # the root as its base, loaded the file.
-isset ${loaded_as} && iseq ${chain_target} ${loaded_as} && goto same_binary ||
+isset ${loaded_as} || goto not_same
+iseq ${chain_target} ${loaded_as} && goto same_binary ||
+iseq tftp://${next-server}/${chain_target} ${loaded_as} && goto same_binary ||
+iseq tftp://${next-server}${chain_target} ${loaded_as} && goto same_binary ||
+:not_same
 set try:int32 0
 clear from_root
 :default

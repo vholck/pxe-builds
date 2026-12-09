@@ -7,13 +7,17 @@
 
 # Identify as this iPXE build on the DHCP re-probe, so dnsmasq answers with the
 # chain target instead of handing out the iPXE binary again.
-# The file name this iPXE was loaded as, kept before the DHCP request below
-# replaces it: the firmware's PXE answer (or the answer of the iPXE that
-# chained this one) is still in the settings here. boot.ipxe compares it with
-# the chain target, to stop instead of loading the same binary again and again
-# behind a DHCP server that does not answer this build's user class with a
-# script. Not set when the firmware hands nothing over (U-Boot's bootefi).
-isset ${proxydhcp/filename} && set loaded_as ${proxydhcp/filename} || isset ${filename} && set loaded_as ${filename} ||
+# Where this iPXE itself was loaded from, kept here because ${cwuri} names the
+# running script once boot.ipxe runs. iPXE's ${cwuri} is at this point the
+# firmware's PXE answer as a URI (tftp://<server>/<boot file>; BIOS and UEFI
+# PXE), or the URI an iPXE that chained this binary fetched it from. boot.ipxe
+# compares it with the chain target, to stop instead of loading the same binary
+# again and again behind a DHCP server that does not answer this build's user
+# class with a script. Not set when the firmware hands nothing over (U-Boot's
+# bootefi). (The file name in the DHCP settings is not used for this: an iPXE
+# chained by an iPXE of this build still sees the script that one was answered
+# with, and took the script for itself.)
+isset ${cwuri} && set loaded_as ${cwuri} ||
 set user-class @IPXE_PRODUCT_NAME@
 # IPXE_IPV6=0 (default): "ifconf --configurator dhcp", IPv4 only. IPXE_IPV6=1:
 # "dhcp", which also waits for an IPv6 router; on a LAN without one that wait
@@ -46,8 +50,13 @@ isset ${next-server} && chain tftp://${next-server}/ipxe/boot.ipxe && exit ||
 # status 0 makes it open its setup menu and wait there (seen on the Pi 3 UEFI).
 isset ${chain_ended} && exit 1 ||
 
-# Without boot.ipxe the same check is made here (see loaded_as above).
-isset ${loaded_as} && iseq ${chain_target} ${loaded_as} && goto same_binary ||
+# Without boot.ipxe the same check is made here (see loaded_as above; the
+# chain target may be a URI or a boot file name, with or without a leading /).
+isset ${loaded_as} || goto not_same
+iseq ${chain_target} ${loaded_as} && goto same_binary ||
+iseq tftp://${next-server}/${chain_target} ${loaded_as} && goto same_binary ||
+iseq tftp://${next-server}${chain_target} ${loaded_as} && goto same_binary ||
+:not_same
 chain --autofree ${chain_target} || @IPXE_ON_FAILURE@
 exit
 
