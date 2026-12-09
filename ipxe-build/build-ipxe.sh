@@ -155,10 +155,6 @@ run_make() {
   make -j"$CPUS" "EXTRAVERSION=-$BUILD_LABEL" EMBED=autoexec.ipxe $TRUST_ARG $debug_arg "$@"
 }
 arm64() { run_make CROSS_COMPILE=aarch64-linux-gnu- "$@"; }
-# NAP_NULL disables iPXE's idle CPU sleep. Under U-Boot's bootefi nothing can wake
-# the CPU again (no interrupt support), which freezes the menu on a Raspberry Pi.
-nap_null_on()  { printf '#undef NAP_EFI\n#define NAP_NULL\n' > config/local/nap.h; }
-nap_null_off() { rm -f config/local/nap.h; }
 # snp.efi does not build on every iPXE revision/arch; it is an optional extra.
 install_if_built() {
   if [ -f "$1" ]; then install -Dm0644 "$1" "$2"; else echo "WARNING: $1 was not built; skipping $2"; fi
@@ -186,11 +182,10 @@ rm -rf bin-x86_64-efi/
 
 arm64 bin-arm64-efi/snponly.efi
 install -Dm0644 bin-arm64-efi/snponly.efi "$BIN/snponly-arm64.efi"
-rm -rf bin-arm64-efi/
-
-nap_null_on
-arm64 bin-arm64-efi/snponly.efi
-nap_null_off
+# The same program under the name U-Boot on a Raspberry Pi asks for
+# (EFI_ARM64_RPI_FILE in build.env). It used to be a second build without CPU
+# idle sleep, because under U-Boot nothing wakes a halted CPU; with patch 0004
+# every EFI build sees U-Boot at run time and does not halt there.
 install -Dm0644 bin-arm64-efi/snponly.efi "$BIN/snponly-arm64-rpi.efi"
 rm -rf bin-arm64-efi/
 
@@ -213,12 +208,7 @@ if [ "$BUILD_EXTRAS" = "1" ]; then
   arm64 bin-arm64-efi/snp.efi || true
   install -Dm0644 bin-arm64-efi/ipxe.efi "$BIN/ipxe-arm64.efi"
   install_if_built bin-arm64-efi/snp.efi "$BIN/snp-arm64.efi"
-  rm -rf bin-arm64-efi/
-
-  nap_null_on
-  arm64 bin-arm64-efi/ipxe.efi
-  arm64 bin-arm64-efi/snp.efi || true
-  nap_null_off
+  # the -rpi names are kept as copies (see snponly-arm64-rpi.efi above)
   install -Dm0644 bin-arm64-efi/ipxe.efi "$BIN/ipxe-arm64-rpi.efi"
   install_if_built bin-arm64-efi/snp.efi "$BIN/snp-arm64-rpi.efi"
   rm -rf bin-arm64-efi/
@@ -251,7 +241,6 @@ record_option BUILD_ID "$BUILD_LABEL"
 record_option EMBED "autoexec.ipxe (build-info/ipxe/autoexec.ipxe.embedded)"
 [ -z "$TRUST_ARG" ] || record_option TRUST "ca-ipxe-org.crt, ca-netboot-xyz.crt"
 [ -z "${IPXE_DEBUG:-}" ] || record_option DEBUG "$IPXE_DEBUG"
-record_option NAP_NULL "defined in the -rpi builds (no CPU idle sleep under U-Boot)"
 # The build settings (build.env); IPXE_REF is the component's commit.
 record_setting IPXE_PRODUCT_NAME "$IPXE_PRODUCT_NAME" iPXE-mod
 record_setting IPXE_KEYBOARD_MAP "$IPXE_KEYBOARD_MAP" us

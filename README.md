@@ -39,8 +39,7 @@ The full list, with the reason and the evidence for each item, is [UPSTREAM.md](
 - Pinned to an iPXE master commit with the TLS 1.3 fixes that the last release (v2.0.0) lacks; HTTPS downloads from Flatcar, Alpine, Debian and NixOS servers work.
 - netboot.xyz works on arm64: iPXE reports netboot.xyz's version so the menu does not replace it with its own x86 binary, and it trusts the netboot.xyz CA so the menu's signature checks pass.
 - BIOS clients get `ipxe.kpxe` (iPXE's own network drivers, the card's PXE ROM as fallback) instead of `undionly.kpxe`: 13 to 23 times faster downloads in tests. Cards whose driver fails can be listed for `undionly.kpxe`.
-- A second arm64 build without CPU idle sleep, because the normal one freezes under U-Boot on the Pis.
-- Fixes (patches): a device tree loaded with `fdt` keeps the board's MAC address and console; it is passed through U-Boot's device tree fixups; NFS downloads no longer fail when the portmapper answers late.
+- Fixes (patches): a device tree loaded with `fdt` keeps the board's MAC address and console; it is passed through U-Boot's device tree fixups; NFS downloads no longer fail when the portmapper answers late; the UEFI builds no longer freeze under U-Boot (they do not halt the CPU there), so one arm64 build serves UEFI firmware and U-Boot.
 - HTTPS, NFS, FTP, `imgverify`, NTP and debugging commands compiled in; IPv4 only by default (saves about 4 s per boot without an IPv6 router).
 
 **U-Boot for the Pis** ([details](UPSTREAM.md#u-boot-rpi-uboot-build))

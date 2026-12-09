@@ -8,7 +8,7 @@ Builds iPXE for every kind of client and packages it, with the boot scripts and 
 | `undionly.kpxe` | x86 BIOS PXE through the card's PXE ROM only, for cards whose iPXE driver fails |
 | `snponly-x86_64.efi` | x86-64 UEFI |
 | `snponly-arm64.efi` | arm64 UEFI, including a Pi under the UEFI firmware |
-| `snponly-arm64-rpi.efi` | every Pi under U-Boot (built without CPU idle sleep) |
+| `snponly-arm64-rpi.efi` | every Pi under U-Boot: the same program as `snponly-arm64.efi`, under the file name compiled into U-Boot |
 
 Boot scripts: [autoexec.ipxe](autoexec.ipxe) (embedded), [tftp/ipxe/boot.ipxe](tftp/ipxe/boot.ipxe) (per-machine script, Matchbox, the boot menu, then the default), [tftp/ipxe/netbootxyz.ipxe](tftp/ipxe/netbootxyz.ipxe). Every difference from upstream iPXE is in the iPXE section of [UPSTREAM.md](../UPSTREAM.md).
 

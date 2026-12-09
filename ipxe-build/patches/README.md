@@ -39,3 +39,19 @@ iPXE's NFS client asks the portmapper for the MOUNT port, connects to mountd, an
 The patch makes `nfs_step()` wait until the portmapper is done and the NFS connection is open; the connection's window change calls it again.
 
 Tested 2026-11-25 in the x86 BIOS VM (`undionly.kpxe`), five `imgfetch nfs://192.168.1.202/ro/debian/boot/netboot/version` in a row, with portmapper replies (TCP source port 111) delayed by 400 ms on the VM's tap (`tc netem`): without the patch 5 of 5 failed with `0x420e2001`, with it 5 of 5 fetched, also at 1500 ms, and the 12 MB Debian kernel loaded twice at 400 ms. UEFI and arm64 builds compile the same code but were not run against the delay. Without the delay both builds fetched all five.
+
+## `0004-efi-do-not-halt-the-cpu-under-u-boot.patch`
+
+Whenever iPXE waits (for a key, a packet, a timer), its UEFI builds halt the CPU until the next interrupt (`efi_cpu_nap()`, `wfi` on arm64, `hlt` on x86). UEFI firmware has a timer interrupt that ends the halt. U-Boot's UEFI implementation has no interrupts at all (it polls its timer events), so the CPU never wakes: iPXE draws its menu or prompt and freezes there, with no output, no network and no answer to a key, until the power is cycled.
+
+iPXE's answer is a second build with the option `NAP_NULL`, which never halts. This repository had one, `snponly-arm64-rpi.efi`, for the Pis under U-Boot. That left a hole: a DHCP server that names the normal arm64 binary to iPXE (one that does not know this build's user class, and gives every ARM64 UEFI client `snponly-arm64.efi`) made the first iPXE load the second, which froze the board at the menu.
+
+The patch makes `efi_cpu_nap()` look at the firmware vendor in the EFI system table once: when it is `Das U-Boot` (U-Boot's name for itself on every architecture), iPXE does not halt. Under any other firmware it halts as before. So one arm64 build serves UEFI firmware and U-Boot; `snponly-arm64-rpi.efi` is now a copy of `snponly-arm64.efi`, kept under the file name compiled into U-Boot. The x86-64 UEFI build gets the same check.
+
+Tested 2026-12-09 on a Raspberry Pi 3B from a build of this tree (iPXE `b847e5f`, U-Boot 2026.10):
+
+- Before, with the two separate builds: `chain tftp://${next-server}/ipxe/snponly-arm64.efi` from the iPXE shell under U-Boot showed the menu and took no key.
+- With the patch, under U-Boot: U-Boot loads the patched build as `snponly-arm64-rpi.efi` (the first run of that build with the idle halt compiled in), menu, shell, Debian and Raspberry Pi OS boot as before; the chained `snponly-arm64.efi` shows its menu after 11 s, counts its timeout down, takes keys and opens its shell. A DHCP server set to name `ipxe/snponly-arm64.efi` or `ipxe/snponly-arm64-rpi.efi` to this board's iPXE: the second iPXE runs its menu to the timeout and then leaves with the message that the server names its own file again (no freeze).
+- Under the UEFI firmware (EDK2): the same checks pass. The halt is still compiled in and taken there; that the CPU really sleeps was not measured (the power drawn while idle was not compared).
+- x86 BIOS and x86-64 UEFI in QEMU (SeaBIOS, OVMF): 22 boot cases pass. x86 under U-Boot was not run.
+- Raspberry Pi 4 and 5: not run; the patch has no board-specific code.

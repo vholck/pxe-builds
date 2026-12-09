@@ -1,0 +1,57 @@
+diff --git a/src/interface/efi/efi_nap.c b/src/interface/efi/efi_nap.c
+index 9d97dae..e457fe1 100644
+--- a/src/interface/efi/efi_nap.c
++++ b/src/interface/efi/efi_nap.c
+@@ -33,6 +33,38 @@ FILE_SECBOOT ( PERMITTED );
+  *
+  */
+ 
++/** Firmware vendor string of U-Boot's UEFI implementation */
++static const wchar_t efi_uboot_vendor[] = L"Das U-Boot";
++
++/** Firmware can wake a halted CPU (zero until checked, then 1 or -1) */
++static int efi_nap_wakes;
++
++/**
++ * Check whether the firmware can wake a halted CPU
++ *
++ * @ret wakes		Firmware can wake a halted CPU
++ */
++static int efi_nap_check ( void ) {
++	const CHAR16 *vendor = efi_systab->FirmwareVendor;
++	unsigned int i;
++
++	/* U-Boot's UEFI implementation has no interrupts: its timer
++	 * events are polled.  Nothing would ever wake a halted CPU,
++	 * and so the first wait for a key or a packet would never
++	 * end.
++	 */
++	if ( ! vendor )
++		return 1;
++	for ( i = 0 ; i < ( sizeof ( efi_uboot_vendor ) /
++			    sizeof ( efi_uboot_vendor[0] ) ) ; i++ ) {
++		if ( vendor[i] != efi_uboot_vendor[i] )
++			return 1;
++	}
++	DBGC ( &efi_nap_wakes, "EFI firmware is U-Boot: not halting the "
++	       "CPU while idle\n" );
++	return -1;
++}
++
+ /**
+  * Sleep until next interrupt
+  *
+@@ -50,8 +82,12 @@ static void efi_cpu_nap ( void ) {
+ 	 * If a shutdown is in progess, there may be nothing to
+ 	 * generate an interrupt since the timer is disabled in the
+ 	 * first step of ExitBootServices().
++	 *
++	 * Some firmware generates no interrupts at all.
+ 	 */
+-	if ( ! efi_shutdown_in_progress )
++	if ( ! efi_nap_wakes )
++		efi_nap_wakes = efi_nap_check();
++	if ( ( efi_nap_wakes > 0 ) && ( ! efi_shutdown_in_progress ) )
+ 		cpu_halt();
+ }
+ 

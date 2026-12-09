@@ -37,6 +37,8 @@
     { "id": "ipxe-rp1", "type": "github-search", "q": "repo:ipxe/ipxe rp1 OR cgem OR \"raspberry pi\" OR bcm2712", "row": "iPXE ipxe/0002, 0004" },
     { "id": "ipxe-nfs", "type": "github-search", "q": "repo:ipxe/ipxe nfs", "row": "iPXE pxe patch 0003" },
     { "id": "ipxe-nfs-step-no-wait", "type": "github-file", "repo": "ipxe/ipxe", "path": "src/net/oncrpc/nfs_open.c", "pattern": "char\\s+\\*path_component;\\s*if \\( ! xfer_window \\( &nfs->nfs_intf \\) \\)", "while_matching": "upstream nfs_step() still sends LOOKUP before the NFS connection is open: our pxe patch 0003 is still needed", "row": "iPXE pxe patch 0003" },
+    { "id": "ipxe-nap-uboot", "type": "github-search", "q": "repo:ipxe/ipxe cpu_nap OR NAP_NULL OR NAP_EFI OR wfi", "row": "iPXE pxe patch 0004" },
+    { "id": "ipxe-efi-nap-halts", "type": "github-file", "repo": "ipxe/ipxe", "path": "src/interface/efi/efi_nap.c", "pattern": "if \\( ! efi_shutdown_in_progress \\)\\s*cpu_halt\\(\\);", "while_matching": "upstream efi_cpu_nap() still halts the CPU under every firmware: our pxe patch 0004 is still needed", "row": "iPXE pxe patch 0004" },
     { "id": "ipxe-fdt", "type": "github-search", "q": "repo:ipxe/ipxe fdt OR dtb OR \"device tree\" OR DT_FIXUP OR local-mac-address", "row": "iPXE pxe patches 0001, 0002" },
     { "id": "dracut-rp1", "type": "github-search", "q": "repo:dracut-ng/dracut rp1 OR \"raspberry pi 5\"", "row": "Other: CoreOS extra initrd" },
     { "id": "fcos-rp1", "type": "github-search", "q": "repo:coreos/fedora-coreos-tracker rp1 OR rpi5 OR \"raspberry pi 5\"", "row": "Other: CoreOS extra initrd" },
