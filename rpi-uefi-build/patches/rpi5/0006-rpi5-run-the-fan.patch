@@ -17,16 +17,18 @@ RPI5_FAN_MAX_TEMP, off again 5 degrees below the start. With
 RPI5_FAN_MODE 1 the pin is driven low (full speed), with 0 it is left
 alone.
 
-At ExitBootServices nothing adjusts the fan any more, so the pin is
-driven low for the operating system. A fan driver takes the pin back by
-selecting its PWM function. The Pi 500 has no fan connector and is left
-alone.
+At ExitBootServices nothing adjusts the fan any more, so it is left at
+RPI5_FAN_OS_PERCENT for the operating system: the PWM keeps that duty
+(Linux 7.3 without a driver for it leaves the PWM's clock and the pin
+alone), or, for 100, the pin is driven low, which needs no clock. A fan
+driver takes the fan over from there. The Pi 500 has no fan connector
+and is left alone.
 ---
 diff --git a/Platform/RaspberryPi/RPi5/Drivers/Rp1FanDxe/Rp1FanDxe.c b/Platform/RaspberryPi/RPi5/Drivers/Rp1FanDxe/Rp1FanDxe.c
 new file mode 100644
 --- /dev/null
 +++ b/Platform/RaspberryPi/RPi5/Drivers/Rp1FanDxe/Rp1FanDxe.c
-@@ -0,0 +1,384 @@
+@@ -0,0 +1,401 @@
 +/** @file
 +  The fan of a Raspberry Pi 5.
 +
@@ -45,9 +47,10 @@ new file mode 100644
 +  FAN_HYSTERESIS_MC below the start. In mode 1 the pin is driven low: full
 +  speed. In mode 0 the pin is left as the bootloader set it.
 +
-+  At ExitBootServices nothing adjusts the fan any more, so the pin is driven
-+  low for the operating system. A fan driver takes the pin back by selecting
-+  its PWM function. The Pi 500 has no fan connector and is left alone.
++  At ExitBootServices nothing adjusts the fan any more, so it is left at
++  RPI5_FAN_OS_PERCENT for the operating system: the PWM keeps that duty, or,
++  for 100, the pin is driven low, which needs no clock. A fan driver takes the
++  fan over from there. The Pi 500 has no fan connector and is left alone.
 +
 +  SPDX-License-Identifier: BSD-2-Clause-Patent
 +**/
@@ -74,6 +77,9 @@ new file mode 100644
 +#endif
 +#ifndef RPI5_FAN_MAX_TEMP
 +#define RPI5_FAN_MAX_TEMP  75
++#endif
++#ifndef RPI5_FAN_OS_PERCENT
++#define RPI5_FAN_OS_PERCENT  40
 +#endif
 +
 +#define FAN_MIN_PERCENT    30
@@ -327,7 +333,20 @@ new file mode 100644
 +  }
 +
 +  mRampActive = FALSE;
-+  FanFull ();
++
++  //
++  // Full speed needs no PWM and no clock: the pin is driven low.
++  //
++  if (RPI5_FAN_OS_PERCENT >= 100) {
++    FanFull ();
++    return;
++  }
++
++  MmioWrite32 (
++    mRp1Base + RP1_PWM1_BASE + FAN_PWM_DUTY (FAN_PWM_CHANNEL),
++    FAN_PWM_PERIOD * RPI5_FAN_OS_PERCENT / 100
++    );
++  MmioOr32 (mRp1Base + RP1_PWM1_BASE + FAN_PWM_GLOBAL_CTRL, FAN_PWM_SET_UPDATE);
 +}
 +
 +/**
@@ -415,7 +434,7 @@ diff --git a/Platform/RaspberryPi/RPi5/Drivers/Rp1FanDxe/Rp1FanDxe.inf b/Platfor
 new file mode 100644
 --- /dev/null
 +++ b/Platform/RaspberryPi/RPi5/Drivers/Rp1FanDxe/Rp1FanDxe.inf
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,51 @@
 +## @file
 +#  The fan of a Raspberry Pi 5: speed by the SoC temperature while the firmware
 +#  runs (RP1 PWM1 channel 3 on GPIO 45), or full speed.
@@ -436,6 +455,7 @@ new file mode 100644
 +  DEFINE RPI5_FAN_MODE           = 2
 +  DEFINE RPI5_FAN_START_TEMP     = 50
 +  DEFINE RPI5_FAN_MAX_TEMP       = 75
++  DEFINE RPI5_FAN_OS_PERCENT     = 40
 +
 +[Sources]
 +  Rp1FanDxe.c
@@ -465,7 +485,7 @@ new file mode 100644
 +  TRUE
 +
 +[BuildOptions]
-+  GCC:*_*_*_CC_FLAGS = -DRPI5_FAN_MODE=$(RPI5_FAN_MODE) -DRPI5_FAN_START_TEMP=$(RPI5_FAN_START_TEMP) -DRPI5_FAN_MAX_TEMP=$(RPI5_FAN_MAX_TEMP)
++  GCC:*_*_*_CC_FLAGS = -DRPI5_FAN_MODE=$(RPI5_FAN_MODE) -DRPI5_FAN_START_TEMP=$(RPI5_FAN_START_TEMP) -DRPI5_FAN_MAX_TEMP=$(RPI5_FAN_MAX_TEMP) -DRPI5_FAN_OS_PERCENT=$(RPI5_FAN_OS_PERCENT)
 diff --git a/Platform/RaspberryPi/RPi5/RPi5.dsc b/Platform/RaspberryPi/RPi5/RPi5.dsc
 --- a/Platform/RaspberryPi/RPi5/RPi5.dsc
 +++ b/Platform/RaspberryPi/RPi5/RPi5.dsc

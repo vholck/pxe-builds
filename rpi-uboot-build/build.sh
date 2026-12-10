@@ -280,7 +280,8 @@ else
   # stops it before U-Boot starts.
   #   ramp (default)  speed by the SoC temperature while U-Boot or an EFI
   #                   program runs: off below RPI5_FAN_START_TEMP, full speed
-  #                   at RPI5_FAN_MAX_TEMP; full speed when an OS is started
+  #                   at RPI5_FAN_MAX_TEMP; RPI5_FAN_OS_PERCENT when an OS
+  #                   is started
   #   on              full speed from the start of U-Boot
   #   firmware        the pin is left as the bootloader set it: no fan until
   #                   an OS with a fan driver runs
@@ -290,6 +291,13 @@ else
     case "${fan_start}${fan_max}" in
       *[!0-9]*|"") echo "[rpi-uboot-build] ERROR: RPI5_FAN_START_TEMP and RPI5_FAN_MAX_TEMP must be whole degrees C (got '${fan_start}' and '${fan_max}')" >&2; exit 1 ;;
     esac
+    fan_os="${RPI5_FAN_OS_PERCENT:-40}"
+    case "${fan_os}" in
+      *[!0-9]*|"") echo "[rpi-uboot-build] ERROR: RPI5_FAN_OS_PERCENT must be a whole number from 0 to 100 (got '${fan_os}')" >&2; exit 1 ;;
+    esac
+    if [ "${fan_os}" -gt 100 ]; then
+      echo "[rpi-uboot-build] ERROR: RPI5_FAN_OS_PERCENT must be a whole number from 0 to 100 (got '${fan_os}')" >&2; exit 1
+    fi
     if [ "${fan_max}" -lt "${fan_start}" ]; then
       echo "[rpi-uboot-build] ERROR: RPI5_FAN_MAX_TEMP (${fan_max}) is below RPI5_FAN_START_TEMP (${fan_start})" >&2; exit 1
     fi
@@ -298,7 +306,8 @@ else
         kconfig --enable RPI5_FAN
         kconfig --enable RPI5_FAN_RAMP
         kconfig --set-val RPI5_FAN_START_TEMP "${fan_start}"
-        kconfig --set-val RPI5_FAN_MAX_TEMP "${fan_max}" ;;
+        kconfig --set-val RPI5_FAN_MAX_TEMP "${fan_max}"
+        kconfig --set-val RPI5_FAN_OS_PERCENT "${fan_os}" ;;
       on)
         kconfig --enable RPI5_FAN
         kconfig --disable RPI5_FAN_RAMP ;;
@@ -406,6 +415,7 @@ else
     if [ "${RPI5_FAN:-ramp}" = ramp ]; then
       record_option RPI5_FAN_START_TEMP "${fan_start}"
       record_option RPI5_FAN_MAX_TEMP "${fan_max}"
+      record_option RPI5_FAN_OS_PERCENT "${fan_os}"
     fi
   fi
   record_option UBOOT_VERSION_SUFFIX "${UBOOT_VERSION_SUFFIX:--pxe}"

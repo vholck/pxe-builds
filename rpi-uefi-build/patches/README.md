@@ -116,7 +116,7 @@ The patch adds a driver, `Platform/RaspberryPi/RPi5/Drivers/Rp1FanDxe`, that wai
 - `on` (mode 1): the pin is an output driven low, full speed from then on.
 - `firmware` (mode 0): the driver does nothing.
 
-At ExitBootServices nothing adjusts the fan any more, so in `ramp` mode the pin is driven low for the operating system: full speed. A fan driver takes the pin back by selecting its PWM function; a system without one keeps a fan at full speed instead of none. The Pi 500 has no fan connector and is left alone (board revision type `0x19`). The driver prints at information level only, so the default `warn` build shows nothing.
+At ExitBootServices nothing adjusts the fan any more, so in `ramp` mode it is left at `RPI5_FAN_OS_PERCENT` (default 40) for the operating system: the PWM keeps that duty, or, for 100, the pin is driven low. A fan driver takes the fan over; a system without one keeps the fan at that speed instead of none (a kernel without a driver for the PWM leaves it running: see the U-Boot patch `rpi5/0022`, where this was measured). The Pi 500 has no fan connector and is left alone (board revision type `0x19`). The driver prints at information level only, so the default `warn` build shows nothing.
 
 The fork's `experimental-dwc2` branch (unreleased) goes another way: a fixed duty while the firmware runs and an ACPI thermal zone through which the operating system sets the fan ([UPSTREAM-TRACKING.md](../../UPSTREAM-TRACKING.md)).
 

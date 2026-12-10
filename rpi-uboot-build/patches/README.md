@@ -205,7 +205,7 @@ Ours. Makes U-Boot drive the fan of a Pi 5 or CM5. The fan connector takes its s
 - `on` (`RPI5_FAN` without `RPI5_FAN_RAMP`): the pin is an output driven low, full speed from then on.
 - `firmware` (neither option): the pin is left as the bootloader set it.
 
-When an operating system is started (`board_quiesce_devices()`: `bootm` and ExitBootServices) nothing adjusts the fan any more, so in `ramp` mode the pin is driven low for it: full speed. A fan driver takes the pin back by selecting its PWM function, as Raspberry Pi's kernel does; a system without one keeps a fan at full speed instead of none. The Pi 500 has no fan connector and is left alone.
+When an operating system is started (`board_quiesce_devices()`: `bootm` and ExitBootServices) nothing adjusts the fan any more, so in `ramp` mode it is left at `RPI5_FAN_OS_PERCENT` (Kconfig of the same name, default 40): the PWM keeps that duty, or, for 100, the pin is driven low, which needs no clock. A test build that left 40 % was booted into Fedora CoreOS 45 (Linux 7.3.4) and Debian 13 (7.3.4 from backports): minutes later the pin still had its PWM function and read low in 22 of 60 samples, and the PWM clock was still enabled, so a kernel without a driver for the PWM leaves it running. A fan driver takes the fan over, as Raspberry Pi's kernel does; a system without one keeps a fan at that speed instead of none. The Pi 500 has no fan connector and is left alone.
 
 It prints one line: `RPI: fan follows the SoC temperature (off below 50 C, full speed at 75 C; now 41 C)` or `RPI: fan at full speed (RP1 GPIO 45 low)`.
 
