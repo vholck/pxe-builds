@@ -1,0 +1,162 @@
+diff --git a/arch/arm/mach-bcm283x/include/mach/mbox.h b/arch/arm/mach-bcm283x/include/mach/mbox.h
+index 35d4e2f0..4652353f 100644
+--- a/arch/arm/mach-bcm283x/include/mach/mbox.h
++++ b/arch/arm/mach-bcm283x/include/mach/mbox.h
+@@ -251,6 +251,23 @@ struct bcm2835_mbox_tag_get_clock_rate {
+ 	} body;
+ };
+ 
++#define BCM2835_MBOX_TAG_SET_CLOCK_RATE	0x00038002
++
++struct bcm2835_mbox_tag_set_clock_rate {
++	struct bcm2835_mbox_tag_hdr tag_hdr;
++	union {
++		struct {
++			u32 clock_id;
++			u32 rate_hz;
++			u32 skip_turbo;
++		} req;
++		struct {
++			u32 clock_id;
++			u32 rate_hz;
++		} resp;
++	} body;
++};
++
+ #define BCM2835_MBOX_TAG_SET_SDHOST_CLOCK	0x00038042
+ 
+ struct bcm2835_mbox_tag_set_sdhost_clock {
+diff --git a/arch/arm/mach-bcm283x/include/mach/msg.h b/arch/arm/mach-bcm283x/include/mach/msg.h
+index e54da86e..dbdd6fe5 100644
+--- a/arch/arm/mach-bcm283x/include/mach/msg.h
++++ b/arch/arm/mach-bcm283x/include/mach/msg.h
+@@ -22,6 +22,21 @@ int bcm2835_power_on_module(u32 module);
+  */
+ int bcm2835_get_mmc_clock(u32 clock_id);
+ 
++/**
++ * bcm2835_set_arm_clock_max() - raise the ARM clock to the firmware's maximum
++ *
++ * The firmware starts the kernel at its idle rate (600 MHz on a Pi 3 or
++ * Pi 4) and expects the operating system to raise it. An OS whose cpufreq
++ * driver loads late spends its whole early boot at that rate. The rate the
++ * firmware reports as maximum is the board's normal full rate (arm_freq),
++ * not an overclock; the OS can still lower it.
++ *
++ * @before_hz: Returns the rate found
++ * @after_hz: Returns the rate afterwards
++ * Return: 0 if OK (also when nothing had to change), -EIO on error
++ */
++int bcm2835_set_arm_clock_max(u32 *before_hz, u32 *after_hz);
++
+ /**
+  * bcm2835_set_sdhost_clock() - determine if firmware controls sdhost cdiv
+  *
+diff --git a/arch/arm/mach-bcm283x/msg.c b/arch/arm/mach-bcm283x/msg.c
+index 05e1a02e..af2cf222 100644
+--- a/arch/arm/mach-bcm283x/msg.c
++++ b/arch/arm/mach-bcm283x/msg.c
+@@ -21,6 +21,12 @@ struct msg_get_clock_rate {
+ 	u32 end_tag;
+ };
+ 
++struct msg_set_clock_rate {
++	struct bcm2835_mbox_hdr hdr;
++	struct bcm2835_mbox_tag_set_clock_rate set_clock_rate;
++	u32 end_tag;
++};
++
+ struct msg_set_sdhost_clock {
+ 	struct bcm2835_mbox_hdr hdr;
+ 	struct bcm2835_mbox_tag_set_sdhost_clock set_sdhost_clock;
+@@ -116,6 +122,54 @@ int bcm2835_get_mmc_clock(u32 clock_id)
+ 	return clock_rate;
+ }
+ 
++static int bcm2835_clock_rate(u32 tag, u32 clock_id, u32 *rate_hz)
++{
++	ALLOC_CACHE_ALIGN_BUFFER(struct msg_get_clock_rate, msg_clk, 1);
++
++	BCM2835_MBOX_INIT_HDR(msg_clk);
++	BCM2835_MBOX_INIT_TAG(&msg_clk->get_clock_rate, GET_CLOCK_RATE);
++	msg_clk->get_clock_rate.tag_hdr.tag = tag;
++	msg_clk->get_clock_rate.body.req.clock_id = clock_id;
++
++	if (bcm2835_mbox_call_prop(BCM2835_MBOX_PROP_CHAN, &msg_clk->hdr))
++		return -EIO;
++
++	*rate_hz = msg_clk->get_clock_rate.body.resp.rate_hz;
++
++	return 0;
++}
++
++int bcm2835_set_arm_clock_max(u32 *before_hz, u32 *after_hz)
++{
++	ALLOC_CACHE_ALIGN_BUFFER(struct msg_set_clock_rate, msg_set, 1);
++	u32 max_hz = 0;
++
++	*before_hz = 0;
++	if (bcm2835_clock_rate(BCM2835_MBOX_TAG_GET_CLOCK_RATE,
++			       BCM2835_MBOX_CLOCK_ID_ARM, before_hz) ||
++	    bcm2835_clock_rate(BCM2835_MBOX_TAG_GET_MAX_CLOCK_RATE,
++			       BCM2835_MBOX_CLOCK_ID_ARM, &max_hz))
++		return -EIO;
++
++	*after_hz = *before_hz;
++	if (!max_hz || *before_hz >= max_hz)
++		return 0;
++
++	BCM2835_MBOX_INIT_HDR(msg_set);
++	BCM2835_MBOX_INIT_TAG(&msg_set->set_clock_rate, SET_CLOCK_RATE);
++	msg_set->set_clock_rate.body.req.clock_id = BCM2835_MBOX_CLOCK_ID_ARM;
++	msg_set->set_clock_rate.body.req.rate_hz = max_hz;
++	/* the rate only: no turbo voltage, no change to the other clocks */
++	msg_set->set_clock_rate.body.req.skip_turbo = 1;
++
++	if (bcm2835_mbox_call_prop(BCM2835_MBOX_PROP_CHAN, &msg_set->hdr))
++		return -EIO;
++
++	*after_hz = msg_set->set_clock_rate.body.resp.rate_hz;
++
++	return 0;
++}
++
+ int bcm2835_set_sdhost_clock(u32 rate_hz, u32 *rate_1, u32 *rate_2)
+ {
+ 	ALLOC_CACHE_ALIGN_BUFFER(struct msg_set_sdhost_clock, msg_sdhost_clk, 1);
+diff --git a/board/raspberrypi/rpi/rpi.c b/board/raspberrypi/rpi/rpi.c
+index 0c11e49c..b1d564bb 100644
+--- a/board/raspberrypi/rpi/rpi.c
++++ b/board/raspberrypi/rpi/rpi.c
+@@ -485,8 +485,31 @@ static void set_serial_number(void)
+ 	env_set("serial#", serial_string);
+ }
+ 
++/*
++ * The firmware hands over at its idle clock and leaves raising it to the
++ * operating system. Linux does that when its cpufreq driver loads, which
++ * in a distribution kernel is a module of the root file system: until then
++ * the kernel, the initramfs and everything U-Boot starts run at 600 MHz on
++ * a Pi 3 or Pi 4. Raise it here, as the UEFI firmware for these boards does.
++ */
++static void set_arm_clock(void)
++{
++	u32 before, after;
++
++	if (bcm2835_set_arm_clock_max(&before, &after)) {
++		printf("ARM clock: the firmware did not answer\n");
++		return;
++	}
++	if (after != before)
++		printf("ARM clock: %u MHz, was %u MHz\n", after / 1000000,
++		       before / 1000000);
++	else
++		printf("ARM clock: %u MHz\n", after / 1000000);
++}
++
+ int misc_init_r(void)
+ {
++	set_arm_clock();
+ 	set_fdt_addr();
+ 	set_fdtfile();
+ 	set_usbethaddr();
