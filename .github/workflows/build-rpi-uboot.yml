@@ -73,6 +73,9 @@ jobs:
               -e UBOOT_RPI4_ARMSTUB="${UBOOT_RPI4_ARMSTUB:-tfa}" \
               -e UBOOT_RPI5_ARMSTUB="${UBOOT_RPI5_ARMSTUB:-tfa}" \
               -e CONSOLE_MAIN="${CONSOLE_MAIN:-}" \
+              -e RPI5_FAN="${RPI5_FAN:-ramp}" \
+              -e RPI5_FAN_START_TEMP="${RPI5_FAN_START_TEMP:-50}" \
+              -e RPI5_FAN_MAX_TEMP="${RPI5_FAN_MAX_TEMP:-75}" \
               -e UBOOT_VERSION_SUFFIX="-pxe-$(git rev-parse --short=7 HEAD)" \
               -e EFI_ARM64_RPI_FILE="${EFI_ARM64_RPI_FILE:-ipxe/snponly-arm64-rpi.efi}" \
               -e BUILT_BY_REPOSITORY="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \

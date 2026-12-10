@@ -45,6 +45,9 @@ MODELS="${MODEL:-rpi3 rpi4 rpi5}"
 # repository root) for every OS. Boards without an upstream tree (CM5, Pi 500)
 # always get Raspberry Pi's.
 : "${UEFI_RPI5_DT:=firmware}"
+: "${RPI5_FAN:=ramp}"                # Pi 5: ramp | on | firmware (build.env)
+: "${RPI5_FAN_START_TEMP:=50}"       # Pi 5, ramp: fan off below this (degrees C)
+: "${RPI5_FAN_MAX_TEMP:=75}"         # Pi 5, ramp: full speed from this (degrees C)
 : "${UEFI_RAM_LIMIT_3GB:=0}"         # Pi 4 only: 1 limits RAM to 3 GB (upstream default), 0 uses all RAM
 # 1 = the firmware has its IPv6 network stack (upstream), with the boot options
 # PXE over IPv6 and HTTP boot over IPv6. 0 = IPv4 only: those two options do not
@@ -132,6 +135,10 @@ system_table_mode() {
 system_table_mode UEFI_SYSTEM_TABLE "$UEFI_SYSTEM_TABLE" >/dev/null
 [ -z "${UEFI_RPI5_SYSTEM_TABLE:-}" ] || die "UEFI_RPI5_SYSTEM_TABLE was replaced by UEFI_SYSTEM_TABLE, which applies to every Pi"
 case "$UEFI_RPI5_DT" in upstream|firmware) ;; *) die "UEFI_RPI5_DT must be upstream or firmware (got '$UEFI_RPI5_DT')" ;; esac
+# The Pi 5's fan (patches/rpi5/0006): the driver's mode number
+case "$RPI5_FAN" in firmware) FAN_MODE=0 ;; on) FAN_MODE=1 ;; ramp) FAN_MODE=2 ;; *) die "RPI5_FAN must be ramp, on or firmware (got '$RPI5_FAN')" ;; esac
+printf '%s\n%s\n' "$RPI5_FAN_START_TEMP" "$RPI5_FAN_MAX_TEMP" | grep -Evq '^[0-9]+$' && die "RPI5_FAN_START_TEMP and RPI5_FAN_MAX_TEMP must be whole degrees C (got '$RPI5_FAN_START_TEMP' and '$RPI5_FAN_MAX_TEMP')"
+[ "$RPI5_FAN_MAX_TEMP" -ge "$RPI5_FAN_START_TEMP" ] || die "RPI5_FAN_MAX_TEMP ($RPI5_FAN_MAX_TEMP) is below RPI5_FAN_START_TEMP ($RPI5_FAN_START_TEMP)"
 printf '%s' "$UEFI_BOOT_TIMEOUT" | grep -Eq '^[0-9]+$' || die "UEFI_BOOT_TIMEOUT must be a number of seconds"
 case "$UEFI_RAM_LIMIT_3GB" in 0|1) ;; *) die "UEFI_RAM_LIMIT_3GB must be 0 or 1" ;; esac
 case "$UEFI_IPV6" in 0|1) ;; *) die "UEFI_IPV6 must be 0 or 1" ;; esac
@@ -360,6 +367,7 @@ dtoverlay=vc4-kms-v3d'
     echo "$src_commit $IPXE_COMMIT $START_ELF_VERSION $DTB_VERSION $DTBO_VERSION"
     # the Pi 5's Trusted Firmware-A, pinned apart from src_commit
     [ "$model" != rpi5 ] || echo "$RPI5_TFA"
+    [ "$model" != rpi5 ] || echo "$RPI5_FAN $RPI5_FAN_START_TEMP $RPI5_FAN_MAX_TEMP"
     # the Pi 3's and Pi 4's, built in place of the port's prebuilt ones
     [ "$model" = rpi5 ] || echo "$PFTF_TFA"
     cat /patches/tfa/*.patch 2>/dev/null
@@ -403,6 +411,21 @@ dtoverlay=vc4-kms-v3d'
   table_mode=$(system_table_mode "system table" "$table")
   [ -z "$table_mode" ] || set_default "$dsc" SystemTableMode "$table_mode"
   [ "$model" != "rpi4" ] || set_default "$dsc" RamLimitTo3GB "$UEFI_RAM_LIMIT_3GB"
+  # The Pi 5's fan: RPI5_FAN and its two temperatures become the DEFINE lines of
+  # the fan driver (patches/rpi5/0006).
+  if [ "$model" = rpi5 ]; then
+    local fan_inf="$SRC/edk2-platforms/Platform/RaspberryPi/RPi5/Drivers/Rp1FanDxe/Rp1FanDxe.inf" fan_def
+    for fan_def in "RPI5_FAN_MODE=$FAN_MODE" "RPI5_FAN_START_TEMP=$RPI5_FAN_START_TEMP" "RPI5_FAN_MAX_TEMP=$RPI5_FAN_MAX_TEMP"; do
+      [ "$(grep -cE "^  DEFINE ${fan_def%%=*} += [0-9]+\$" "$fan_inf")" = 1 ] || die "expected one 'DEFINE ${fan_def%%=*}' line in Rp1FanDxe.inf (patches/rpi5/0006)"
+      sed -i -E "s/^(  DEFINE ${fan_def%%=*} += )[0-9]+\$/\\1${fan_def#*=}/" "$fan_inf"
+    done
+    log "rpi5: fan ${RPI5_FAN}$([ "$RPI5_FAN" != ramp ] || echo " (off below ${RPI5_FAN_START_TEMP} C, full speed at ${RPI5_FAN_MAX_TEMP} C)")"
+    record_option RPI5_FAN "$RPI5_FAN"
+    if [ "$RPI5_FAN" = ramp ]; then
+      record_option RPI5_FAN_START_TEMP "$RPI5_FAN_START_TEMP"
+      record_option RPI5_FAN_MAX_TEMP "$RPI5_FAN_MAX_TEMP"
+    fi
+  fi
   # The Pi 3 platform has no ConsolePrefDxe: nothing removes stdout-path or SPCR
   # there, so its serial console is always described (as CONSOLE_MAIN=serial).
   if grep -q 'EmbeddedPkg/Drivers/ConsolePrefDxe/ConsolePrefDxe.inf' "$dsc"; then

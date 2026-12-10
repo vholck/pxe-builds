@@ -276,6 +276,37 @@ else
   kconfig --enable VIDEO_BPP16
   # `env set -e` (UEFI variables from the shell), for the FdtFile variable below.
   kconfig --enable CMD_NVEDIT_EFI
+  # The Pi 5's fan (RPI5_FAN, patches/rpi5/0022): the Raspberry Pi bootloader
+  # stops it before U-Boot starts.
+  #   ramp (default)  speed by the SoC temperature while U-Boot or an EFI
+  #                   program runs: off below RPI5_FAN_START_TEMP, full speed
+  #                   at RPI5_FAN_MAX_TEMP; full speed when an OS is started
+  #   on              full speed from the start of U-Boot
+  #   firmware        the pin is left as the bootloader set it: no fan until
+  #                   an OS with a fan driver runs
+  if [ "${MODEL}" = rpi5 ]; then
+    fan_start="${RPI5_FAN_START_TEMP:-50}"
+    fan_max="${RPI5_FAN_MAX_TEMP:-75}"
+    case "${fan_start}${fan_max}" in
+      *[!0-9]*|"") echo "[rpi-uboot-build] ERROR: RPI5_FAN_START_TEMP and RPI5_FAN_MAX_TEMP must be whole degrees C (got '${fan_start}' and '${fan_max}')" >&2; exit 1 ;;
+    esac
+    if [ "${fan_max}" -lt "${fan_start}" ]; then
+      echo "[rpi-uboot-build] ERROR: RPI5_FAN_MAX_TEMP (${fan_max}) is below RPI5_FAN_START_TEMP (${fan_start})" >&2; exit 1
+    fi
+    case "${RPI5_FAN:-ramp}" in
+      ramp)
+        kconfig --enable RPI5_FAN
+        kconfig --enable RPI5_FAN_RAMP
+        kconfig --set-val RPI5_FAN_START_TEMP "${fan_start}"
+        kconfig --set-val RPI5_FAN_MAX_TEMP "${fan_max}" ;;
+      on)
+        kconfig --enable RPI5_FAN
+        kconfig --disable RPI5_FAN_RAMP ;;
+      firmware)
+        kconfig --disable RPI5_FAN ;;
+      *) echo "[rpi-uboot-build] ERROR: RPI5_FAN must be ramp, on or firmware (got '${RPI5_FAN}')" >&2; exit 1 ;;
+    esac
+  fi
   make ARCH="${ARCH}" CROSS_COMPILE="${CROSS_COMPILE}" olddefconfig
   # Recorded: each option set above whose final value (after olddefconfig)
   # differs from the defconfig's; "n" for one that is not set.
@@ -371,6 +402,11 @@ else
   fi
   if [ "${MODEL}" = rpi5 ]; then
     record_option UBOOT_RPI5_EFI_FDT "${UBOOT_RPI5_EFI_FDT:-firmware}"
+    record_option RPI5_FAN "${RPI5_FAN:-ramp}"
+    if [ "${RPI5_FAN:-ramp}" = ramp ]; then
+      record_option RPI5_FAN_START_TEMP "${fan_start}"
+      record_option RPI5_FAN_MAX_TEMP "${fan_max}"
+    fi
   fi
   record_option UBOOT_VERSION_SUFFIX "${UBOOT_VERSION_SUFFIX:--pxe}"
   echo "[rpi-uboot-build] active config options:"

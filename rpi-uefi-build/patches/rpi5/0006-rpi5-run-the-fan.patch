@@ -1,0 +1,488 @@
+Subject: [PATCH] RPi5: run the fan
+
+The fan connector of the Raspberry Pi 5 and the CM5 takes its speed
+signal from RP1 GPIO 45, active low. The Raspberry Pi bootloader drives
+the pin high after it has probed the fan, so the fan stands still until
+an operating system with a fan driver runs: for as long as the board
+waits in the firmware, in an EFI program or at a boot menu, and for good
+under a kernel whose device tree describes no fan (upstream Linux 7.3
+has no pwm-fan node for the board).
+
+Rp1FanDxe takes the pin over when the RP1 bus driver has found the chip.
+By default channel 3 of the RP1's PWM1 block drives it, set up as
+Raspberry Pi's kernel does (50 MHz clock, 24 kHz, inverted), and a timer
+sets the duty from the SoC's temperature sensor every two seconds: off
+below RPI5_FAN_START_TEMP, 30 % there, rising to full speed at
+RPI5_FAN_MAX_TEMP, off again 5 degrees below the start. With
+RPI5_FAN_MODE 1 the pin is driven low (full speed), with 0 it is left
+alone.
+
+At ExitBootServices nothing adjusts the fan any more, so the pin is
+driven low for the operating system. A fan driver takes the pin back by
+selecting its PWM function. The Pi 500 has no fan connector and is left
+alone.
+---
+diff --git a/Platform/RaspberryPi/RPi5/Drivers/Rp1FanDxe/Rp1FanDxe.c b/Platform/RaspberryPi/RPi5/Drivers/Rp1FanDxe/Rp1FanDxe.c
+new file mode 100644
+--- /dev/null
++++ b/Platform/RaspberryPi/RPi5/Drivers/Rp1FanDxe/Rp1FanDxe.c
+@@ -0,0 +1,384 @@
++/** @file
++  The fan of a Raspberry Pi 5.
++
++  The fan connector of the Pi 5 and the CM5 takes its speed signal from GPIO 45
++  of the RP1 chip, active low. The Raspberry Pi bootloader drives the pin high
++  after it has probed the fan, so the fan stands still until an operating
++  system with a fan driver runs: for as long as the board waits in the firmware
++  or at a boot menu, and for good under a kernel whose device tree describes no
++  fan.
++
++  This driver waits for the RP1 bus driver and takes the pin over. In the
++  default mode (RPI5_FAN_MODE 2) channel 3 of the RP1's PWM1 block drives it,
++  set up as Raspberry Pi's kernel does, and a timer sets the duty from the
++  SoC's temperature sensor every two seconds: off below RPI5_FAN_START_TEMP,
++  FAN_MIN_PERCENT there, rising to full speed at RPI5_FAN_MAX_TEMP, off again
++  FAN_HYSTERESIS_MC below the start. In mode 1 the pin is driven low: full
++  speed. In mode 0 the pin is left as the bootloader set it.
++
++  At ExitBootServices nothing adjusts the fan any more, so the pin is driven
++  low for the operating system. A fan driver takes the pin back by selecting
++  its PWM function. The Pi 500 has no fan connector and is left alone.
++
++  SPDX-License-Identifier: BSD-2-Clause-Patent
++**/
++
++#include <Uefi.h>
++#include <IndustryStandard/Bcm2712.h>
++#include <Library/DebugLib.h>
++#include <Library/IoLib.h>
++#include <Library/UefiBootServicesTableLib.h>
++#include <Library/UefiLib.h>
++#include <Protocol/Rp1Bus.h>
++#include <Protocol/RpiFirmware.h>
++#include <Rp1.h>
++
++#define FAN_MODE_FIRMWARE  0
++#define FAN_MODE_ON        1
++#define FAN_MODE_RAMP      2
++
++#ifndef RPI5_FAN_MODE
++#define RPI5_FAN_MODE  FAN_MODE_RAMP
++#endif
++#ifndef RPI5_FAN_START_TEMP
++#define RPI5_FAN_START_TEMP  50
++#endif
++#ifndef RPI5_FAN_MAX_TEMP
++#define RPI5_FAN_MAX_TEMP  75
++#endif
++
++#define FAN_MIN_PERCENT    30
++#define FAN_HYSTERESIS_MC  5000
++// 100 ns units
++#define FAN_POLL_PERIOD  (2 * 10000000)
++
++//
++// Bank 2 of the RP1 (GPIO 34 to 53): pin control, output registers and pads,
++// from the start of the peripheral window.
++//
++#define FAN_IO_BANK2        0x000d8000
++#define FAN_SYS_RIO2        0x000e8000
++#define FAN_PADS_BANK2      0x000f8000
++#define FAN_BANK2_FIRST     34
++#define FAN_GPIO_CTRL(Pin)  ((Pin) * 8 + 4)
++#define FAN_PAD(Pin)        ((Pin) * 4 + 4)
++#define FAN_RIO_OUT         0x0
++#define FAN_RIO_OE          0x4
++// Every RP1 register has write-only aliases that set or clear the bits written
++#define FAN_REG_SET  0x2000
++#define FAN_REG_CLR  0x3000
++// Function a0 of GPIO 45 is PWM1 channel 3, a5 the output registers (GPIO)
++#define FAN_FSEL_PWM1        0
++#define FAN_FSEL_SYS_RIO     5
++#define FAN_PAD_OUT_DISABLE  BIT7
++#define FAN_GPIO             45
++#define FAN_PWM_CHANNEL      3
++
++// The PWM1 clock, in the RP1's main clock block
++#define FAN_CLK_PWM1_CTRL         0x84
++#define FAN_CLK_PWM1_DIV_INT      0x88
++#define FAN_CLK_PWM1_DIV_FRAC     0x8c
++#define FAN_CLK_CTRL_ENABLE       BIT11
++#define FAN_CLK_PWM1_AUXSRC_XOSC  (2 << 5)
++
++#define FAN_PWM_GLOBAL_CTRL       0x00
++#define FAN_PWM_CHANNEL_CTRL(Ch)  (0x14 + (Ch) * 16)
++#define FAN_PWM_RANGE(Ch)         (0x18 + (Ch) * 16)
++#define FAN_PWM_DUTY(Ch)          (0x20 + (Ch) * 16)
++#define FAN_PWM_SET_UPDATE        BIT31
++// Trailing-edge mark-space modulation, FIFO pop masked, output inverted
++#define FAN_PWM_CHANNEL_MODE  (BIT8 | BIT3 | BIT0)
++// 24 kHz from the 50 MHz oscillator: the period Raspberry Pi's kernel uses
++#define FAN_PWM_PERIOD  2078
++
++// Temperature sensor of the BCM2712 (AVS monitor): millidegrees = 450000 - 550 * code
++#define FAN_AVS_TEMP_STATUS  (BCM2712_LEGACY_BUS_BASE + 0x1542200)
++#define FAN_AVS_TEMP_VALID   (BIT16 | BIT10)
++#define FAN_AVS_TEMP_DATA    0x3ff
++
++// "Type" field of the board revision code
++#define RPI_REVISION_TYPE(Revision)  (((Revision) >> 4) & 0xff)
++#define RPI_TYPE_PI_500              0x19
++
++STATIC VOID                  *mRp1BusRegistration;
++STATIC EFI_PHYSICAL_ADDRESS  mRp1Base;
++STATIC BOOLEAN               mRampActive;
++STATIC BOOLEAN               mFanRunning;
++STATIC EFI_EVENT             mPollEvent;
++
++/**
++  Full speed without the PWM block: the pin is an output, driven low.
++**/
++STATIC
++VOID
++FanFull (
++  VOID
++  )
++{
++  UINTN   Pin;
++  UINT32  Bit;
++
++  Pin = FAN_GPIO - FAN_BANK2_FIRST;
++  Bit = 1U << Pin;
++
++  //
++  // Level and direction first, then the pin is handed to them.
++  //
++  MmioWrite32 (mRp1Base + FAN_SYS_RIO2 + FAN_REG_CLR + FAN_RIO_OUT, Bit);
++  MmioWrite32 (mRp1Base + FAN_SYS_RIO2 + FAN_REG_SET + FAN_RIO_OE, Bit);
++  MmioWrite32 (mRp1Base + FAN_PADS_BANK2 + FAN_REG_CLR + FAN_PAD (Pin), FAN_PAD_OUT_DISABLE);
++  MmioWrite32 (mRp1Base + FAN_IO_BANK2 + FAN_GPIO_CTRL (Pin), FAN_FSEL_SYS_RIO);
++}
++
++/**
++  Temperature of the SoC in millidegrees Celsius, or -1 when the sensor has no
++  valid reading.
++**/
++STATIC
++INT32
++SocTemperature (
++  VOID
++  )
++{
++  UINT32  Value;
++
++  Value = MmioRead32 (FAN_AVS_TEMP_STATUS);
++  if ((Value & FAN_AVS_TEMP_VALID) == 0) {
++    return -1;
++  }
++
++  return 450000 - 550 * (INT32)(Value & FAN_AVS_TEMP_DATA);
++}
++
++/**
++  Fan speed in percent for a temperature.
++**/
++STATIC
++UINT32
++FanPercent (
++  IN INT32  Temperature
++  )
++{
++  INT32  Start;
++  INT32  Max;
++
++  Start = RPI5_FAN_START_TEMP * 1000;
++  Max   = RPI5_FAN_MAX_TEMP * 1000;
++
++  // No reading: cool rather than not
++  if (Temperature < 0) {
++    return 100;
++  }
++
++  if (Temperature < (mFanRunning ? Start - FAN_HYSTERESIS_MC : Start)) {
++    return 0;
++  }
++
++  if ((Temperature >= Max) || (Max <= Start)) {
++    return 100;
++  }
++
++  if (Temperature < Start) {
++    return FAN_MIN_PERCENT;
++  }
++
++  return FAN_MIN_PERCENT +
++         (UINT32)((100 - FAN_MIN_PERCENT) * (Temperature - Start) / (Max - Start));
++}
++
++/**
++  Sets the fan speed from the temperature. Runs every two seconds.
++**/
++STATIC
++VOID
++EFIAPI
++FanPoll (
++  IN EFI_EVENT  Event,
++  IN VOID       *Context
++  )
++{
++  EFI_PHYSICAL_ADDRESS  Pwm;
++  UINT32                Percent;
++
++  if (!mRampActive) {
++    return;
++  }
++
++  Pwm         = mRp1Base + RP1_PWM1_BASE;
++  Percent     = FanPercent (SocTemperature ());
++  mFanRunning = (Percent > 0);
++  MmioWrite32 (Pwm + FAN_PWM_DUTY (FAN_PWM_CHANNEL), FAN_PWM_PERIOD * Percent / 100);
++  MmioOr32 (Pwm + FAN_PWM_GLOBAL_CTRL, FAN_PWM_SET_UPDATE);
++}
++
++/**
++  Hands the pin to the PWM block and starts the timer.
++**/
++STATIC
++VOID
++FanRampStart (
++  VOID
++  )
++{
++  EFI_STATUS            Status;
++  EFI_PHYSICAL_ADDRESS  Clocks;
++  EFI_PHYSICAL_ADDRESS  Pwm;
++  UINTN                 Pin;
++
++  Clocks = mRp1Base + RP1_CLOCKS_MAIN_BASE;
++  Pwm    = mRp1Base + RP1_PWM1_BASE;
++  Pin    = FAN_GPIO - FAN_BANK2_FIRST;
++
++  //
++  // The PWM1 clock: the 50 MHz oscillator, undivided.
++  //
++  MmioAnd32 (Clocks + FAN_CLK_PWM1_CTRL, ~(UINT32)FAN_CLK_CTRL_ENABLE);
++  MmioWrite32 (Clocks + FAN_CLK_PWM1_DIV_INT, 1);
++  MmioWrite32 (Clocks + FAN_CLK_PWM1_DIV_FRAC, 0);
++  MmioWrite32 (Clocks + FAN_CLK_PWM1_CTRL, FAN_CLK_PWM1_AUXSRC_XOSC);
++  MmioWrite32 (Clocks + FAN_CLK_PWM1_CTRL, FAN_CLK_PWM1_AUXSRC_XOSC | FAN_CLK_CTRL_ENABLE);
++
++  MmioWrite32 (Pwm + FAN_PWM_CHANNEL_CTRL (FAN_PWM_CHANNEL), FAN_PWM_CHANNEL_MODE);
++  MmioWrite32 (Pwm + FAN_PWM_RANGE (FAN_PWM_CHANNEL), FAN_PWM_PERIOD);
++  mRampActive = TRUE;
++  FanPoll (NULL, NULL);
++  MmioOr32 (Pwm + FAN_PWM_GLOBAL_CTRL, (1U << FAN_PWM_CHANNEL) | FAN_PWM_SET_UPDATE);
++
++  //
++  // The channel has its level; now the pin is handed to it.
++  //
++  MmioWrite32 (mRp1Base + FAN_PADS_BANK2 + FAN_REG_CLR + FAN_PAD (Pin), FAN_PAD_OUT_DISABLE);
++  MmioWrite32 (mRp1Base + FAN_IO_BANK2 + FAN_GPIO_CTRL (Pin), FAN_FSEL_PWM1);
++
++  Status = gBS->CreateEvent (
++                  EVT_TIMER | EVT_NOTIFY_SIGNAL,
++                  TPL_CALLBACK,
++                  FanPoll,
++                  NULL,
++                  &mPollEvent
++                  );
++  if (!EFI_ERROR (Status)) {
++    Status = gBS->SetTimer (mPollEvent, TimerPeriodic, FAN_POLL_PERIOD);
++  }
++
++  if (EFI_ERROR (Status)) {
++    //
++    // Nothing would follow the temperature: full speed instead.
++    //
++    DEBUG ((DEBUG_ERROR, "%a: no timer (%r), fan at full speed\n", __func__, Status));
++    mRampActive = FALSE;
++    FanFull ();
++    return;
++  }
++
++  DEBUG ((
++    DEBUG_INFO,
++    "%a: fan follows the SoC temperature (off below %d C, full speed at %d C; now %d mC)\n",
++    __func__,
++    RPI5_FAN_START_TEMP,
++    RPI5_FAN_MAX_TEMP,
++    SocTemperature ()
++    ));
++}
++
++/**
++  An operating system is about to take over: from here on nothing adjusts the
++  fan, so it is left at full speed for a system that has no fan driver.
++**/
++STATIC
++VOID
++EFIAPI
++FanExitBootServices (
++  IN EFI_EVENT  Event,
++  IN VOID       *Context
++  )
++{
++  if (!mRampActive) {
++    return;
++  }
++
++  mRampActive = FALSE;
++  FanFull ();
++}
++
++/**
++  Runs when the RP1 bus driver has found the chip.
++**/
++STATIC
++VOID
++EFIAPI
++Rp1BusNotify (
++  IN EFI_EVENT  Event,
++  IN VOID       *Context
++  )
++{
++  EFI_STATUS                      Status;
++  RP1_BUS_PROTOCOL                *Rp1Bus;
++  RASPBERRY_PI_FIRMWARE_PROTOCOL  *Firmware;
++  EFI_EVENT                       ExitEvent;
++  UINT32                          Revision;
++
++  if (mRp1Base != 0) {
++    return;
++  }
++
++  Status = gBS->LocateProtocol (&gRp1BusProtocolGuid, NULL, (VOID **)&Rp1Bus);
++  if (EFI_ERROR (Status)) {
++    return;
++  }
++
++  Status = gBS->LocateProtocol (
++                  &gRaspberryPiFirmwareProtocolGuid,
++                  NULL,
++                  (VOID **)&Firmware
++                  );
++  if (!EFI_ERROR (Status) &&
++      !EFI_ERROR (Firmware->GetModelRevision (&Revision)) &&
++      (RPI_REVISION_TYPE (Revision) == RPI_TYPE_PI_500))
++  {
++    return;
++  }
++
++  mRp1Base = Rp1Bus->GetPeripheralBase (Rp1Bus);
++  if (mRp1Base == 0) {
++    return;
++  }
++
++  if (RPI5_FAN_MODE == FAN_MODE_ON) {
++    FanFull ();
++    DEBUG ((DEBUG_INFO, "%a: fan at full speed (RP1 GPIO %d low)\n", __func__, FAN_GPIO));
++    return;
++  }
++
++  FanRampStart ();
++  gBS->CreateEventEx (
++         EVT_NOTIFY_SIGNAL,
++         TPL_NOTIFY,
++         FanExitBootServices,
++         NULL,
++         &gEfiEventExitBootServicesGuid,
++         &ExitEvent
++         );
++}
++
++EFI_STATUS
++EFIAPI
++Rp1FanDxeEntryPoint (
++  IN EFI_HANDLE        ImageHandle,
++  IN EFI_SYSTEM_TABLE  *SystemTable
++  )
++{
++  if (RPI5_FAN_MODE == FAN_MODE_FIRMWARE) {
++    return EFI_SUCCESS;
++  }
++
++  EfiCreateProtocolNotifyEvent (
++    &gRp1BusProtocolGuid,
++    TPL_CALLBACK,
++    Rp1BusNotify,
++    NULL,
++    &mRp1BusRegistration
++    );
++
++  return EFI_SUCCESS;
++}
+diff --git a/Platform/RaspberryPi/RPi5/Drivers/Rp1FanDxe/Rp1FanDxe.inf b/Platform/RaspberryPi/RPi5/Drivers/Rp1FanDxe/Rp1FanDxe.inf
+new file mode 100644
+--- /dev/null
++++ b/Platform/RaspberryPi/RPi5/Drivers/Rp1FanDxe/Rp1FanDxe.inf
+@@ -0,0 +1,50 @@
++## @file
++#  The fan of a Raspberry Pi 5: speed by the SoC temperature while the firmware
++#  runs (RP1 PWM1 channel 3 on GPIO 45), or full speed.
++#
++#  SPDX-License-Identifier: BSD-2-Clause-Patent
++##
++
++[Defines]
++  INF_VERSION                    = 0x0001001A
++  BASE_NAME                      = Rp1FanDxe
++  FILE_GUID                      = 6f0d6a2e-3c41-4b7e-9a55-2f1c8e7b4d93
++  MODULE_TYPE                    = DXE_DRIVER
++  VERSION_STRING                 = 1.0
++  ENTRY_POINT                    = Rp1FanDxeEntryPoint
++
++  # 0 = the pin is left as the bootloader set it, 1 = full speed,
++  # 2 = speed by temperature between the two temperatures (degrees C)
++  DEFINE RPI5_FAN_MODE           = 2
++  DEFINE RPI5_FAN_START_TEMP     = 50
++  DEFINE RPI5_FAN_MAX_TEMP       = 75
++
++[Sources]
++  Rp1FanDxe.c
++
++[Packages]
++  MdePkg/MdePkg.dec
++  MdeModulePkg/MdeModulePkg.dec
++  Platform/RaspberryPi/RaspberryPi.dec
++  Silicon/Broadcom/Bcm27xx/Bcm27xx.dec
++  Silicon/RaspberryPi/RpiSiliconPkg/RpiSiliconPkg.dec
++
++[LibraryClasses]
++  DebugLib
++  IoLib
++  UefiBootServicesTableLib
++  UefiDriverEntryPoint
++  UefiLib
++
++[Protocols]
++  gRp1BusProtocolGuid                           ## CONSUMES
++  gRaspberryPiFirmwareProtocolGuid              ## SOMETIMES_CONSUMES
++
++[Guids]
++  gEfiEventExitBootServicesGuid                 ## CONSUMES
++
++[Depex]
++  TRUE
++
++[BuildOptions]
++  GCC:*_*_*_CC_FLAGS = -DRPI5_FAN_MODE=$(RPI5_FAN_MODE) -DRPI5_FAN_START_TEMP=$(RPI5_FAN_START_TEMP) -DRPI5_FAN_MAX_TEMP=$(RPI5_FAN_MAX_TEMP)
+diff --git a/Platform/RaspberryPi/RPi5/RPi5.dsc b/Platform/RaspberryPi/RPi5/RPi5.dsc
+--- a/Platform/RaspberryPi/RPi5/RPi5.dsc
++++ b/Platform/RaspberryPi/RPi5/RPi5.dsc
+@@ -566,5 +566,7 @@
+   MdeModulePkg/Universal/Console/TerminalDxe/TerminalDxe.inf
+   MdeModulePkg/Universal/SerialDxe/SerialDxe.inf
+   # Second serial port: GPIO 14/15 (UART0 of the RP1)
+   Platform/RaspberryPi/RPi5/Drivers/Rp1UartDxe/Rp1UartDxe.inf
++  # The fan (RP1 GPIO 45)
++  Platform/RaspberryPi/RPi5/Drivers/Rp1FanDxe/Rp1FanDxe.inf
+   Platform/RaspberryPi/Drivers/DisplayDxe/DisplayDxe.inf
+diff --git a/Platform/RaspberryPi/RPi5/RPi5.fdf b/Platform/RaspberryPi/RPi5/RPi5.fdf
+--- a/Platform/RaspberryPi/RPi5/RPi5.fdf
++++ b/Platform/RaspberryPi/RPi5/RPi5.fdf
+@@ -215,4 +215,5 @@
+   INF MdeModulePkg/Universal/Console/TerminalDxe/TerminalDxe.inf
+   INF MdeModulePkg/Universal/SerialDxe/SerialDxe.inf
+   INF Platform/RaspberryPi/RPi5/Drivers/Rp1UartDxe/Rp1UartDxe.inf
++  INF Platform/RaspberryPi/RPi5/Drivers/Rp1FanDxe/Rp1FanDxe.inf
+   INF Platform/RaspberryPi/Drivers/DisplayDxe/DisplayDxe.inf
