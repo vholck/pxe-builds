@@ -195,6 +195,22 @@ when the firmware's own tree has its UART0 enabled (`enable_uart=1`, the same te
 
 It prints one line, for example `RPI: device tree: GPIO UART enabled`. Other trees are left alone. The firmware test moves into a function shared with `rpi5/0017`.
 
+### `rpi5/0022-rpi-run-the-fan-of-the-pi-5.patch`
+
+Ours. Makes U-Boot drive the fan of a Pi 5 or CM5. The fan connector takes its speed signal from RP1 GPIO 45, active low. The Raspberry Pi bootloader drives that pin high after it has probed the fan (its release notes of 2024-12-19 and 2025-01-06: the fan at full speed during boot was found distracting), so the fan stands still until an operating system with a fan driver runs: for as long as the board waits in U-Boot, in iPXE or at a boot menu, and for good under a kernel whose device tree describes no fan (upstream Linux 7.3). A `gpio=45=op,dl` line in `config.txt` does not change that: the bootloader sets the pin after reading it.
+
+`RPI5_FAN` (`build.env`) selects what U-Boot does when it has found the RP1:
+
+- `ramp` (default, Kconfig `RPI5_FAN` and `RPI5_FAN_RAMP`): channel 3 of the RP1's PWM1 block drives the pin, set up as Raspberry Pi's kernel does (50 MHz clock, 24 kHz, inverted), and a cyclic function sets the duty from the SoC's temperature sensor (the BCM2712's AVS monitor) every two seconds: off below `RPI5_FAN_START_TEMP` (50), 30 % there, rising in a straight line to full speed at `RPI5_FAN_MAX_TEMP` (75), off again 5 degrees below the start. Without a valid reading the fan runs at full speed. The cyclic function runs while U-Boot waits and while an EFI program calls boot services.
+- `on` (`RPI5_FAN` without `RPI5_FAN_RAMP`): the pin is an output driven low, full speed from then on.
+- `firmware` (neither option): the pin is left as the bootloader set it.
+
+When an operating system is started (`board_quiesce_devices()`: `bootm` and ExitBootServices) nothing adjusts the fan any more, so in `ramp` mode the pin is driven low for it: full speed. A fan driver takes the pin back by selecting its PWM function, as Raspberry Pi's kernel does; a system without one keeps a fan at full speed instead of none. The Pi 500 has no fan connector and is left alone.
+
+It prints one line: `RPI: fan follows the SoC temperature (off below 50 C, full speed at 75 C; now 41 C)` or `RPI: fan at full speed (RP1 GPIO 45 low)`.
+
+Tested on a Pi 5 B with the active cooler, no serial or HDMI cable (2026-12-10, `ramp` with the defaults): waiting in U-Boot, with temperature, tachometer and duty read from the registers every 15 s, the fan stayed off up to 50 °C, started at 30 % (1400 rpm) and settled at 52 to 55 °C with 36 to 42 % (2400 to 2900 rpm) at 5.1 to 5.6 W; after ten minutes waiting in iPXE, Raspberry Pi OS found 55.7 °C at 15 s uptime (66.7 °C without the patch) and its fan driver took over (1700 rpm); Fedora CoreOS 45, which has no fan driver, boots as before and finds GPIO 45 an output that reads low. With the pin simply driven low (what `on` does) the same ten minutes ended at 41.9 °C with 6.2 to 6.5 W. Builds with `on` and with `firmware` were booted into Fedora CoreOS: the pin reads low with `on` and high (fan still, 4.6 to 4.8 W) with `firmware`. Not tested: a CM5, a Pi 500.
+
 ## Tried and not kept
 
 - Lowering U-Boot's `Not a PE-COFF file` message to debug level. iPXE offers every file it downloads to the firmware as a possible EFI program first, scripts included, so the line is printed after every script. It is noise there, but it is also the only hint when the iPXE binary itself arrives corrupt, so it stays as upstream prints it.
