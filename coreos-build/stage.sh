@@ -9,8 +9,17 @@
 #   coreos/ignition/README.txt              how to add Ignition configs
 #   build-info/coreos/                      what was built, from which sources
 #                                           (build.json), and settings.json
+#   ipxe/coreos/mirror.ipxe                (written here only when missing) the
+#                                           release kept on this server; the
+#                                           mirror mode fills it in
 # Files in coreos/ignition/ other than the README are the user's and never touched.
+#
+# COREOS_MODE=mirror runs mirror.sh instead: a copy of the release's live PXE
+# files on the boot server (see there).
 set -eu
+
+if [ "${COREOS_MODE:-stage}" = mirror ]; then exec /bin/sh /mirror.sh; fi
+[ "${COREOS_MODE:-stage}" = stage ] || { echo "[coreos-stage] COREOS_MODE '${COREOS_MODE}' is not stage or mirror" >&2; exit 1; }
 
 SRC=/assets/tftp
 OUT=/out
@@ -66,5 +75,14 @@ fi
 cp /tmp/published-files "$MANIFEST.stage-tmp"
 own "$MANIFEST.stage-tmp"
 mv -f "$MANIFEST.stage-tmp" "$MANIFEST"
+
+# fcos.ipxe reads ipxe/coreos/mirror.ipxe at every boot. The mirror mode
+# writes it; without that service it would be missing, so an empty one is put
+# there (never over an existing one, and not in the manifest).
+if [ ! -e "$OUT/ipxe/coreos/mirror.ipxe" ]; then
+  printf '#!ipxe\n# No Fedora CoreOS release is kept on this server (coreos image, mirror mode).\n' > "$OUT/ipxe/coreos/mirror.ipxe.stage-tmp"
+  own "$OUT/ipxe/coreos/mirror.ipxe.stage-tmp"
+  mv -f "$OUT/ipxe/coreos/mirror.ipxe.stage-tmp" "$OUT/ipxe/coreos/mirror.ipxe"
+fi
 
 echo "[coreos-stage] done"

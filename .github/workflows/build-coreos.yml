@@ -116,6 +116,7 @@ jobs:
           mkdir stage-context
           cp -r output/tftp stage-context/tftp
           cp coreos-build/stage.sh stage-context/stage.sh
+          cp coreos-build/mirror.sh stage-context/mirror.sh
           cp build-info/record.sh stage-context/record.sh
           docker build -f coreos-build/Dockerfile.stage \
             --label org.opencontainers.image.revision="$(git rev-parse HEAD)" \

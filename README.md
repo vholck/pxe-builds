@@ -21,7 +21,7 @@ All images are public: `ghcr.io/vholck/pxe-builds/<name>`, tagged with the commi
 | `ipxe-build` | [ipxe-build/](ipxe-build/) | Copies the iPXE binaries and boot scripts into the TFTP root (`ipxe/`) and renders a `dnsmasq.conf` for ProxyDHCP into `/config` |
 | `rpi-uboot` | [rpi-uboot-build/](rpi-uboot-build/), [dts/](dts/) | Copies the Raspberry Pi boot files, one shared `config.txt` and U-Boot for Pi 3, 4 and 5 into the TFTP root; every Pi boots it without per-board setup |
 | `rpi-uefi` | [rpi-uefi-build/](rpi-uefi-build/), [dts/](dts/) | Creates a `<serial>/` directory with the UEFI firmware for each Pi listed in `RPI3_UEFI_SERIALS`, `RPI4_UEFI_SERIALS`, `RPI5_UEFI_SERIALS`; those Pis boot UEFI instead of U-Boot |
-| `coreos` | [coreos-build/](coreos-build/) | Copies the Fedora CoreOS boot scripts and the Pi 5 extra initrds for the last six stable releases; rebuilt daily |
+| `coreos` | [coreos-build/](coreos-build/) | Copies the Fedora CoreOS boot scripts and the Pi 5 extra initrds for the last six stable releases; rebuilt daily. Optional mirror mode: keeps the newest release's live files on the boot server |
 | `nfs` | [nfs-build/](nfs-build/) | Runs nfs-ganesha for root file systems on NFS, with a helper for per-machine copies |
 | `iscsi` | [iscsi-build/](iscsi-build/) | Runs tgt with one target per disk image, with a helper to make, copy and reset disks |
 | `smb` | [smb-build/](smb-build/) | Runs Samba with one read-only share for installation media, for Windows Setup started from Windows PE over the network |

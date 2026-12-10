@@ -26,6 +26,12 @@
 # them for the last six stable releases. rd.driver.pre=rp1_pci loads the driver
 # early; on other aarch64 machines it finds no device and does nothing.
 #
+# The files come from Fedora (builds.coreos.fedoraproject.org) unless this
+# server keeps a copy of the release (the coreos image's mirror mode writes
+# ipxe/coreos/mirror.ipxe): then kernel, initramfs and root file system are
+# loaded from here. If that fails for the kernel or the initramfs, Fedora's
+# are tried.
+#
 # No console= argument: on a Pi 5 the firmware's device tree decides (GPIO
 # serial when no display is connected, the display otherwise); add one with
 # fcos_kargs if needed.
@@ -45,14 +51,32 @@ imgfree ||
 iseq ${buildarch} arm64 && set fcos_arch aarch64 || set fcos_arch x86_64
 iseq ${fcos_arch} x86_64 && cpuid --ext 29 || iseq ${fcos_arch} aarch64 || goto not_64bit
 
-set fcos_base https://builds.coreos.fedoraproject.org/prod/streams/${fcos_stream}/builds/${fcos_version}/${fcos_arch}
+set fcos_upstream https://builds.coreos.fedoraproject.org/prod/streams/${fcos_stream}/builds/${fcos_version}/${fcos_arch}
+set fcos_base ${fcos_upstream}
 set fcos_name fedora-coreos-${fcos_version}-live
+# A copy of this release on this server? (--autofree: see imgfree above)
+chain --autofree tftp://${next-server}/ipxe/coreos/mirror.ipxe ||
+isset ${fcos_mirror_${fcos_arch}} && iseq ${fcos_mirror_${fcos_arch}} ${fcos_version} && set fcos_base ${fcos_mirror_base} ||
 set fcos_rp1
 iseq ${fcos_arch} aarch64 && set fcos_rp1 rd.driver.pre=rp1_pci ||
 
 echo Fedora CoreOS ${fcos_version} (${fcos_stream}, ${fcos_arch}), live PXE
-kernel --name fcos-kernel ${fcos_base}/${fcos_name}-kernel.${fcos_arch} coreos.live.rootfs_url=${fcos_base}/${fcos_name}-rootfs.${fcos_arch}.img ip=dhcp rd.neednet=1 ignition.firstboot ignition.platform.id=metal ${fcos_rp1} ${fcos_kargs} || goto failed
-initrd --name fcos-initramfs ${fcos_base}/${fcos_name}-initramfs.${fcos_arch}.img || goto failed
+:fetch
+echo Loading from ${fcos_base}
+kernel --name fcos-kernel ${fcos_base}/${fcos_name}-kernel.${fcos_arch} coreos.live.rootfs_url=${fcos_base}/${fcos_name}-rootfs.${fcos_arch}.img ip=dhcp rd.neednet=1 ignition.firstboot ignition.platform.id=metal ${fcos_rp1} ${fcos_kargs} || goto fetch_failed
+initrd --name fcos-initramfs ${fcos_base}/${fcos_name}-initramfs.${fcos_arch}.img || goto fetch_failed
+goto fetched
+
+:fetch_failed
+iseq ${fcos_base} ${fcos_upstream} && goto failed ||
+echo The copy on this server did not load: trying Fedora's
+imgfetch tftp://${next-server}/ipxe/log/fcos-mirror-failed-${fcos_version} ||
+imgfree fcos-kernel ||
+imgfree fcos-initramfs ||
+set fcos_base ${fcos_upstream}
+goto fetch
+
+:fetched
 
 iseq ${fcos_arch} aarch64 || goto ignition
 initrd --name fcos-extra tftp://${next-server}/coreos/initrd/fedora-coreos-${fcos_version}-aarch64.cpio && goto ignition ||

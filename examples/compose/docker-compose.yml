@@ -95,6 +95,29 @@ services:
     volumes:
       - *tftp
 
+  # Optional: a copy of the newest Fedora CoreOS release's live files in
+  # Matchbox's assets/fedora-coreos/, so a boot fetches nothing from Fedora.
+  # COREOS_MIRROR_ARCHES in .env: "aarch64 x86_64", one of them, or empty for
+  # no copy (about 900 MB each). Nothing waits for this service. Runs with
+  # Matchbox, which serves the files: docker compose --profile matchbox up -d
+  coreos-mirror:
+    image: ghcr.io/vholck/pxe-builds/coreos:latest
+    restart: "no"
+    profiles: [matchbox]
+    environment:
+      <<: *user_env
+      COREOS_MODE: mirror
+      COREOS_MIRROR_ARCHES: ${COREOS_MIRROR_ARCHES:-}
+    depends_on:
+      coreos-stage: { condition: service_completed_successfully }
+    volumes:
+      - *tftp
+      - type: bind
+        source: ${MATCHBOX_DIR:-./matchbox}/assets
+        bind:
+          create_host_path: true
+        target: /mirror
+
   dnsmasq:
     # dnsmasq 2.91: 2.92 sends wrong TFTP data after a request sequence every
     # iPXE boot produces (see UPSTREAM.md of pxe-builds)

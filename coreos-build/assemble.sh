@@ -90,7 +90,7 @@ EOF
 (cd "$T" && find . -type f ! -path ./build-info/coreos/files.sha256 ! -path ./build-info/coreos/build.json \
   | LC_ALL=C sort | xargs sha256sum) > "$T/build-info/coreos/files.sha256"
 CONTENT=$( { cat "$T/build-info/coreos/files.sha256"
-             (cd "$HERE/.." && sha256sum coreos-build/stage.sh coreos-build/Dockerfile.stage build-info/record.sh); } \
+             (cd "$HERE/.." && sha256sum coreos-build/stage.sh coreos-build/mirror.sh coreos-build/Dockerfile.stage build-info/record.sh); } \
   | sha256sum | cut -c1-16)
 echo "[assemble] newest: $NEWEST; content $CONTENT"
 echo "content=$CONTENT"

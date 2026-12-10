@@ -282,12 +282,13 @@ Debian 13 installed with debootstrap from Debian's archive, unmodified packages;
 
 ## Fedora CoreOS (coreos-stage)
 
-Kernel, initramfs and root file system are Fedora's unmodified live PXE files, loaded over HTTPS from `builds.coreos.fedoraproject.org`. What the `coreos` image adds:
+Kernel, initramfs and root file system are Fedora's unmodified live PXE files, loaded over HTTPS from `builds.coreos.fedoraproject.org`, or from a copy on the boot server when the image's mirror mode keeps one. What the `coreos` image adds:
 
 | What differs | Why | How |
 |---|---|---|
 | Extra initrd with `rp1_pci.ko` and regenerated module lists, on aarch64, plus `rd.driver.pre=rp1_pci` | The live initramfs lacks `rp1_pci` (dracut-ng's arm driver list has no `drivers/misc`), so a Pi 5 gets no network and never fetches its root file system. One archive per release (it replaces that initramfs's module lists); kept for the last six stable releases. Dropped automatically for a release whose initramfs has the module | Build script, [build-extra-initrd.sh](coreos-build/build-extra-initrd.sh); [dracut-rp1-bug-report.md](coreos-build/dracut-rp1-bug-report.md) |
 | Ignition config handed over as `/config.ign` inside an iPXE initrd instead of `ignition.config.url` | Ignition does not retry a TFTP URL, and on a Pi 5 the network comes up after its first try (emergency mode in two of three tests, 2026-11-21) | Config file, [fcos.ipxe](coreos-build/tftp/ipxe/fcos.ipxe) |
 | No `console=` argument | On a Pi 5 the device tree picks the console (GPIO serial without a display, the display otherwise); a fixed argument would override that | Same file; `fcos_kargs` adds one per machine |
+| Optional copy of the newest stable release's live PXE files on the boot server (`COREOS_MODE=mirror`, off unless a service runs it with `COREOS_MIRROR_ARCHES`), loaded over plain HTTP from there | Every boot otherwise downloads about 900 MB from Fedora: slow on a slow uplink, and no boot without internet. The files are Fedora's, checked against the sha256 in the release's `meta.json` (fetched over HTTPS) when they are stored; not checked again at boot. Other releases, and a failed load of kernel or initramfs, fall back to Fedora. Same directory and idea as Matchbox's `get-fedora-coreos` script, which does not follow releases or tell the boot script. `coreos-installer download -f pxe` also checks Fedora's signatures, but fetches the stream's current release only, not the release this image boots (it has no option for a version), so the two could differ for a day | [mirror.sh](coreos-build/mirror.sh), [fcos.ipxe](coreos-build/tftp/ipxe/fcos.ipxe); [README](coreos-build/README.md#keeping-the-release-on-the-boot-server) |
 | Release followed: newest stable, checked daily | "stable" was chosen; the image changes only when a new release appears | [build-coreos.yml](.github/workflows/build-coreos.yml), [assemble.sh](coreos-build/assemble.sh) |
 

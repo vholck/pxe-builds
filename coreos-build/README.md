@@ -72,6 +72,36 @@ services:
       - /path/to/tftp-root:/out
 ```
 
+### Keeping the release on the boot server
+
+By default every boot fetches Fedora's kernel, initramfs and root file system (about 900 MB per architecture) from `builds.coreos.fedoraproject.org`. The image's mirror mode keeps a copy of the newest stable release where an HTTP server on the boot server serves it; `fcos.ipxe` then loads all three from there, and a boot needs no internet connection. A second one-shot service of the same image:
+
+```yaml
+  coreos-mirror:
+    image: ghcr.io/vholck/pxe-builds/coreos:latest
+    restart: "no"
+    environment:
+      COREOS_MODE: mirror
+      COREOS_MIRROR_ARCHES: "aarch64 x86_64"
+      PUID: "1000"
+      PGID: "1000"
+    volumes:
+      - /path/to/tftp-root:/out
+      - /path/to/matchbox/assets:/mirror
+```
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `COREOS_MODE` | `stage` | `mirror` runs this mode instead of publishing the TFTP files |
+| `COREOS_MIRROR_ARCHES` | empty | Architectures to keep: `aarch64`, `x86_64` or both. Empty: nothing is kept, and copies made earlier are removed |
+| `COREOS_MIRROR_URL` | `http://${next-server}:8080/assets/fedora-coreos` | Where machines find the directory `fedora-coreos/` of the mount `/mirror`. iPXE expands it (`${next-server}` is the TFTP server); the default fits a [Matchbox](https://matchbox.psdn.io/) on the boot server with `/mirror` as its assets directory. In a compose file write `$${next-server}` |
+
+- The files keep Fedora's names, in `fedora-coreos/` (the directory Matchbox's own `get-fedora-coreos` script uses). Each is checked against the sha256 in Fedora's `meta.json` of the release.
+- The mode writes `ipxe/coreos/mirror.ipxe` in the TFTP root, naming the release per architecture once all three files are in place. `fcos.ipxe` loads from the boot server only when the release it boots is that one; any other release (`fcos_version`), and every release while a download is running or after it failed, comes from Fedora. If the kernel or initramfs does not load from the boot server, Fedora's are tried.
+- A new release in the image is downloaded at the next start (the image is rebuilt when Fedora publishes one), and the previous one is removed after that: allow twice the space for a short time. A release already in place needs no internet connection at start.
+- Only files named in the mode's own markers (`fedora-coreos/.mirror-<arch>`) are ever deleted.
+- Nothing should wait for this service (no `depends_on` on it): the stage mode publishes the boot files without it.
+
 ## Booting CoreOS
 
 The scripts expect an iPXE with HTTPS support that was loaded from the same TFTP server (they use `${next-server}`), such as the builds in [ipxe-build](../ipxe-build/README.md).
@@ -87,7 +117,7 @@ The scripts expect an iPXE with HTTPS support that was loaded from the same TFTP
 - **From your own iPXE scripts:** chain `ipxe/fcos.ipxe` the same way. If you run Matchbox yourself, a CoreOS profile per release works too; on aarch64 it must add that release's extra initrd from `coreos/initrd/` and `rd.driver.pre=rp1_pci`, as `fcos.ipxe` does.
 - **Install to disk:** boot live, then `sudo coreos-installer install /dev/<disk> --ignition-file ...` as usual.
 
-`fcos.ipxe` needs a 64-bit machine. When a step fails it requests a file that does not exist under `ipxe/log/` (for example `ipxe/log/fcos-failed-<version>`), so the failure shows in the TFTP server's log. On failure it frees what it loaded and waits up to 10 seconds for a key before it returns.
+`fcos.ipxe` needs a 64-bit machine. When a step fails it requests a file that does not exist under `ipxe/log/` (for example `ipxe/log/fcos-failed-<version>`, or `ipxe/log/fcos-mirror-failed-<version>` when the copy on the boot server did not load), so the failure shows in the TFTP server's log. On failure it frees what it loaded and waits up to 10 seconds for a key before it returns.
 
 ### Ignition
 
@@ -119,7 +149,7 @@ When a release's initramfs already has `rp1_pci` (the fix landed), the script wr
 
 1. [assemble.sh](assemble.sh) reads the stable release list, takes the extra initrds built earlier from the GitHub release `coreos-extra-initrds`, and builds the missing ones with this directory's [Dockerfile](Dockerfile) (a Fedora image whose entrypoint is `build-extra-initrd.sh`).
 2. New extra initrds are uploaded to that release, so each is built once.
-3. The tree is checked with [check.sh](../build-info/check.sh) and packaged with [Dockerfile.stage](Dockerfile.stage) (Alpine with `jq`, entrypoint [stage.sh](stage.sh)). The image tag is a hash of the published files (without `build.json`, which names the CI run) and of `stage.sh`, `Dockerfile.stage` and `record.sh`: when an image with that tag exists, nothing is pushed; otherwise the new image is pushed.
+3. The tree is checked with [check.sh](../build-info/check.sh) and packaged with [Dockerfile.stage](Dockerfile.stage) (Alpine with `jq` and `curl`, entrypoint [stage.sh](stage.sh), which runs [mirror.sh](mirror.sh) in mirror mode). The image tag is a hash of the published files (without `build.json`, which names the CI run) and of `stage.sh`, `mirror.sh`, `Dockerfile.stage` and `record.sh`: when an image with that tag exists, nothing is pushed; otherwise the new image is pushed.
 
 GitHub stops scheduled workflows in a repository without activity for 60 days; then run the workflow by hand or push.
 
@@ -131,8 +161,8 @@ bash coreos-build/assemble.sh <store> <out>   # <out>/tftp is the tree; <store> 
 docker run --rm -v "$PWD/out:/out" coreos-build fedora-coreos 45.20261030.3.1 /out   # one release only
 ```
 
-`assemble.sh` needs Docker and `jq`, and reads `KEEP` (number of releases, default 6), `BUILD_IMAGE` (default `coreos-build`) and the `BUILT_BY_*` variables of [build-info](../build-info/README.md) from the environment. To make the stage image from the tree, put `<out>/tftp`, `stage.sh` and `build-info/record.sh` in one directory and run `docker build -f coreos-build/Dockerfile.stage <that directory>`.
+`assemble.sh` needs Docker and `jq`, and reads `KEEP` (number of releases, default 6), `BUILD_IMAGE` (default `coreos-build`) and the `BUILT_BY_*` variables of [build-info](../build-info/README.md) from the environment. To make the stage image from the tree, put `<out>/tftp`, `stage.sh`, `mirror.sh` and `build-info/record.sh` in one directory and run `docker build -f coreos-build/Dockerfile.stage <that directory>`.
 
 ## Differences from upstream
 
-Fedora's live PXE files are used unmodified. Added: the extra initrd with `rp1_pci` on aarch64, the Ignition config handed over as an initrd instead of `ignition.config.url`, no `console=` argument, and the newest stable release followed daily. Reasons for each: [UPSTREAM.md, Fedora CoreOS](../UPSTREAM.md#fedora-coreos-coreos-stage).
+Fedora's live PXE files are used unmodified (optionally from a checked copy on the boot server). Added: the extra initrd with `rp1_pci` on aarch64, the Ignition config handed over as an initrd instead of `ignition.config.url`, no `console=` argument, and the newest stable release followed daily. Reasons for each: [UPSTREAM.md, Fedora CoreOS](../UPSTREAM.md#fedora-coreos-coreos-stage).
