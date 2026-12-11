@@ -1,13 +1,19 @@
 # Source patches
 
+Patch files for EDK2 itself, applied by `build.sh` to the EDK2 checkout of every model (the Pi 3 and Pi 4 share one, the Pi 5 port has its own):
+
+- `edk2/*.patch`
+
 Patch files for `edk2-platforms`, applied by `build.sh` before each build:
 
 - `common/*.patch` for every model
 - `rpi3/*.patch`, `rpi4/*.patch`, `rpi5/*.patch` for one model
 
-Patch files for Trusted Firmware-A, the first stage of the Pi 5 firmware image (`/build5/arm-trusted-firmware`, pinned by `RPI5_TFA_TAG` and `RPI5_TFA_COMMIT`; the submodule of `RPI5_UEFI_REF` when `RPI5_TFA_TAG` is empty), applied by `build.sh` before it builds that stage:
+Patch files for Trusted Firmware-A, the first stage of the firmware image of every model (`/build/arm-trusted-firmware` for the Pi 3 and Pi 4, `/build5/arm-trusted-firmware` for the Pi 5, pinned by `RPI5_TFA_TAG` and `RPI5_TFA_COMMIT`), applied by `build.sh` before it builds that stage: first [tfa/patches](../../tfa/) at the repository root for every model (shared with rpi-uboot-build), then for one model:
 
-- `rpi5-tfa/*.patch`
+- `rpi5-tfa/*.patch` (the Pi 5)
+
+With `RPI5_TFA_TAG` empty the Pi 5 builds the submodule of `RPI5_UEFI_REF`, with these patches, and the Pi 3 and Pi 4 keep the port's prebuilt files, without them.
 
 Pi 3 and Pi 4 are built from the `edk2-platforms` of pftf/RPi4 (`/build` in the build image, pinned by `PFTF_REF`), the Pi 5 from the `edk2-platforms` of the Pi 5 port (`/build5`, pinned by `RPI5_UEFI_REF`). A `common` patch has to apply to both.
 

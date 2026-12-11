@@ -82,7 +82,7 @@ Only the files the Pi bootloader and `start*.elf` insist on finding in the TFTP 
 Files that differ per model have model-specific names, so they can share one directory. The two that would collide, the U-Boot binary and `config.txt`, are handled like this:
 
 - U-Boot is written as `rpi/u-boot-<model>.bin`.
-- `config.txt` uses section filters. The firmware reads it top to bottom and applies a `[pi4]` section only on Pi 4 hardware (4B, 400, CM4), a `[pi3]` section only on Pi 3 hardware, and so on. `[all]` applies to every board again.
+- `config.txt` uses section filters. The firmware reads it top to bottom and applies a `[pi4]` section only on Pi 4 hardware (4B, 400, CM4), a `[pi3]` section only on Pi 3 hardware, and so on. `[all]` applies to every board again. As written with the default settings (`UBOOT_RPI4_ARMSTUB=tfa`, `UBOOT_RPI5_ARMSTUB=tfa`; with `firmware` the `armstub=` and `enable_gic=` lines of that model are left out, see [Trusted Firmware-A on the Pi 4 and Pi 5](#trusted-firmware-a-on-the-pi-4-and-pi-5)):
 
 ```
 [pi3]
@@ -94,9 +94,12 @@ dtoverlay=vc4-kms-v3d
 kernel=u-boot-rpi4.bin
 uart_2ndstage=1
 dtoverlay=vc4-kms-v3d-pi4
+armstub=bl31-rpi4.bin
+enable_gic=1
 [pi5]
 kernel=u-boot-rpi5.bin
 dtoverlay=vc4-kms-v3d-pi5
+armstub=bl31-rpi5.bin
 [all]
 os_prefix=rpi/
 arm_64bit=1

@@ -112,7 +112,7 @@ The [ui](ui-build/) shows them on its Deployed page; on the host, `jq . build-in
   "started": "2026-12-05T21:02:11Z",
   "settings": [
     { "name": "RPI4_UEFI_SERIALS", "value": "1234abcd", "default": "", "effect": "1 Pi 4 boots UEFI" },
-    { "name": "PUID", "value": "500", "default": "1000" },
+    { "name": "PUID", "value": "500", "default": "500" },
     { "name": "SMB_PASSWORD", "secret": true, "set": true }
   ]
 }
