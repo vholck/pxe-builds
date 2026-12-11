@@ -57,7 +57,26 @@ iseq ${chain_target} ${loaded_as} && goto same_binary ||
 iseq tftp://${next-server}/${chain_target} ${loaded_as} && goto same_binary ||
 iseq tftp://${next-server}${chain_target} ${loaded_as} && goto same_binary ||
 :not_same
-chain --autofree ${chain_target} || @IPXE_ON_FAILURE@
+# A chain target without a scheme (pxelinux.0, ipxe/menu.ipxe: what a DHCP
+# server that is not this image's dnsmasq may name) is a boot file name and
+# counts from the root of the TFTP server. iPXE resolves it against ${cwuri}
+# instead, which here is still where this binary came from after a firmware's
+# PXE answer (tftp://<server>/ipxe/<binary> under BIOS and UEFI; the server's
+# root only under U-Boot, which hands nothing over). So when TFTP answers "not
+# found" (0x2d12618e under UEFI and U-Boot, 0x2d12613b under BIOS, the numbers
+# boot.ipxe also checks), the name is asked for once more from the root of the
+# boot server. A URI is fetched as it is; should TFTP not find it, the second
+# request fails as well and the end is the same as without it.
+chain --autofree ${chain_target} && exit ||
+set err ${errno}
+isset ${next-server} || goto chain_failed
+iseq ${err} 0x2d12618e && goto from_root ||
+iseq ${err} 0x2d12613b && goto from_root ||
+goto chain_failed
+:from_root
+chain --autofree tftp://${next-server}/${chain_target} && exit ||
+:chain_failed
+@IPXE_ON_FAILURE@
 exit
 
 :same_binary
