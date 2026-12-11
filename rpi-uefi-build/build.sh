@@ -627,6 +627,12 @@ dtoverlay=vc4-kms-v3d'
     git_component "Linux device trees" "$model" /rpi-dts
     record_option rp1-uart0.dtsi "included (dts/)"
     record_option rpi5-wifi-mac.dtsi "included (dts/)"
+    record_option rpi5-fan.dtsi "included (dts/)"
+    if grep -q 'rp1_pwm1:' /rpi-dts/src/arm64/broadcom/rp1-common.dtsi; then
+      record_option rpi5-thermal-pwm.dtsi "not included (upstream has the nodes)"
+    else
+      record_option rpi5-thermal-pwm.dtsi "included (dts/)"
+    fi
   fi
   record_save_components "$record"
 
