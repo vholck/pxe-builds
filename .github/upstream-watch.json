@@ -48,7 +48,9 @@
     { "id": "dracut-rp1", "type": "github-search", "q": "repo:dracut-ng/dracut rp1 OR \"raspberry pi 5\"", "row": "Other: CoreOS extra initrd" },
     { "id": "fcos-rp1", "type": "github-search", "q": "repo:coreos/fedora-coreos-tracker rp1 OR rpi5 OR \"raspberry pi 5\"", "row": "Other: CoreOS extra initrd" },
     { "id": "fcos-chronyd", "type": "github-search", "q": "repo:coreos/fedora-coreos-tracker chronyd authselect", "row": "Other: chronyd race" },
-    { "id": "moby-netns-restart", "type": "github-search", "q": "repo:moby/moby \"cannot join network namespace\" OR \"network_mode container\" restart", "row": "Other: pxe start-retry" },
+    { "id": "moby-netns-restart-policy", "type": "github-search", "q": "repo:moby/moby \"network namespace\" \"restart policy\"", "row": "Other: pxe start-retry" },
+    { "id": "moby-issue11777-start-order", "type": "github-item", "repo": "moby/moby", "number": 11777, "row": "Other: pxe start-retry" },
+    { "id": "moby-issue24935-netns-rejoin", "type": "github-item", "repo": "moby/moby", "number": 24935, "row": "Other: pxe start-retry" },
     { "id": "edk2-platforms-rpi5", "type": "github-search", "q": "repo:tianocore/edk2-platforms rpi5 OR \"raspberry pi 5\" OR bcm2712", "row": "EDK2 Pi 5 port" },
 
     { "id": "rpi5-uefi-branches", "type": "github-branches", "repo": "NumberOneGit/rpi5-uefi", "row": "EDK2 Pi 5 rows" },
