@@ -1,0 +1,323 @@
+Subject: [PATCH] rpi: run the fan of the Pi 5
+
+The fan connector of the Raspberry Pi 5 and the CM5 takes its speed
+signal from RP1 GPIO 45, active low. The Raspberry Pi bootloader drives
+the pin high after it has probed the fan, so the fan stands still until
+an operating system with a fan driver runs: for as long as the board
+waits in U-Boot, in an EFI program or at a boot menu, and for good under
+a kernel whose device tree describes no fan (upstream Linux 7.3 has no
+pwm-fan node for the board). A Pi 5 left idle in an EFI boot menu for
+ten minutes was at 67 degrees C.
+
+RPI5_FAN takes the pin over when the RP1 has been found. With
+RPI5_FAN_RAMP channel 3 of the RP1's PWM1 block drives it, set up as
+Raspberry Pi's kernel does (50 MHz clock, 24 kHz, inverted), and a
+cyclic function sets the duty from the SoC's temperature sensor every
+two seconds: off below RPI5_FAN_START_TEMP, 30 % there, rising to full
+speed at RPI5_FAN_MAX_TEMP, off again 5 degrees below the start. The
+cyclic function runs while U-Boot waits and while an EFI program calls
+boot services. Without RPI5_FAN_RAMP the pin is driven low: full speed.
+
+When an operating system is started (board_quiesce_devices(): bootm and
+ExitBootServices) nothing adjusts the fan any more, so it is left at
+RPI5_FAN_OS_PERCENT: the PWM keeps that duty (Linux 7.3 without a driver
+for it leaves the PWM's clock and the pin alone: the signal was still
+there minutes after the start of Fedora's and Debian's kernel), or, for
+100, the pin is driven low, which needs no clock. A fan driver takes the
+fan over from there. The Pi 500 has no fan connector and is left alone.
+---
+diff --git a/board/raspberrypi/rpi/Kconfig b/board/raspberrypi/rpi/Kconfig
+index e40088fd..3d4af5ae 100644
+--- a/board/raspberrypi/rpi/Kconfig
++++ b/board/raspberrypi/rpi/Kconfig
+@@ -7,4 +7,50 @@ config RPI_EFI_NR_SPIN_PAGES
+ 	  Number of pages to reserve starting at page 0 for spin tables in the EFI
+ 	  memory map
+ 
++config RPI5_FAN
++	bool "Raspberry Pi 5: run the fan"
++	depends on BCM2712
++	default y
++	help
++	  The Raspberry Pi bootloader stops the fan of a Raspberry Pi 5 before
++	  it starts U-Boot, and nothing starts it again until an operating
++	  system with a fan driver runs. With this option U-Boot drives the
++	  fan's speed signal (RP1 GPIO 45): at full speed, or by temperature
++	  with RPI5_FAN_RAMP. Without it the pin is left as the bootloader set
++	  it.
++
++config RPI5_FAN_RAMP
++	bool "Raspberry Pi 5: fan speed by temperature"
++	depends on RPI5_FAN
++	select CYCLIC
++	default y
++	help
++	  The fan follows the temperature of the SoC for as long as U-Boot or
++	  an EFI program runs: off below RPI5_FAN_START_TEMP, rising from 30 %
++	  there to full speed at RPI5_FAN_MAX_TEMP. When an operating system
++	  is started the fan is left at RPI5_FAN_OS_PERCENT.
++
++config RPI5_FAN_START_TEMP
++	int "Raspberry Pi 5: temperature at which the fan starts (degrees C)"
++	depends on RPI5_FAN_RAMP
++	default 50
++
++config RPI5_FAN_MAX_TEMP
++	int "Raspberry Pi 5: temperature of full fan speed (degrees C)"
++	depends on RPI5_FAN_RAMP
++	default 75
++
++config RPI5_FAN_OS_PERCENT
++	int "Raspberry Pi 5: fan speed left for the operating system (percent)"
++	depends on RPI5_FAN_RAMP
++	range 0 100
++	default 40
++	help
++	  The speed the fan is left at when an operating system is started.
++	  Nothing adjusts it from then on unless the system has a fan driver,
++	  which takes the fan over. Below 100 the RP1's PWM keeps running at
++	  this duty; a kernel without a driver for it leaves its clock and
++	  pin alone (Linux 7.3). 100 drives the pin low instead, which needs
++	  no clock. 0 stops the fan.
++
+ endif
+diff --git a/board/raspberrypi/rpi/rpi.c b/board/raspberrypi/rpi/rpi.c
+index 5f0d56b4..86e1734b 100644
+--- a/board/raspberrypi/rpi/rpi.c
++++ b/board/raspberrypi/rpi/rpi.c
+@@ -35,6 +35,8 @@
+ #include <asm/armv8/mmu.h>
+ #endif
+ #include <watchdog.h>
++#include <cyclic.h>
++#include <bootm.h>
+ #include <dm/pinctrl.h>
+ #include <dm/ofnode.h>
+ #include <dm/device-internal.h>
+@@ -1053,6 +1055,218 @@ static void rpi5_gpio_uart_console(struct udevice *rp1)
+ 	rpi5_console_add("stderr");
+ }
+ 
++/*
++ * The fan connector of the Pi 5 and the CM5 takes its speed signal from RP1
++ * GPIO 45, active low. The Raspberry Pi bootloader drives the pin high after
++ * it has probed the fan, so the fan stands still until an operating system
++ * with a fan driver runs: for as long as the board waits in U-Boot, in an EFI
++ * program or at a boot menu, and for good under a kernel whose device tree
++ * describes no fan.
++ *
++ * With CONFIG_RPI5_FAN_RAMP the fan follows the temperature of the SoC while
++ * U-Boot or an EFI program runs: channel 3 of the RP1's PWM1 block drives the
++ * pin, as under Raspberry Pi's kernel. The fan is off until the SoC reaches
++ * CONFIG_RPI5_FAN_START_TEMP, starts there at RPI5_FAN_MIN_PERCENT, reaches
++ * full speed at CONFIG_RPI5_FAN_MAX_TEMP and is switched off again
++ * RPI5_FAN_HYST_MC below the start temperature. Without the option the fan
++ * runs at full speed from here on.
++ *
++ * When an operating system is started nothing here runs any more, so the pin
++ * is driven low for it: full speed. A fan driver takes the pin back by
++ * selecting its PWM function.
++ */
++#define RP1_PWM1_OFFSET		0x09c000
++#define RP1_IO_BANK2_OFFSET	0x0d8000
++#define RP1_RIO_BANK2_OFFSET	0x0e8000
++#define RP1_PADS_BANK2_OFFSET	0x0f8000
++#define RP1_BANK2_FIRST_GPIO	34
++#define RP1_RIO_OUT		0x0
++#define RP1_RIO_OE		0x4
++/* every RP1 register has write-only aliases that set or clear the bits written */
++#define RP1_REG_SET		0x2000
++#define RP1_REG_CLR		0x3000
++/* function a0 of GPIO 45 is PWM1 channel 3, a5 the output registers (GPIO) */
++#define RP1_FSEL_PWM1		0
++#define RP1_FSEL_SYS_RIO	5
++#define RP1_PAD_OUT_DISABLE	BIT(7)
++#define RP1_FAN_PWM_GPIO	45
++#define RP1_FAN_PWM_CHANNEL	3
++
++#define RP1_CLK_PWM1_CTRL	0x84
++#define RP1_CLK_PWM1_DIV_INT	0x88
++#define RP1_CLK_PWM1_DIV_FRAC	0x8c
++#define RP1_CLK_PWM1_AUXSRC_XOSC (2 << 5)
++
++#define RP1_PWM_GLOBAL_CTRL	0x00
++#define RP1_PWM_CHANNEL_CTRL(x)	(0x14 + (x) * 16)
++#define RP1_PWM_RANGE(x)	(0x18 + (x) * 16)
++#define RP1_PWM_DUTY(x)		(0x20 + (x) * 16)
++#define RP1_PWM_SET_UPDATE	BIT(31)
++/* trailing-edge mark-space modulation, FIFO pop masked, output inverted */
++#define RP1_PWM_CHANNEL_FAN	(BIT(8) | BIT(3) | BIT(0))
++/* 24 kHz from the 50 MHz oscillator: the period Raspberry Pi's kernel uses */
++#define RP1_FAN_PWM_RANGE	2078
++
++/* temperature sensor of the BCM2712 (AVS monitor), millidegrees = 450000 - 550 * code */
++#define BCM2712_AVS_TEMP_STATUS	0x107d542200ULL
++#define BCM2712_AVS_TEMP_VALID	(BIT(16) | BIT(10))
++#define BCM2712_AVS_TEMP_DATA	GENMASK(9, 0)
++
++#define RPI5_FAN_MIN_PERCENT	30
++#define RPI5_FAN_HYST_MC	5000
++#define RPI5_FAN_POLL_US	(2 * 1000 * 1000)
++
++static void __iomem *rpi5_fan_rp1;
++
++/* Full speed without the PWM block: the pin is an output, driven low */
++static void rpi5_fan_full(void)
++{
++	unsigned int n = RP1_FAN_PWM_GPIO - RP1_BANK2_FIRST_GPIO;
++	void __iomem *base = rpi5_fan_rp1;
++
++	/* Level and direction first, then the pin is handed to them */
++	writel(BIT(n), base + RP1_RIO_BANK2_OFFSET + RP1_REG_CLR + RP1_RIO_OUT);
++	writel(BIT(n), base + RP1_RIO_BANK2_OFFSET + RP1_REG_SET + RP1_RIO_OE);
++	writel(RP1_PAD_OUT_DISABLE,
++	       base + RP1_PADS_BANK2_OFFSET + RP1_REG_CLR + RP1_PAD(n));
++	writel(RP1_FSEL_SYS_RIO, base + RP1_IO_BANK2_OFFSET + RP1_GPIO_CTRL(n));
++}
++
++#ifdef CONFIG_RPI5_FAN_RAMP
++static struct cyclic_info rpi5_fan_cyclic;
++static bool rpi5_fan_ramp_active;
++static bool rpi5_fan_running;
++
++/* Millidegrees Celsius, or -1 when the sensor has no valid reading */
++static int rpi5_soc_temp(void)
++{
++	u32 val = readl((void __iomem *)BCM2712_AVS_TEMP_STATUS);
++
++	if (!(val & BCM2712_AVS_TEMP_VALID))
++		return -1;
++
++	return 450000 - 550 * (int)(val & BCM2712_AVS_TEMP_DATA);
++}
++
++/* Fan speed in percent for a temperature */
++static unsigned int rpi5_fan_percent(int temp)
++{
++	int start = CONFIG_RPI5_FAN_START_TEMP * 1000;
++	int max = CONFIG_RPI5_FAN_MAX_TEMP * 1000;
++
++	/* No reading: cool rather than not */
++	if (temp < 0)
++		return 100;
++
++	if (rpi5_fan_running ? temp < start - RPI5_FAN_HYST_MC : temp < start)
++		return 0;
++	if (temp >= max || max <= start)
++		return 100;
++	if (temp < start)
++		return RPI5_FAN_MIN_PERCENT;
++
++	return RPI5_FAN_MIN_PERCENT +
++	       (100 - RPI5_FAN_MIN_PERCENT) * (temp - start) / (max - start);
++}
++
++static void rpi5_fan_poll(struct cyclic_info *c)
++{
++	void __iomem *pwm = rpi5_fan_rp1 + RP1_PWM1_OFFSET;
++	unsigned int percent = rpi5_fan_percent(rpi5_soc_temp());
++
++	rpi5_fan_running = percent > 0;
++	writel(RP1_FAN_PWM_RANGE * percent / 100,
++	       pwm + RP1_PWM_DUTY(RP1_FAN_PWM_CHANNEL));
++	setbits_le32(pwm + RP1_PWM_GLOBAL_CTRL, RP1_PWM_SET_UPDATE);
++}
++
++static void rpi5_fan_ramp_start(void)
++{
++	unsigned int n = RP1_FAN_PWM_GPIO - RP1_BANK2_FIRST_GPIO;
++	void __iomem *base = rpi5_fan_rp1;
++	void __iomem *pwm = base + RP1_PWM1_OFFSET;
++	int temp = rpi5_soc_temp();
++
++	/* The PWM1 clock: the 50 MHz oscillator, undivided */
++	clrbits_le32(base + RP1_CLOCKS_OFFSET + RP1_CLK_PWM1_CTRL,
++		     RP1_CLK_CTRL_ENABLE);
++	writel(1, base + RP1_CLOCKS_OFFSET + RP1_CLK_PWM1_DIV_INT);
++	writel(0, base + RP1_CLOCKS_OFFSET + RP1_CLK_PWM1_DIV_FRAC);
++	writel(RP1_CLK_PWM1_AUXSRC_XOSC,
++	       base + RP1_CLOCKS_OFFSET + RP1_CLK_PWM1_CTRL);
++	writel(RP1_CLK_PWM1_AUXSRC_XOSC | RP1_CLK_CTRL_ENABLE,
++	       base + RP1_CLOCKS_OFFSET + RP1_CLK_PWM1_CTRL);
++
++	writel(RP1_PWM_CHANNEL_FAN, pwm + RP1_PWM_CHANNEL_CTRL(RP1_FAN_PWM_CHANNEL));
++	writel(RP1_FAN_PWM_RANGE, pwm + RP1_PWM_RANGE(RP1_FAN_PWM_CHANNEL));
++	rpi5_fan_poll(NULL);
++	setbits_le32(pwm + RP1_PWM_GLOBAL_CTRL,
++		     BIT(RP1_FAN_PWM_CHANNEL) | RP1_PWM_SET_UPDATE);
++
++	/* The channel has its level; now the pin is handed to it */
++	writel(RP1_PAD_OUT_DISABLE,
++	       base + RP1_PADS_BANK2_OFFSET + RP1_REG_CLR + RP1_PAD(n));
++	writel(RP1_FSEL_PWM1, base + RP1_IO_BANK2_OFFSET + RP1_GPIO_CTRL(n));
++
++	cyclic_register(&rpi5_fan_cyclic, rpi5_fan_poll, RPI5_FAN_POLL_US,
++			"rpi5_fan");
++	rpi5_fan_ramp_active = true;
++
++	printf("RPI: fan follows the SoC temperature (off below %d C, full speed at %d C; now %d C)\n",
++	       CONFIG_RPI5_FAN_START_TEMP, CONFIG_RPI5_FAN_MAX_TEMP,
++	       temp < 0 ? -1 : temp / 1000);
++}
++
++/*
++ * An operating system is about to start: from here on nothing adjusts the
++ * fan, so it is left at a fixed speed for a system that has no fan driver.
++ */
++void board_quiesce_devices(void)
++{
++	void __iomem *pwm = rpi5_fan_rp1 + RP1_PWM1_OFFSET;
++
++	if (!rpi5_fan_ramp_active)
++		return;
++
++	rpi5_fan_ramp_active = false;
++	cyclic_unregister(&rpi5_fan_cyclic);
++
++	/* Full speed needs no PWM and no clock: the pin is driven low */
++	if (CONFIG_RPI5_FAN_OS_PERCENT >= 100) {
++		rpi5_fan_full();
++		return;
++	}
++
++	writel(RP1_FAN_PWM_RANGE * CONFIG_RPI5_FAN_OS_PERCENT / 100,
++	       pwm + RP1_PWM_DUTY(RP1_FAN_PWM_CHANNEL));
++	setbits_le32(pwm + RP1_PWM_GLOBAL_CTRL, RP1_PWM_SET_UPDATE);
++}
++#endif /* CONFIG_RPI5_FAN_RAMP */
++
++static void rpi5_fan_init(struct udevice *rp1)
++{
++	if (!IS_ENABLED(CONFIG_RPI5_FAN))
++		return;
++
++#ifdef CONFIG_BOARD_TYPES
++	/* The Pi 500 has no fan connector */
++	if (gd->board_type == BCM2712_RPI_500)
++		return;
++#endif
++
++	rpi5_fan_rp1 = dm_pci_map_bar(rp1, PCI_BASE_ADDRESS_1, 0, 0,
++				      PCI_REGION_TYPE, PCI_REGION_MEM);
++	if (!rpi5_fan_rp1)
++		return;
++
++#ifdef CONFIG_RPI5_FAN_RAMP
++	rpi5_fan_ramp_start();
++#else
++	rpi5_fan_full();
++	printf("RPI: fan at full speed (RP1 GPIO %d low)\n", RP1_FAN_PWM_GPIO);
++#endif
++}
++
+ int board_late_init(void)
+ {
+ 	struct udevice *dev;
+@@ -1088,6 +1302,7 @@ int board_late_init(void)
+ 	printf("RPI: RP1 initialized successfully\n");
+ 
+ 	rpi5_gpio_uart_console(dev);
++	rpi5_fan_init(dev);
+ 
+ 	return 0;
+ }

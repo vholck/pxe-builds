@@ -49,6 +49,7 @@ The full list, with the reason and the evidence for each item, is [UPSTREAM.md](
 - Works with a ProxyDHCP server as well as with a single DHCP server that names the boot server.
 - Fixes for upstream bugs: a pointer corruption at start (crashed iPXE on the Pi 5), stray break characters stopping the boot, warnings on empty SD slots.
 - Publishes the UEFI variable `FdtFile` with the board's upstream device tree name ([rule R3](#design-rules)); the OS console follows `CONSOLE_MAIN` ([rule R2](#design-rules)).
+- Pi 5: the fan follows the SoC temperature while U-Boot, iPXE or a boot menu runs (`RPI5_FAN`); the Raspberry Pi bootloader stops it, and without this a board waiting at a menu reached 67 °C.
 
 **UEFI firmware for the Pis** ([details](UPSTREAM.md#edk2-uefi-firmware-rpi-uefi-build))
 - Network boot on the Pi 3 (iPXE's USB Ethernet driver inside the firmware) and the Pi 5 (a new driver for the RP1 Ethernet; about 30 MB/s after a receive ring fix).
@@ -56,7 +57,7 @@ The full list, with the reason and the evidence for each item, is [UPSTREAM.md](
 - Pi 5: console and diagnostics on the GPIO header.
 - Headless behaviour: reset when nothing boots, PXE before local disks before HTTP boot, no IPv6 boot options waiting minutes for a router.
 - Pi 4: the device tree is now found (the address in `config.txt` pointed inside the firmware image).
-- ACPI plus device tree by default, so Raspberry Pi kernels boot as well as distribution kernels; `FdtFile` and `CONSOLE_MAIN` as under U-Boot.
+- ACPI plus device tree by default, so Raspberry Pi kernels boot as well as distribution kernels; `FdtFile`, `CONSOLE_MAIN` and the Pi 5's fan (`RPI5_FAN`) as under U-Boot.
 
 **Device trees** ([dts/](dts/README.md)): the Pis' trees from upstream Linux (devicetree-rebasing, pinned to a Linux release), with an RP1 UART node on the Pi 5 so Linux can use the GPIO serial port.
 
@@ -194,7 +195,7 @@ The builds follow these rules for every platform they serve (x86 BIOS and UEFI, 
 
 ## Building
 
-All build settings are in [build.env](build.env): source commits, the device tree release, `CONSOLE_MAIN`, iPXE options, UEFI defaults. A push to `main` that changes an image's directory or `build.env` rebuilds that image ([.github/workflows/](.github/workflows/)). A build that no longer applies a patch fails.
+All build settings are in [build.env](build.env): source commits, the device tree release, `CONSOLE_MAIN`, `RPI5_FAN`, iPXE options, UEFI defaults. A push to `main` that changes an image's directory or `build.env` rebuilds that image ([.github/workflows/](.github/workflows/)). A build that no longer applies a patch fails.
 
 The Pi firmware can also be built on any Docker host with the same settings:
 

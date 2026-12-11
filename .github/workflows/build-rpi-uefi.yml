@@ -82,6 +82,10 @@ jobs:
               -e UEFI_IPV6="${UEFI_IPV6}" \
               -e UEFI_HDMI_MODE="${UEFI_HDMI_MODE}" \
               -e CONSOLE_MAIN="${CONSOLE_MAIN}" \
+              -e RPI5_FAN="${RPI5_FAN}" \
+              -e RPI5_FAN_START_TEMP="${RPI5_FAN_START_TEMP}" \
+              -e RPI5_FAN_MAX_TEMP="${RPI5_FAN_MAX_TEMP}" \
+              -e RPI5_FAN_OS_PERCENT="${RPI5_FAN_OS_PERCENT}" \
               -e START_ELF_VERSION="${START_ELF_VERSION}" \
               -e DTB_VERSION="${DTB_VERSION}" \
               -e DTBO_VERSION="${DTBO_VERSION}" \

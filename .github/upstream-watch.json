@@ -7,6 +7,10 @@
     { "id": "uboot-series-rpi-nvme", "type": "patchwork-series", "server": "https://patchwork.ozlabs.org", "series": 534875, "row": "U-Boot rpi5 RP1 set (rpi5/0012)" },
 
     { "id": "uboot-search-rp1", "type": "patchwork-search", "server": "https://patchwork.ozlabs.org", "project": "uboot", "q": "rp1", "row": "U-Boot rpi5 RP1 set" },
+    { "id": "uboot-search-rp1-pwm", "type": "patchwork-search", "server": "https://patchwork.ozlabs.org", "project": "uboot", "q": "rp1 pwm", "row": "U-Boot rpi5/0022 (Pi 5 fan)" },
+    { "id": "uboot-search-pwm-fan", "type": "patchwork-search", "server": "https://patchwork.ozlabs.org", "project": "uboot", "q": "pwm-fan", "row": "U-Boot rpi5/0022 (Pi 5 fan)" },
+    { "id": "uboot-search-bcm2711-thermal", "type": "patchwork-search", "server": "https://patchwork.ozlabs.org", "project": "uboot", "q": "bcm2711 thermal", "row": "U-Boot rpi5/0022 (Pi 5 fan)" },
+    { "id": "rpi-eeprom-2712-release-notes-fan", "type": "github-file", "repo": "raspberrypi/rpi-eeprom", "path": "firmware-2712/release-notes.md", "pattern": "[Ff]an", "row": "U-Boot rpi5/0022 (Pi 5 fan)" },
     { "id": "uboot-search-bcm2712", "type": "patchwork-search", "server": "https://patchwork.ozlabs.org", "project": "uboot", "q": "bcm2712", "row": "U-Boot rpi5 RP1 set, rpi5/0020" },
     { "id": "uboot-search-rpi5", "type": "patchwork-search", "server": "https://patchwork.ozlabs.org", "project": "uboot", "q": "rpi5", "row": "U-Boot rpi5 RP1 set" },
     { "id": "uboot-search-raspberry", "type": "patchwork-search", "server": "https://patchwork.ozlabs.org", "project": "uboot", "q": "raspberry", "row": "U-Boot, all Pi rows" },
@@ -48,6 +52,9 @@
     { "id": "edk2-platforms-rpi5", "type": "github-search", "q": "repo:tianocore/edk2-platforms rpi5 OR \"raspberry pi 5\" OR bcm2712", "row": "EDK2 Pi 5 port" },
 
     { "id": "rpi5-uefi-branches", "type": "github-branches", "repo": "NumberOneGit/rpi5-uefi", "row": "EDK2 Pi 5 rows" },
+    { "id": "rpi5-uefi-issue17", "type": "github-item", "repo": "NumberOneGit/rpi5-uefi", "number": 17, "row": "EDK2 rpi5/0006 (Pi 5 fan)" },
+    { "id": "rpi5-uefi-issue33", "type": "github-item", "repo": "NumberOneGit/rpi5-uefi", "number": 33, "row": "EDK2 rpi5/0006 (Pi 5 fan)" },
+    { "id": "rpi5-uefi-edk2-platforms-branches", "type": "github-branches", "repo": "NumberOneGit/edk2-platforms", "row": "EDK2 rpi5/0006 (Pi 5 fan)" },
     { "id": "siderolabs-branches", "type": "github-branches", "repo": "siderolabs/sbc-raspberrypi", "row": "U-Boot rpi5 RP1 set" },
     { "id": "pftf-master", "type": "github-commits", "repo": "pftf/RPi4", "branch": "master", "row": "EDK2 Pi 3/4 rows" },
 

@@ -106,6 +106,22 @@ Tested on a Pi 5: the replay and live diagnostics on the GPIO cable, console tex
 
 Raspberry Pi's own Pi 5 tree (handed over by default, `UEFI_RPI5_DT=firmware`) names the debug connector's UART as the console (`stdout-path = "serial10:115200n8"`), while Raspberry Pi's Pi 3 and Pi 4 trees name `serial0`, the UART on GPIO 14 and 15, which is `serial0` on the Pi 5 too. `FdtDxe` changes it to `serial0:115200n8` when that UART is enabled (`enable_uart=1`, applied by the Pi firmware when it loads the tree), the same rule as rpi-uboot-build's `rpi5/0021`. A tree that names another UART (the upstream trees name `serial0` already) is left alone, and ConsolePrefDxe still removes `stdout-path` when a display is the main console. Tested on a Pi 5 (2026-11-23): Alpine's `linux-rpi` had its console on `ttyAMA10` before, `ttyAMA0` (GPIO) with the patch, login on the serial cable.
 
+### `rpi5/0006-rpi5-run-the-fan.patch`
+
+Ours. Makes the firmware drive the fan of a Pi 5 or CM5, with the same behaviour and setting as U-Boot's `rpi5/0022` ([../../rpi-uboot-build/patches/README.md](../../rpi-uboot-build/patches/README.md)). The fan connector takes its speed signal from RP1 GPIO 45, active low; the Raspberry Pi bootloader drives that pin high after it has probed the fan, and the port has no fan code (its README lists "RP1 PWM: not working, fan control"), so the fan stood still until an operating system with a fan driver ran.
+
+The patch adds a driver, `Platform/RaspberryPi/RPi5/Drivers/Rp1FanDxe`, that waits for the RP1 bus driver. `RPI5_FAN` (`build.env`) becomes its mode; `build.sh` writes it and the two temperatures into the `DEFINE` lines of the driver's `.inf`:
+
+- `ramp` (default, mode 2): channel 3 of the RP1's PWM1 block drives the pin, set up as Raspberry Pi's kernel does (50 MHz clock, 24 kHz, inverted), and a timer sets the duty from the SoC's temperature sensor every two seconds: off below `RPI5_FAN_START_TEMP` (50), 30 % there, rising in a straight line to full speed at `RPI5_FAN_MAX_TEMP` (75), off again 5 degrees below the start. Without a valid reading, or without a timer, the fan runs at full speed.
+- `on` (mode 1): the pin is an output driven low, full speed from then on.
+- `firmware` (mode 0): the driver does nothing.
+
+At ExitBootServices nothing adjusts the fan any more, so in `ramp` mode it is left at `RPI5_FAN_OS_PERCENT` (default 40) for the operating system: the PWM keeps that duty, or, for 100, the pin is driven low. A fan driver takes the fan over; a system without one keeps the fan at that speed instead of none (a kernel without a driver for the PWM leaves it running: see the U-Boot patch `rpi5/0022`, where this was measured). The Pi 500 has no fan connector and is left alone (board revision type `0x19`). The driver prints at information level only, so the default `warn` build shows nothing.
+
+The fork's `experimental-dwc2` branch (unreleased) goes another way: a fixed duty while the firmware runs and an ACPI thermal zone through which the operating system sets the fan ([UPSTREAM-TRACKING.md](../../UPSTREAM-TRACKING.md)).
+
+Tested on a Pi 5 B with the active cooler, no serial or HDMI cable (2026-12-10, CI build, `ramp` with the defaults): after ten minutes waiting in iPXE, Raspberry Pi OS found 55.7 °C at 15 s uptime and its fan driver took over (1700 rpm); Fedora CoreOS 45, which has no fan driver, boots as before (running, no failed units) and finds GPIO 45 an output that reads low. The duty and the fan speed while the firmware waits were not read under UEFI (under U-Boot they were, with the same register values). Not tested: `on` and `firmware` under UEFI, a CM5, a Pi 500.
+
 ### `rpi5-tfa/0001-rpi5-record-boot-messages-for-the-gpio-console.patch` and `rpi5/0004-rpi5-keep-the-record-started-by-tf-a.patch`
 
 Put the boot messages of Trusted Firmware-A (BL31) on the GPIO console too. BL31 is the first code of the firmware image; it prints its version lines on the debug UART and then starts the UEFI firmware. It has its own console code, so `rpi5/0003` did not see those lines.
