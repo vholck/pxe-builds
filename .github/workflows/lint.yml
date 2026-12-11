@@ -19,7 +19,18 @@ jobs:
 
       - name: Shell scripts (shellcheck)
         run: |
-          git ls-files '*.sh' | xargs shellcheck --severity=warning
+          # every .sh file, and every other tracked file whose first line is a
+          # sh or bash shebang (helpers without an extension: nfs-root, iscsi-disk)
+          {
+            git ls-files '*.sh'
+            git ls-files ':!*.sh' | while IFS= read -r f; do
+              if [ -f "$f" ] && head -n 1 "$f" | grep -qE '^#! *(/usr)?/bin/(env +)?(sh|bash|dash)( |$)'; then
+                echo "$f"
+              fi
+            done
+          } | sort -u > "$RUNNER_TEMP/shell-scripts"
+          echo "$(wc -l < "$RUNNER_TEMP/shell-scripts") shell scripts"
+          xargs -d '\n' shellcheck --severity=warning < "$RUNNER_TEMP/shell-scripts"
 
       - name: Build and settings records (helper, checker, fixtures)
         run: |
@@ -31,7 +42,9 @@ jobs:
 
       - name: Workflows (actionlint)
         run: |
-          bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
+          # pinned release: the download script and the binary of the same tag
+          v=1.7.12
+          bash <(curl -sSfL "https://raw.githubusercontent.com/rhysd/actionlint/v${v}/scripts/download-actionlint.bash") "$v"
           ./actionlint -color
 
       - name: Compose files (local builds and examples)
