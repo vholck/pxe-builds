@@ -76,7 +76,7 @@ jobs:
               -e RPI5_FAN="${RPI5_FAN:-ramp}" \
               -e RPI5_FAN_START_TEMP="${RPI5_FAN_START_TEMP:-50}" \
               -e RPI5_FAN_MAX_TEMP="${RPI5_FAN_MAX_TEMP:-75}" \
-              -e RPI5_FAN_OS_PERCENT="${RPI5_FAN_OS_PERCENT:-40}" \
+              -e RPI5_FAN_OS_PERCENT="${RPI5_FAN_OS_PERCENT:-50}" \
               -e UBOOT_VERSION_SUFFIX="-pxe-$(git rev-parse --short=7 HEAD)" \
               -e EFI_ARM64_RPI_FILE="${EFI_ARM64_RPI_FILE:-ipxe/snponly-arm64-rpi.efi}" \
               -e BUILT_BY_REPOSITORY="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \

@@ -291,7 +291,7 @@ else
     case "${fan_start}${fan_max}" in
       *[!0-9]*|"") echo "[rpi-uboot-build] ERROR: RPI5_FAN_START_TEMP and RPI5_FAN_MAX_TEMP must be whole degrees C (got '${fan_start}' and '${fan_max}')" >&2; exit 1 ;;
     esac
-    fan_os="${RPI5_FAN_OS_PERCENT:-40}"
+    fan_os="${RPI5_FAN_OS_PERCENT:-50}"
     case "${fan_os}" in
       *[!0-9]*|"") echo "[rpi-uboot-build] ERROR: RPI5_FAN_OS_PERCENT must be a whole number from 0 to 100 (got '${fan_os}')" >&2; exit 1 ;;
     esac

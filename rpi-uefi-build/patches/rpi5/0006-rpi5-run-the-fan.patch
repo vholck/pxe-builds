@@ -79,7 +79,7 @@ new file mode 100644
 +#define RPI5_FAN_MAX_TEMP  75
 +#endif
 +#ifndef RPI5_FAN_OS_PERCENT
-+#define RPI5_FAN_OS_PERCENT  40
++#define RPI5_FAN_OS_PERCENT  50
 +#endif
 +
 +#define FAN_MIN_PERCENT    30
@@ -455,7 +455,7 @@ new file mode 100644
 +  DEFINE RPI5_FAN_MODE           = 2
 +  DEFINE RPI5_FAN_START_TEMP     = 50
 +  DEFINE RPI5_FAN_MAX_TEMP       = 75
-+  DEFINE RPI5_FAN_OS_PERCENT     = 40
++  DEFINE RPI5_FAN_OS_PERCENT     = 50
 +
 +[Sources]
 +  Rp1FanDxe.c
