@@ -183,32 +183,63 @@ EOF
     ;;
 esac
 
-# ── skip build if artifacts already exist ────────────────────────────────────
+# ── skip the build when none of its inputs changed ───────────────────────────
+# Fingerprint of everything that goes into this model's U-Boot, upstream
+# device trees and firmware files (as rpi-uefi-build/build.sh does it): this
+# script, record.sh, the patches, the settings compiled in or used here, the
+# U-Boot, device tree and firmware commits, the shared dts/ sources and the
+# compiler. A cached build (generic-<model>/, kept in ./out by local builds) is
+# reused only when its uboot-fingerprint file holds the same value; otherwise
+# it is removed and built again, so a changed setting or patch is never tested
+# with an old binary. A cache from before this file existed is rebuilt once.
+# Trusted Firmware-A has its own check below.
+fingerprint_files() {
+  local f
+  for f in "$@"; do
+    if [ -f "$f" ]; then echo "== ${f}"; cat "$f"; fi
+  done
+}
+uboot_fingerprint=$( {
+  printf '%s\n' "MODEL=${MODEL}" "ARCH=${ARCH}" "CROSS_COMPILE=${CROSS_COMPILE}" \
+    "U-Boot=$(git -C /build/u-boot rev-parse HEAD)" "rpi-dts=$(git -C /rpi-dts rev-parse HEAD)" \
+    "RPI_FIRMWARE_URL=${RPI_FIRMWARE_URL}" "FIRMWARE_VERSION=${FIRMWARE_VERSION}" \
+    "CONSOLE_MAIN=${CONSOLE_MAIN}" "EFI_ARM64_RPI_FILE=${EFI_ARM64_RPI_FILE}" \
+    "UBOOT_PRE_DHCP_SLEEP=${UBOOT_PRE_DHCP_SLEEP:-}" "UBOOT_LOCAL_BOOT_ORDER=${UBOOT_LOCAL_BOOT_ORDER:-}" \
+    "UBOOT_VERSION_SUFFIX=${UBOOT_VERSION_SUFFIX:--pxe}" "UBOOT_DEBUG_ARTIFACTS=${UBOOT_DEBUG_ARTIFACTS:-0}"
+  # settings only the Pi 5's build reads
+  if [ "${MODEL}" = rpi5 ]; then
+    printf '%s\n' "UBOOT_RPI5_EFI_FDT=${UBOOT_RPI5_EFI_FDT:-firmware}" "RPI5_FAN=${RPI5_FAN:-ramp}" \
+      "RPI5_FAN_START_TEMP=${RPI5_FAN_START_TEMP:-50}" "RPI5_FAN_MAX_TEMP=${RPI5_FAN_MAX_TEMP:-75}" \
+      "RPI5_FAN_OS_PERCENT=${RPI5_FAN_OS_PERCENT:-40}"
+  fi
+  "${CROSS_COMPILE}gcc" --version | head -n 1
+  fingerprint_files "$0" /record.sh /patches/*.patch "/patches/${MODEL}"/*.patch
+  # shellcheck disable=SC2046 # file names under dts/ have no spaces
+  fingerprint_files $(find /dts -type f | LC_ALL=C sort)
+} | sha256sum | cut -d' ' -f1 )
+
 if [ "${FORCE_UBOOT_REBUILD:-0}" = "1" ]; then
   echo "[rpi-uboot-build] FORCE_UBOOT_REBUILD=1; removing existing artifacts."
   rm -rf "$GENERIC"
-  [ "$NEEDS_BOOTCODE" = "1" ] && rm -f /out/bootcode.bin
-fi
-
-# The firmware files in the cache belong to the FIRMWARE_VERSION they were
-# fetched with (kept in firmware-version beside them). With another version the
-# cached build is redone: its files would otherwise stay, while the info file
-# and the build record name the new version. A cache from before this file
-# existed is redone once.
-if [ -d "$GENERIC" ] && [ "$(cat "$GENERIC/firmware-version" 2>/dev/null)" != "${FIRMWARE_VERSION}" ]; then
-  echo "[rpi-uboot-build] cached files are not from firmware ${FIRMWARE_VERSION}; removing them."
+  if [ "$NEEDS_BOOTCODE" = "1" ]; then rm -f /out/bootcode.bin; fi
+elif [ -d "$GENERIC" ] && [ "$(cat "$GENERIC/uboot-fingerprint" 2>/dev/null)" != "${uboot_fingerprint}" ]; then
+  echo "[rpi-uboot-build] ${MODEL}: the cached build is not from these inputs (script, patches, settings, sources); removing it."
   rm -rf "$GENERIC"
-  [ "$NEEDS_BOOTCODE" = "1" ] && rm -f /out/bootcode.bin
+  # bootcode.bin comes from FIRMWARE_VERSION, which is part of the fingerprint
+  if [ "$NEEDS_BOOTCODE" = "1" ]; then rm -f /out/bootcode.bin; fi
 fi
 
 # ${MODEL}.txt is written last, so together with u-boot.bin it marks a completed
 # build; u-boot.bin alone would also match a run whose blob downloads failed.
-# record-components.json is written just before them: a build from before the
-# build records existed has none and is redone.
+# record-components.json is written just before them. uboot-fingerprint is
+# written once the build directory has been emptied (above), so any directory
+# left here holds the files of these inputs.
 if [ -f "$GENERIC/u-boot.bin" ] && [ -f "$GENERIC/${MODEL}.txt" ] && [ -f "$GENERIC/record-components.json" ]; then
-  echo "[rpi-uboot-build] Existing artifacts detected; skipping build."
+  echo "[rpi-uboot-build] ${MODEL}: already built from these inputs; skipping (FORCE_UBOOT_REBUILD=1 to rebuild)."
 else
 
+  mkdir -p "$GENERIC"
+  echo "${uboot_fingerprint}" > "$GENERIC/uboot-fingerprint"
   # ── build U-Boot ────────────────────────────────────────────────────────────
   cd /build/u-boot
   # Undo the source patches of a previously built model in this container, so each
@@ -492,8 +523,6 @@ else
       "${RPI_FIRMWARE_URL}/raw/${FIRMWARE_VERSION}/boot/overlays/${dtbo}" \
       "$GENERIC/overlays/${dtbo}"
   done
-
-  echo "${FIRMWARE_VERSION}" > "$GENERIC/firmware-version"
 
   # ── write model tag ────────────────────────────────────────────────────────────
   FIRMWARE_SHA=$(curl -fsSL "https://api.github.com/repos/raspberrypi/firmware/commits/${FIRMWARE_VERSION}" \
