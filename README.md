@@ -207,6 +207,6 @@ MODEL=rpi5 docker compose --env-file ../build.env run --rm rpi-uboot-build
 
 `rpi-uefi-build/` works the same way; the other directories build with `docker build` (see their READMEs).
 
-After a successful build, CI also writes the new image tag into the private repository that deploys these images (step "Pin the image", deploy key in the secret `STACKS_DEPLOY_KEY`). In a fork without that secret the step only prints a warning.
+After a successful build, CI also writes the new image tag into the private repository that deploys these images (step "Pin the image", deploy key in the secret `STACKS_DEPLOY_KEY`). In a fork without that secret the step only prints a warning. Only a run for `main` (a push, or a manual run on `main` with the `ref` input empty) tags `latest` and pins; a manual run with another `ref`, or on another branch, pushes the image tagged with its commit only (CoreOS: pushes nothing) (`gh workflow run build-rpi-uefi.yml --ref main -f ref=<branch>` builds a branch for a test). Runs of one workflow wait for each other, so an older build cannot overwrite a newer pin.
 
 GitHub stops scheduled workflows (the daily CoreOS build and the upstream watch) after 60 days without activity in a repository; then run them by hand or push.

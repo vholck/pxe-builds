@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: 'Git ref to build (branch, tag, or full commit SHA). Defaults to the branch selected above.'
+        description: 'Git ref to build (branch, tag, or full commit SHA). Defaults to the branch selected above. Only a run on main with this left empty tags latest and pins; any other run pushes the commit tag only.'
         required: false
         default: ''
 
@@ -68,7 +68,7 @@ jobs:
       - name: Push image
         env:
           SHA: ${{ steps.sha.outputs.sha }}
-          TAG_LATEST: ${{ github.event_name == 'push' || inputs.ref == '' }}
+          TAG_LATEST: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.ref == '') }}
         run: |
           set -eu
           docker push "${IMAGE_NAME}:${SHA}"
@@ -78,7 +78,7 @@ jobs:
           fi
 
       - name: Pin the image in the stacks repository
-        if: github.event_name == 'push' || inputs.ref == ''
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.ref == '')
         uses: ./.github/actions/pin-in-stacks
         with:
           key: ISCSI_IMAGE_TAG

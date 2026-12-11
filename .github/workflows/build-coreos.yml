@@ -83,6 +83,8 @@ jobs:
           ls -lR output/tftp
 
       - name: Save new extra initrds
+        # the store is shared with main: a branch's initrds must not end up in it
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -99,8 +101,14 @@ jobs:
           CONTENT: ${{ steps.assemble.outputs.content }}
         run: |
           set -eu
+          # A manual run on another branch builds and checks, but pushes and
+          # pins nothing: only main deploys. (A pushed content tag would also
+          # make a later run on main skip the same content and leave it unpinned.)
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "Run on $GITHUB_REF, not main: TFTP tree assembled and checked; no image pushed or pinned." >> "$GITHUB_STEP_SUMMARY"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
           # The tag is the content hash: an existing tag means nothing changed
-          if docker manifest inspect "${IMAGE_NAME}:${CONTENT}" >/dev/null 2>&1; then
+          elif docker manifest inspect "${IMAGE_NAME}:${CONTENT}" >/dev/null 2>&1; then
             echo "Image ${IMAGE_NAME}:${CONTENT} exists; nothing to push or pin." >> "$GITHUB_STEP_SUMMARY"
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
