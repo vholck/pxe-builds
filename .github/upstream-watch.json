@@ -99,6 +99,8 @@
 
     { "id": "proxmox-ve-iso", "type": "web-index", "url": "https://download.proxmox.com/iso/SHA256SUMS", "match": "proxmox-ve_[0-9]+[.][0-9]+-[0-9]+[.]iso", "row": "Proxmox VE ISO (proxmox-build)" },
     { "id": "proxmox-auto-install-assistant", "type": "web-index", "url": "http://download.proxmox.com/debian/pve/dists/trixie/pve-no-subscription/binary-amd64/Packages", "match": "proxmox-auto-install-assistant_[^_/ ]+_amd64[.]deb", "row": "Proxmox VE ISO (proxmox-build)" },
-    { "id": "proxmox-ve-iscsi-disk", "type": "web-index", "url": "http://download.proxmox.com/debian/pve/dists/trixie/pve-no-subscription/binary-amd64/Packages", "match": "pve-manager_[0-9]+[.][0-9]+", "row": "Proxmox VE on an iSCSI disk (iscsi-build)" }
+    { "id": "proxmox-ve-iscsi-disk", "type": "web-index", "url": "http://download.proxmox.com/debian/pve/dists/trixie/pve-no-subscription/binary-amd64/Packages", "match": "pve-manager_[0-9]+[.][0-9]+", "row": "Proxmox VE on an iSCSI disk (iscsi-build)" },
+    { "id": "initramfs-tools-configure-networking", "type": "web-index", "url": "https://salsa.debian.org/kernel-team/initramfs-tools/-/raw/debian/latest/scripts/functions", "match": "log_begin_msg \"Waiting up to \\$\\{netdevwait\\}[^]*?for ROUNDTTT", "row": "Debian roots (roots-build): initramfs script scripts/nfs-top/bootif-final-name" },
+    { "id": "initramfs-tools-versions", "type": "web-index", "url": "https://sources.debian.org/api/src/initramfs-tools/", "match": "\"version\":\"[0-9][^\"]*\"", "row": "Debian roots (roots-build): initramfs script scripts/nfs-top/bootif-final-name" }
   ]
 }
