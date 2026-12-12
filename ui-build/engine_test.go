@@ -631,6 +631,133 @@ func TestBootWithoutFirmwareStageKeepsModel(t *testing.T) {
 	})
 }
 
+// One power-on of a Pi 5 under U-Boot whose host script loads the kernel over
+// nfs://: U-Boot's DHCP request, the iPXE binary, iPXE's requests, boot.ipxe,
+// the host script and iPXE's own NFS read all fall in one second. The nfs
+// status file is read every poll, the log only up to a few seconds ago, so
+// the status showed the NFS client before the log showed U-Boot's request.
+// Seen on a deployment (replayed here with documentation addresses): the NFS
+// sighting raised the boot to "root in use", U-Boot's request then counted as
+// a firmware request after a boot that had gone past iPXE, and the power-on
+// was recorded as two boots, the second without the firmware stage and model.
+func TestNFSSightingBeforeFirmwareRequestIsOneBoot(t *testing.T) {
+	const mac, ip, ser = "02:00:00:00:00:06", "192.0.2.76", "1234abcd"
+	boot := []string{
+		"Dec  4 02:18:16 dnsmasq-dhcp[1]: 1 available DHCP subnet: 192.0.2.1/255.255.255.0",
+		"Dec  4 02:18:16 dnsmasq-dhcp[1]: 1 vendor class: PXEClient:Arch:00000:UNDI:002001",
+		"Dec  4 02:18:16 dnsmasq-dhcp[1]: 1 PXE(eth0) " + mac + " proxy",
+		"Dec  4 02:18:16 dnsmasq-dhcp[1]: 1 tags: pxearch0, pi, eth0",
+		"Dec  4 02:18:19 dnsmasq-tftp[1]: sent @" + ser + "/config.txt to " + ip,
+		"Dec  4 02:18:19 dnsmasq-tftp[1]: file @" + ser + "/pieeprom.sig not found for " + ip,
+		"Dec  4 02:18:19 dnsmasq-tftp[1]: sent @" + ser + "/bcm2712-rpi-5-b.dtb to " + ip,
+		"Dec  4 02:18:19 dnsmasq-tftp[1]: sent @" + ser + "/u-boot.bin to " + ip,
+		"Dec  4 02:18:20 dnsmasq-tftp[1]: sent @" + ser + "/bl31-rpi5.bin to " + ip,
+		"Dec  4 02:18:20 dnsmasq-tftp[1]: sent @" + ser + "/u-boot.bin to " + ip,
+		"Dec  4 02:18:26 dnsmasq-dhcp[1]: 2 available DHCP subnet: 192.0.2.1/255.255.255.0",
+		"Dec  4 02:18:26 dnsmasq-dhcp[1]: 2 vendor class: PXEClient",
+		"Dec  4 02:18:26 dnsmasq-dhcp[1]: 2 PXE(eth0) " + mac + " proxy",
+		"Dec  4 02:18:26 dnsmasq-dhcp[1]: 2 tags: pi, eth0",
+		"Dec  4 02:18:26 dnsmasq-tftp[1]: sent @ipxe/snponly-arm64-rpi.efi to " + ip,
+		"Dec  4 02:18:26 dnsmasq-dhcp[1]: 3 available DHCP subnet: 192.0.2.1/255.255.255.0",
+		"Dec  4 02:18:26 dnsmasq-dhcp[1]: 3 vendor class: PXEClient:Arch:00011:UNDI:003010",
+		"Dec  4 02:18:26 dnsmasq-dhcp[1]: 3 user class: iPXE-mod",
+		"Dec  4 02:18:26 dnsmasq-dhcp[1]: 3 PXE(eth0) " + mac + " proxy",
+		"Dec  4 02:18:26 dnsmasq-dhcp[1]: 3 tags: custom, pi, eth0",
+		"Dec  4 02:18:26 dnsmasq-dhcp[1]: 4 vendor class: PXEClient:Arch:00011:UNDI:003010",
+		"Dec  4 02:18:26 dnsmasq-dhcp[1]: 4 user class: iPXE-mod",
+		"Dec  4 02:18:26 dnsmasq-dhcp[1]: 4 PXE(eth0) " + ip + " " + mac + " tftp://192.0.2.10/ipxe/netbootxyz.ipxe",
+		"Dec  4 02:18:26 dnsmasq-dhcp[1]: 4 tags: custom, pi, eth0",
+		"Dec  4 02:18:26 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to " + ip,
+		"Dec  4 02:18:26 dnsmasq-tftp[1]: sent @ipxe/hosts/02-00-00-00-00-06.ipxe to " + ip,
+		"Dec  4 02:18:28 dnsmasq-tftp[1]: sent @rpi/upstream/broadcom/bcm2712-rpi-5-b.dtb to " + ip,
+	}
+	status := func(lastSeen string) string {
+		return `{"updated": "` + lastSeen + `", "clean": [], "machine": [],
+ "clients": [{"ip": "` + ip + `", "nfsv3": true, "nfsv4": false, "last_seen": "` + lastSeen + `"}]}`
+	}
+	describe := func(m *Machine) string {
+		var s []string
+		for _, b := range m.Boots {
+			var ev []string
+			for _, e := range b.Events {
+				ev = append(ev, e.T.Format("15:04:05")+" "+e.Text)
+			}
+			s = append(s, b.Start.Format("15:04:05")+" ["+strings.Join(ev, "; ")+"]")
+		}
+		return strings.Join(s, "\n")
+	}
+
+	d := newDeployment(t)
+	d.write(t, "log/dnsmasq.log", fileLog(boot...))
+	d.write(t, "nfs/status.json", status("2026-12-04T02:18:26Z"))
+	clock := mustTime("2026-12-04T02:18:27Z")
+	a := d.app(t, clock)
+	a.now = func() time.Time { return clock }
+	p := newPoller(a)
+	// a poll one second after the NFS read: the log is handed over up to 5 s
+	// ago, the status file as it is now
+	p.once(false)
+	if m := a.eng.Machines[mac]; m != nil {
+		for _, b := range m.Boots {
+			for _, e := range b.Events {
+				if e.Src == "status" {
+					t.Errorf("the NFS sighting was applied before the log reached its second:\n%s", describe(m))
+				}
+			}
+		}
+	}
+	clock = mustTime("2026-12-04T02:18:40Z")
+	p.once(false)
+	m, b := lastBoot(t, a, mac)
+	if len(m.Boots) != 1 {
+		t.Fatalf("one power-on recorded as %d boots:\n%s", len(m.Boots), describe(m))
+	}
+	if b.PiModel != "5" || b.ModelBy != ModelFirmware || b.Firmware != FwUBoot || !b.HostRan || b.Stage != StRoot {
+		t.Errorf("boot: model %q from %q, firmware %q, host script %v, stage %d", b.PiModel, b.ModelBy, b.Firmware, b.HostRan, b.Stage)
+	}
+	// the sighting is shown after the log's events of its second
+	uboot, nfs := -1, -1
+	for i, e := range b.Events {
+		switch {
+		case e.Text == "DHCP from U-Boot":
+			uboot = i
+		case e.Src == "status":
+			nfs = i
+		}
+	}
+	if uboot < 0 || nfs < uboot {
+		t.Errorf("NFS sighting at %d, U-Boot's request at %d:\n%s", nfs, uboot, describe(m))
+	}
+
+	// What must still start a new boot: a warm restart from iPXE back to
+	// U-Boot without the boot ROM (an EFI program exits, U-Boot resets),
+	// and a restart from the running OS through the boot ROM.
+	d.appendTo(t, "log/dnsmasq.log", fileLog(
+		"Dec  4 02:18:50 dnsmasq-dhcp[1]: 5 available DHCP subnet: 192.0.2.1/255.255.255.0",
+		"Dec  4 02:18:50 dnsmasq-dhcp[1]: 5 vendor class: PXEClient",
+		"Dec  4 02:18:50 dnsmasq-dhcp[1]: 5 PXE(eth0) "+mac+" proxy",
+		"Dec  4 02:18:50 dnsmasq-dhcp[1]: 5 tags: pi, eth0",
+		"Dec  4 02:18:50 dnsmasq-tftp[1]: sent @ipxe/snponly-arm64-rpi.efi to "+ip,
+		"Dec  4 02:18:51 dnsmasq-dhcp[1]: 6 available DHCP subnet: 192.0.2.1/255.255.255.0",
+		"Dec  4 02:18:51 dnsmasq-dhcp[1]: 6 vendor class: PXEClient:Arch:00011:UNDI:003010",
+		"Dec  4 02:18:51 dnsmasq-dhcp[1]: 6 user class: iPXE-mod",
+		"Dec  4 02:18:51 dnsmasq-dhcp[1]: 6 PXE(eth0) "+ip+" "+mac+" tftp://192.0.2.10/ipxe/netbootxyz.ipxe",
+		"Dec  4 02:18:51 dnsmasq-dhcp[1]: 6 tags: custom, pi, eth0",
+		"Dec  4 02:18:51 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to "+ip,
+		"Dec  4 02:20:00 dnsmasq-dhcp[1]: 7 available DHCP subnet: 192.0.2.1/255.255.255.0",
+		"Dec  4 02:20:00 dnsmasq-dhcp[1]: 7 vendor class: PXEClient:Arch:00000:UNDI:002001",
+		"Dec  4 02:20:00 dnsmasq-dhcp[1]: 7 PXE(eth0) "+mac+" proxy",
+		"Dec  4 02:20:00 dnsmasq-dhcp[1]: 7 tags: pxearch0, pi, eth0",
+		"Dec  4 02:20:02 dnsmasq-tftp[1]: sent @"+ser+"/config.txt to "+ip,
+	))
+	clock = mustTime("2026-12-04T02:21:00Z")
+	p.once(true)
+	m, _ = lastBoot(t, a, mac)
+	if len(m.Boots) != 3 || !m.Boots[1].Start.Equal(mustTime("2026-12-04T02:18:50Z")) || !m.Boots[2].Start.Equal(mustTime("2026-12-04T02:20:00Z")) {
+		t.Errorf("restarts: %d boots, want 3:\n%s", len(m.Boots), describe(m))
+	}
+}
+
 func TestHistorySurvivesRestartAndCap(t *testing.T) {
 	d, a := fullDeployment(t)
 	a.save()

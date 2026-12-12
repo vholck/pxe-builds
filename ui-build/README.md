@@ -221,6 +221,8 @@ A boot is the events of one MAC in time order. A new boot starts:
 - at a request of a Pi's boot ROM when the boot so far has already loaded firmware files (except bootcode.bin: a Pi 3's boot ROM loads it, and it asks DHCP again), or more than 20 s after the last event;
 - at a request of a PC's firmware, or of a Pi's U-Boot or UEFI firmware (not of iPXE), when the boot so far has already loaded iPXE, or more than 60 s after the last event.
 
+How far a boot has gone counts here by the logs only, not by the status files (see below). So the U-Boot or UEFI request that follows a Pi boot ROM's firmware files is that boot's next step, while a Pi reset from iPXE back into U-Boot or UEFI without its boot ROM (an EFI program that exits, a `reset` in U-Boot), a PC whose firmware asks again after iPXE, and a machine restarted from its OS start a new boot.
+
 "Got to" is the furthest of these stages a boot reached:
 
 | Stage | Seen as |
@@ -233,6 +235,8 @@ A boot is the events of one MAC in time order. A new boot starts:
 | chained script | the default chain target (the boot file dnsmasq names to iPXE) or another `ipxe/*.ipxe` script sent; `ipxe/menu.ipxe` sent is shown as "boot menu asked for"; a default that followed it as "default, picked in the boot menu or the ui gave no menu" (the log does not hold the ui's answer) |
 | kernel, initrd or OS files fetched | other files over TFTP (kernels, initrds, `rpi/upstream/` device trees, Ignition configs), Matchbox `/assets/...` and `/ignition` requests |
 | root in use | the nfs status file lists the machine's address as a client since the boot started, or the iscsi status file lists it connected to a disk |
+
+The status files are read as they are at each poll, the logs only up to a few seconds before it (until every DHCP request in them is complete). An NFS client's last request is therefore applied only once the logs have been read up to its second, and it is shown after the log lines of that second. The status files report addresses, not what made the request (an NFS read during the firmware stages can be iPXE's own `nfs://` download), so a sighting is never a reason to start a new boot.
 
 A Matchbox `/assets/...` request has no MAC or address in Matchbox's log; it is given to the one machine Matchbox answered with a profile in the 5 minutes before, and to none when there were several. Downloads over HTTP from elsewhere (netboot.xyz, a distribution's mirror) are not seen.
 

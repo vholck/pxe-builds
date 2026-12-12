@@ -30,7 +30,8 @@ import (
 // Boots: the events of one MAC, in time order, grouped as described in
 // README.md ("Boots and stages"): a new boot starts after 15 minutes without
 // an event, or at a DHCP request from firmware (not from iPXE) when the boot
-// so far has already gone further than that firmware step.
+// so far has already gone further than that firmware step by the logs (a
+// status file's sighting does not count, see Observe).
 //
 // A Pi's model: a MAC is one board, so its model cannot change between
 // boots, but a file can be joined to the wrong machine (another host's read
@@ -170,13 +171,22 @@ type Engine struct {
 	recentDHCP []DHCPEvent
 	recentMB   []mbRecent
 	pending    []item
+	nfsWait    map[string]nfsSighting // per client address: seen in the status, not yet applied
 	dirtyM     bool
 	dirtyH     bool
 }
 
+// nfsSighting: the nfs status listed an address as a client, with its last
+// request at T.
+type nfsSighting struct {
+	T    time.Time
+	Text string
+}
+
 func newEngine(bootsCap int) *Engine {
 	return &Engine{Machines: map[string]*Machine{}, Unknown: map[string]*Address{},
-		Serials: map[string]string{}, Logs: map[string]*TailState{}, BootsCap: bootsCap}
+		Serials: map[string]string{}, Logs: map[string]*TailState{}, BootsCap: bootsCap,
+		nfsWait: map[string]nfsSighting{}}
 }
 
 // item is one parsed log event of any kind.
@@ -438,13 +448,18 @@ func (e *Engine) boot(m *Machine, t time.Time, sk startKind) *Boot {
 	}
 	start := cur == nil || t.Sub(cur.End) > bootGap
 	if !start && cur != nil {
+		// How far the boot went counts by the log only: a status file's
+		// sighting is joined by address alone, and an NFS read during the
+		// firmware stages can be iPXE's own nfs:// download. So U-Boot's or
+		// UEFI's request after a Pi boot ROM's stage stays that boot's next
+		// step, whatever a status file showed in between.
 		switch sk {
 		case skROM:
 			// A Pi 3's boot ROM loads bootcode.bin, which asks DHCP again
 			// in the same way: that is still the same boot.
-			start = (cur.Stage >= StFirmware && !onlyBootcode(cur)) || t.Sub(cur.End) > romRepeat
+			start = (logStage(cur) >= StFirmware && !onlyBootcode(cur)) || t.Sub(cur.End) > romRepeat
 		case skFirmware:
-			start = cur.Stage >= StIPXE || t.Sub(cur.End) > firmwareGap
+			start = logStage(cur) >= StIPXE || t.Sub(cur.End) > firmwareGap
 		}
 	}
 	if start {
@@ -457,10 +472,26 @@ func (e *Engine) boot(m *Machine, t time.Time, sk startKind) *Boot {
 	return cur
 }
 
-// onlyBootcode: the boot has fetched no firmware file but bootcode.bin.
+// logStage: the furthest stage the logs show for the boot, without the
+// status files' sightings (all of b.Stage when events were dropped).
+func logStage(b *Boot) int {
+	if b.Dropped > 0 {
+		return b.Stage
+	}
+	st := StNone
+	for _, e := range b.Events {
+		if e.Src != srcStatus && e.Stage > st {
+			st = e.Stage
+		}
+	}
+	return st
+}
+
+// onlyBootcode: the boot has fetched no firmware file but bootcode.bin (a
+// status file's sighting is no file the boot fetched).
 func onlyBootcode(b *Boot) bool {
 	for _, e := range b.Events {
-		if e.Stage >= StFirmware && !strings.Contains(e.Text, "bootcode.bin") {
+		if e.Src != srcStatus && e.Stage >= StFirmware && !strings.Contains(e.Text, "bootcode.bin") {
 			return false
 		}
 	}
@@ -471,7 +502,13 @@ func (b *Boot) add(ev Event) {
 	if len(b.Events) >= eventsPerBoot {
 		b.Dropped++
 	} else {
-		i := sort.Search(len(b.Events), func(i int) bool { return b.Events[i].T.After(ev.T) })
+		// in time order; in the same second a log line before a status
+		// file's sighting (the log has whole seconds, the status file is
+		// read when it is read)
+		i := sort.Search(len(b.Events), func(i int) bool {
+			x := b.Events[i]
+			return x.T.After(ev.T) || x.T.Equal(ev.T) && x.Src == srcStatus && ev.Src != srcStatus
+		})
 		b.Events = append(b.Events, Event{})
 		copy(b.Events[i+1:], b.Events[i:])
 		b.Events[i] = ev
@@ -760,11 +797,66 @@ func (e *Engine) addUnknown(t *TFTPEvent) {
 	e.dirtyH = true
 }
 
+// srcStatus: an event from the nfs or iscsi status file.
+const srcStatus = "status"
+
 // Observe applies what the nfs and iscsi status files show to the last boot
-// of each machine whose address is known.
-func (e *Engine) Observe(nfs *NFSStatus, iscsi *ISCSIStatus) {
+// of each machine whose address is known. logUpTo is the time up to which
+// the logs have been handed to Ingest (zero: all of them). The status file
+// is read as it is now, the log only up to a few seconds ago, so an NFS
+// client's last request is applied only once the log has caught up with it:
+// otherwise it lands before the log lines of the same seconds (U-Boot's DHCP
+// request before iPXE's own nfs:// read). The first last-request time seen
+// for an address waits; a client that keeps reading moves its last request
+// on while it waits.
+func (e *Engine) Observe(nfs *NFSStatus, iscsi *ISCSIStatus, logUpTo time.Time) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if nfs != nil {
+		for _, c := range nfs.Clients {
+			if _, ok := e.nfsWait[c.IP]; ok || c.IP == "" || c.LastSeen.IsZero() {
+				continue
+			}
+			v := "NFSv4"
+			if c.NFSv3 && !c.NFSv4 {
+				v = "NFSv3"
+			}
+			e.nfsWait[c.IP] = nfsSighting{T: c.LastSeen, Text: "NFS client seen (" + v + ")"}
+		}
+	}
+	for ip, s := range e.nfsWait {
+		if logUpTo.IsZero() || s.T.Before(logUpTo) {
+			e.nfsSeen(ip, s)
+			delete(e.nfsWait, ip)
+		}
+	}
+	e.observeISCSI(iscsi)
+}
+
+// nfsSeen applies one NFS sighting to the last boot of each machine at ip.
+func (e *Engine) nfsSeen(ip string, s nfsSighting) {
+	for _, m := range e.Machines {
+		if len(m.Boots) == 0 {
+			continue
+		}
+		b := m.Boots[len(m.Boots)-1]
+		bip := b.IP
+		if bip == "" {
+			bip = m.IP
+		}
+		if bip != ip || s.T.Before(b.Start) || b.Root == s.Text {
+			continue
+		}
+		b.Root = s.Text
+		b.add(Event{T: s.T, Stage: StRoot, Src: srcStatus, Text: s.Text + ", last request " + s.T.Format("15:04:05")})
+		e.dirtyH = true
+	}
+}
+
+func (e *Engine) observeISCSI(iscsi *ISCSIStatus) {
+	if iscsi == nil {
+		return
+	}
 	for _, m := range e.Machines {
 		if len(m.Boots) == 0 {
 			continue
@@ -777,39 +869,20 @@ func (e *Engine) Observe(nfs *NFSStatus, iscsi *ISCSIStatus) {
 		if ip == "" {
 			continue
 		}
-		if nfs != nil {
-			for _, c := range nfs.Clients {
-				if c.IP != ip || c.LastSeen.Before(b.Start) {
+		for _, d := range iscsi.Disks {
+			for _, c := range d.Connected {
+				if c.IP != ip {
 					continue
 				}
-				v := "NFSv4"
-				if c.NFSv3 && !c.NFSv4 {
-					v = "NFSv3"
-				}
-				text := "NFS client seen (" + v + ")"
+				text := "iSCSI disk " + d.Name + " connected"
 				if b.Root != text {
+					t := iscsi.Updated
+					if t.Before(b.End) {
+						t = b.End
+					}
 					b.Root = text
-					b.add(Event{T: c.LastSeen, Stage: StRoot, Src: "status", Text: text + ", last request " + c.LastSeen.Format("15:04:05")})
+					b.add(Event{T: t, Stage: StRoot, Src: srcStatus, Text: text + " (" + c.Initiator + ")"})
 					e.dirtyH = true
-				}
-			}
-		}
-		if iscsi != nil {
-			for _, d := range iscsi.Disks {
-				for _, c := range d.Connected {
-					if c.IP != ip {
-						continue
-					}
-					text := "iSCSI disk " + d.Name + " connected"
-					if b.Root != text {
-						t := iscsi.Updated
-						if t.Before(b.End) {
-							t = b.End
-						}
-						b.Root = text
-						b.add(Event{T: t, Stage: StRoot, Src: "status", Text: text + " (" + c.Initiator + ")"})
-						e.dirtyH = true
-					}
 				}
 			}
 		}
