@@ -19,7 +19,7 @@ Pi 3 and Pi 4 are built from the `edk2-platforms` of pftf/RPi4 (`/build` in the 
 
 Patch files for iPXE, applied by the `Dockerfile` before it builds the Pi 3 and Pi 5 Ethernet drivers:
 
-- `ipxe/*.patch`, made with `git diff` at the iPXE commit pinned by `UEFI_IPXE_REF`
+- `ipxe/*.patch`, made with `git diff` at the iPXE commit pinned by `IPXE_REF` (the one ipxe-build builds)
 
 Create a patch with `git diff` inside `/build/edk2-platforms` (Pi 5: `/build5/edk2-platforms`) of the build image, at the pinned commit. `build.sh` uses `git apply --check`: a patch that no longer applies fails the build instead of being skipped silently.
 
@@ -61,7 +61,7 @@ Sets `PcdFdtSize` to 128 KB (0x3e0000 to 0x400000) in `RPi4.dsc`, as the Pi 5 po
 
 Makes the Pi 3 firmware able to network boot from its onboard Ethernet. Two additions to `RPi3.dsc` / `RPi3.fdf`:
 
-- **Onboard Ethernet driver.** EDK2 has no driver for the Pi 3's USB Ethernet chip (LAN9514 on the 3B, LAN7515 on the 3B+). The patch embeds `/build/ipxe-usbnic.efi` in the firmware image. That file is iPXE built as a UEFI driver with only the `smsc95xx` and `lan78xx` drivers, talking to the chip through the firmware's USB stack (`USB_HCD_USBIO`, as in iPXE's own `rpi` configuration). The `Dockerfile` builds it from the commit in `UEFI_IPXE_REF`.
+- **Onboard Ethernet driver.** EDK2 has no driver for the Pi 3's USB Ethernet chip (LAN9514 on the 3B, LAN7515 on the 3B+). The patch embeds `/build/ipxe-usbnic.efi` in the firmware image. That file is iPXE built as a UEFI driver with only the `smsc95xx` and `lan78xx` drivers, talking to the chip through the firmware's USB stack (`USB_HCD_USBIO`, as in iPXE's own `rpi` configuration). The `Dockerfile` builds it from the commit in `IPXE_REF`.
 - **Boot manager policy driver** (`BootManagerPolicyDxe`). The Pi platform code asks this driver to connect the network devices before it lists boot options. The Pi 4 platform includes it, the Pi 3 platform does not; without it the firmware prints `Failed to locate gEfiBootManagerPolicyProtocolGuid`, finds nothing to boot, and resets in a loop.
 
 Seen on a Pi 3B before the patch: `BdsDxe: No bootable option or device was found` (also with the April 2026 build from pftf/RPi3). With both additions the firmware gets a DHCP lease, answers ping from the UEFI Shell, and boots through iPXE to the netboot.xyz menu. With only the Ethernet driver the Shell has working network but the firmware still does not boot from it.
@@ -70,7 +70,7 @@ Seen on a Pi 3B before the patch: `BdsDxe: No bootable option or device was foun
 
 Makes the Pi 5 firmware able to network boot from its onboard Ethernet. The EDK2 port for the Pi 5 has no Ethernet driver (its README lists "RP1 Ethernet" as not working), so the unpatched firmware ends at `No bootable option or device was found` on a Pi without a disk. Two additions:
 
-- **Onboard Ethernet driver** (`RPi5.fdf`). Embeds `/build5/ipxe-rp1gem.efi` in the firmware image: iPXE built as a UEFI driver with the RP1 Ethernet driver that `ipxe/0002` adds. The `Dockerfile` builds it from the commit in `UEFI_IPXE_REF`.
+- **Onboard Ethernet driver** (`RPi5.fdf`). Embeds `/build5/ipxe-rp1gem.efi` in the firmware image: iPXE built as a UEFI driver with the RP1 Ethernet driver that `ipxe/0002` adds. The `Dockerfile` builds it from the commit in `IPXE_REF`.
 - **MAC address** (`RpiPlatformDxe`). The Raspberry Pi bootloader leaves the Ethernet controller's address registers empty. When the firmware's RP1 bus driver has found the chip, the platform driver asks the VideoCore firmware for the board's MAC address and writes it into the controller, where a network driver expects to find it. Seen on a Pi 5 before this was added: the driver came up as `00:00:00:00:00:00`, received packets, and DHCP got no answer.
 
 Seen on a Pi 5 (8 GB, revision `d04170`) with both additions: DHCP lease with the board's own MAC, the iPXE of [ipxe-build](../../ipxe-build/) over TFTP, `boot.ipxe`, the netboot.xyz menu. The firmware's own `PXE over IPv4` boot option works through the same driver.

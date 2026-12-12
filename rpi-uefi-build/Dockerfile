@@ -115,7 +115,7 @@ RUN if [ -n "$RPI5_TFA_TAG" ]; then \
 #    the firmware image.
 #  - Pi 5: the Ethernet controller in the RP1 chip. patches/ipxe adds the driver,
 #    patches/rpi5 puts the result into the firmware image.
-# Set in build.env as UEFI_IPXE_REF.
+# The commit is IPXE_REF in build.env, the one ipxe-build builds.
 # patches/ipxe/*.patch are applied to the iPXE sources first; one that no longer
 # applies fails the build. /ipxe-patches.applied lists them in the order
 # applied, for the build record (build.sh; it reads the options from
@@ -125,12 +125,12 @@ RUN if [ -n "$RPI5_TFA_TAG" ]; then \
 # inside the firmware, beside the firmware's own "UEFI PXEv4 ... 2": after iPXE
 # handed back, the second one started iPXE and the menu again. The firmware's PXE
 # client finds the link up thanks to patches/ipxe/0003.
-ARG UEFI_IPXE_REF
+ARG IPXE_REF
 COPY patches/ipxe/ /patches-ipxe/
-RUN . /settings.sh && require_settings UEFI_IPXE_REF && \
+RUN . /settings.sh && require_settings IPXE_REF && \
     git init -q /ipxe && cd /ipxe && \
     git remote add origin https://github.com/ipxe/ipxe.git && \
-    git fetch -q --depth 1 origin "$UEFI_IPXE_REF" && \
+    git fetch -q --depth 1 origin "$IPXE_REF" && \
     git checkout -q FETCH_HEAD && \
     : > /ipxe-patches.applied && \
     for p in /patches-ipxe/*.patch; do \

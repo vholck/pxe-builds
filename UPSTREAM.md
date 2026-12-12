@@ -45,7 +45,7 @@ What is per individual board is decided at run time, not at build time:
 
 | Upstream | Pinned at | Where |
 |---|---|---|
-| [iPXE](https://github.com/ipxe/ipxe) | commit `b847e5f` (master 2026-11-24; newest release v2.0.0 of 2026-03 lacks the TLS 1.3 fixes) | `IPXE_REF` in [build.env](build.env); `UEFI_IPXE_REF`, same file, for the drivers inside the UEFI firmware |
+| [iPXE](https://github.com/ipxe/ipxe) | commit `b847e5f` (master 2026-11-24; newest release v2.0.0 of 2026-03 lacks the TLS 1.3 fixes) | `IPXE_REF` in [build.env](build.env), also for the drivers inside the UEFI firmware |
 | [U-Boot](https://github.com/u-boot/u-boot) | tag `v2026.10` | [rpi-uboot-build/Dockerfile](rpi-uboot-build/Dockerfile) |
 | Linux device trees of the Pis ([devicetree-rebasing](https://git.kernel.org/pub/scm/linux/kernel/git/devicetree/devicetree-rebasing.git), source of `rpi/upstream/` and of the Pi 5 UEFI trees with `UEFI_RPI5_DT=upstream`) | tag `v7.3-dts` = commit `44ab803` (Linux 7.3). Not U-Boot's copy (v2026.10 has 7.1), so the trees follow Linux releases without a U-Boot bump; v7.4 brings Pi 5 thermal, fan PWM, USB-C OTG and changes the D0 tree, so it is taken after a Pi 5 test | `RPI_DT_TAG`, `RPI_DT_COMMIT` in [build.env](build.env); fetched by [dts/fetch-rpi-dts.sh](dts/fetch-rpi-dts.sh) |
 | EDK2 for Pi 3 and Pi 4 ([pftf/RPi4](https://github.com/pftf/RPi4) and its submodules) | commit `3db317e` | `PFTF_REF` in [build.env](build.env) |

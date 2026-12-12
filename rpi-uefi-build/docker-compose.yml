@@ -35,7 +35,7 @@ services:
         - RPI5_UEFI_REF
         - RPI5_TFA_TAG
         - RPI5_TFA_COMMIT
-        - UEFI_IPXE_REF
+        - IPXE_REF
         - RPI_DT_TAG
         - RPI_DT_COMMIT
       # shared device tree sources (Dockerfile: COPY --from=dts)
