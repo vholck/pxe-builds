@@ -202,6 +202,7 @@ Build settings are in [build.env](../build.env) at the repository root, the file
 |----------|-------------|---------|
 | `MODEL` | Target Pi model(s): `rpi3`, `rpi4`, `rpi5`, or a space-separated list. Must be a single model when `SERIAL` is set | all three |
 | `SERIAL` | Optional. Creates the per-device override `tftp/<serial>/` | *(empty)* |
+| `UBOOT_TAG`, `UBOOT_COMMIT` | U-Boot release to build and the commit the tag must point to; the image build fails when it does not | pinned |
 | `RPI_FIRMWARE_REF` | raspberrypi/firmware commit the boot files come from; the same setting for rpi-uefi-build | pinned |
 | `UBOOT_PRE_DHCP_SLEEP` | Seconds U-Boot waits before DHCP, for all models. Empty keeps the per-model default in `build.sh`. U-Boot waits for the link and retries DHCP by itself, so a wait is not needed for a working network | `0` on every model |
 | `UBOOT_LOCAL_BOOT_ORDER` | Local devices `localboot` tries, in this order: any of `mmc` (SD card), `usb` and `nvme` (Pi 5 only; left out on the Pi 3 and Pi 4), space-separated, e.g. `usb mmc`. Empty keeps upstream's order (`mmc usb`, on the Pi 5 `mmc nvme usb`). Also used by CI | *(empty)* |

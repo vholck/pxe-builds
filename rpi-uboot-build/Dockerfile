@@ -26,7 +26,17 @@ RUN apt-get update -qq && apt-get install -y -qq \
 COPY --from=build-info settings.sh /settings.sh
 
 # ── clone U-Boot ──────────────────────────────────────────────────────────────
-RUN git clone --depth 1 --branch v2026.10 https://github.com/u-boot/u-boot.git /build/u-boot
+# The release pinned by UBOOT_TAG and UBOOT_COMMIT in build.env. The build
+# fails when the tag no longer points at that commit.
+ARG UBOOT_TAG
+ARG UBOOT_COMMIT
+RUN . /settings.sh && require_settings UBOOT_TAG UBOOT_COMMIT && \
+    git -c advice.detachedHead=false clone -q --depth 1 --branch "$UBOOT_TAG" \
+      https://github.com/u-boot/u-boot.git /build/u-boot && \
+    got=$(git -C /build/u-boot rev-parse HEAD) && \
+    if [ "$got" != "$UBOOT_COMMIT" ]; then \
+      echo "ERROR: U-Boot $UBOOT_TAG is $got, expected UBOOT_COMMIT=$UBOOT_COMMIT" >&2; exit 1; \
+    fi
 
 # ── Trusted Firmware-A for the Pi 4 and Pi 5 ──────────────────────────────────
 # BL31, served as the armstub of a Pi 4 and a Pi 5 (build.sh, UBOOT_RPI4_ARMSTUB

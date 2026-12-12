@@ -2,7 +2,7 @@
 
 Patch files for U-Boot, applied by `build.sh` before the build: `*.patch` in this directory for every model, then `<model>/*.patch` (for example `rpi5/`) for that model only, each in file name order. `build.sh` uses `git apply --check`: a patch that no longer applies fails the build instead of being skipped silently.
 
-Create a patch with `git diff` inside `/build/u-boot` of the build image, at the U-Boot version pinned in the Dockerfile. `.gitattributes` marks `*.patch` as `-text` so git never converts their line endings.
+Create a patch with `git diff` inside `/build/u-boot` of the build image, at the U-Boot release pinned by `UBOOT_TAG` and `UBOOT_COMMIT` in [build.env](../../build.env). `.gitattributes` marks `*.patch` as `-text` so git never converts their line endings.
 
 ## Current patches
 

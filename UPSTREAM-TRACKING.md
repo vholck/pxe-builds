@@ -14,7 +14,7 @@ States used: **in master** (upstream has it), **in review** (posted, not merged)
 
 Where to search: U-Boot `https://patchwork.ozlabs.org/api/patches/?project=uboot&q=<words>`; Linux `https://patchwork.kernel.org/api/patches/?project=<linux-arm-kernel|devicetree|netdev|...>&q=<words>` (q matches subjects); GitHub mirrors of U-Boot and Linux master; `gh pr list` / `gh issue list --state all --search` for GitHub projects. lore.kernel.org and git.kernel.org refuse automated reads.
 
-## U-Boot (rpi-uboot-build, pinned v2026.10)
+## U-Boot (rpi-uboot-build, pinned by `UBOOT_TAG`)
 
 v2027.01-rc3 (2026-11-23, checked 2026-11-25): no Raspberry Pi or RP1 changes (Duwe's series not in it); lwIP gains ProxyDHCP and PXE options (James Hilliard: `2d0a864` direct ProxyDHCP replies without a lease, `699f75a`, `2d03bf3`, TFTP retries and window size), which may let the Pi 5 drop `NET_LEGACY` at v2027.01: test then, with every "Drop when" below.
 

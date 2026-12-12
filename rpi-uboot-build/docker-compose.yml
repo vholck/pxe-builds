@@ -35,9 +35,11 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      # the build.env settings the Dockerfile takes as ARG (device tree
-      # sources, Trusted Firmware-A)
+      # the build.env settings the Dockerfile takes as ARG (U-Boot, device
+      # tree sources, Trusted Firmware-A)
       args:
+        - UBOOT_TAG
+        - UBOOT_COMMIT
         - RPI_DT_TAG
         - RPI_DT_COMMIT
         - RPI5_TFA_TAG
