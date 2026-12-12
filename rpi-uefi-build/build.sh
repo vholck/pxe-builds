@@ -26,8 +26,8 @@ MODELS="${MODEL:-rpi3 rpi4 rpi5}"
 # Build settings, with the values of build.env (docker run -e in CI, the
 # environment of docker-compose.yml locally); the build stops when one is not
 # given. Their meaning is described in build.env:
-#   START_ELF_VERSION, DTB_VERSION, DTBO_VERSION  Raspberry Pi firmware commits
-#                        of start*.elf/fixup*.dat, the device trees, the overlays
+#   RPI_FIRMWARE_REF     Raspberry Pi firmware commit of start*.elf/fixup*.dat,
+#                        the device trees and the overlays (the same as under U-Boot)
 #   UEFI_BUILD_TYPE      warn | release | debug
 #   UEFI_BOOT_TIMEOUT    seconds the boot prompt is shown (settings menu
 #                        defaults matter: settings changed in the menu may not
@@ -53,7 +53,7 @@ MODELS="${MODEL:-rpi3 rpi4 rpi5}"
 #                        are always kept, serial main and the display second
 # shellcheck source=build-info/settings.sh
 . /settings.sh
-require_settings START_ELF_VERSION DTB_VERSION DTBO_VERSION UEFI_BUILD_TYPE UEFI_BOOT_TIMEOUT \
+require_settings RPI_FIRMWARE_REF UEFI_BUILD_TYPE UEFI_BOOT_TIMEOUT \
   UEFI_SYSTEM_TABLE UEFI_RPI5_DT RPI5_FAN RPI5_FAN_START_TEMP RPI5_FAN_MAX_TEMP RPI5_FAN_OS_PERCENT \
   UEFI_RAM_LIMIT_3GB UEFI_IPV6 UEFI_HDMI_MODE CONSOLE_MAIN
 
@@ -357,7 +357,7 @@ dtoverlay=vc4-kms-v3d'
   info="${generic}/${model}-uefi.txt"
   # Everything that changes the result. The build is redone when any of it changes.
   fingerprint=$( {
-    echo "$src_commit $IPXE_COMMIT $START_ELF_VERSION $DTB_VERSION $DTBO_VERSION"
+    echo "$src_commit $IPXE_COMMIT $RPI_FIRMWARE_REF"
     # the Pi 5's Trusted Firmware-A, pinned apart from src_commit
     [ "$model" != rpi5 ] || echo "$RPI5_TFA"
     [ "$model" != rpi5 ] || echo "$RPI5_FAN $RPI5_FAN_START_TEMP $RPI5_FAN_MAX_TEMP $RPI5_FAN_OS_PERCENT"
@@ -569,9 +569,9 @@ dtoverlay=vc4-kms-v3d'
 
   # ── Raspberry Pi boot files ────────────────────────────────────────────────
   local f
-  for f in $blobs; do fetch "${RPI_FIRMWARE_URL}/raw/${START_ELF_VERSION}/boot/${f}" "$generic/${f}"; done
-  for f in $dtbs;  do fetch "${RPI_FIRMWARE_URL}/raw/${DTB_VERSION}/boot/${f}" "$generic/${f}"; done
-  for f in $dtbos; do fetch "${RPI_FIRMWARE_URL}/raw/${DTBO_VERSION}/boot/overlays/${f}" "$generic/overlays/${f}"; done
+  for f in $blobs; do fetch "${RPI_FIRMWARE_URL}/raw/${RPI_FIRMWARE_REF}/boot/${f}" "$generic/${f}"; done
+  for f in $dtbs;  do fetch "${RPI_FIRMWARE_URL}/raw/${RPI_FIRMWARE_REF}/boot/${f}" "$generic/${f}"; done
+  for f in $dtbos; do fetch "${RPI_FIRMWARE_URL}/raw/${RPI_FIRMWARE_REF}/boot/overlays/${f}" "$generic/overlays/${f}"; done
   # Pi 5 B: the upstream trees in place of Raspberry Pi's, under the names the
   # Pi firmware asks for. A D0 board asks for bcm2712d0-rpi-5-b.dtb first,
   # which gets the D0 tree too. The firmware applies config.txt to them
@@ -605,15 +605,8 @@ dtoverlay=vc4-kms-v3d'
     record_option "driver" "bin-arm64-efi/${ipxe_target}"
     record_defines /ipxe/src/config/local/*.h
   fi
-  # The Raspberry Pi files, fetched by commit: one component when all three
-  # come from the same one
-  if [ "$START_ELF_VERSION" = "$DTB_VERSION" ] && [ "$DTB_VERSION" = "$DTBO_VERSION" ]; then
-    record_component "Raspberry Pi firmware" for="$model" source="$RPI_FIRMWARE_URL" "$(firmware_ref "$DTB_VERSION")"
-  else
-    [ -z "$blobs" ] || record_component "Raspberry Pi firmware: start*.elf, fixup*.dat" for="$model" source="$RPI_FIRMWARE_URL" "$(firmware_ref "$START_ELF_VERSION")"
-    record_component "Raspberry Pi firmware: device trees" for="$model" source="$RPI_FIRMWARE_URL" "$(firmware_ref "$DTB_VERSION")"
-    record_component "Raspberry Pi firmware: overlays" for="$model" source="$RPI_FIRMWARE_URL" "$(firmware_ref "$DTBO_VERSION")"
-  fi
+  # The Raspberry Pi files, fetched by commit
+  record_component "Raspberry Pi firmware" for="$model" source="$RPI_FIRMWARE_URL" "$(firmware_ref "$RPI_FIRMWARE_REF")"
   if [ "$upstream_dt" = 1 ]; then
     git_component "Linux device trees" "$model" /rpi-dts
     record_option rp1-uart0.dtsi "included (dts/)"
@@ -636,9 +629,9 @@ system_table=${table}
 device_tree=$( [ "$upstream_dt" = 1 ] && echo "upstream (devicetree-rebasing ${UPSTREAM_DTS} + RP1 UART0)" || echo firmware )
 hdmi_mode=${UEFI_HDMI_MODE:-auto}
 ipv6=${UEFI_IPV6}
-start_elf_version=${START_ELF_VERSION}
-dtb_version=${DTB_VERSION}
-dtbo_version=${DTBO_VERSION}
+start_elf_version=${RPI_FIRMWARE_REF}
+dtb_version=${RPI_FIRMWARE_REF}
+dtbo_version=${RPI_FIRMWARE_REF}
 built=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 fingerprint=${fingerprint}
 EOF

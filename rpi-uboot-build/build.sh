@@ -9,12 +9,12 @@ set -eux
 
 # Build settings, with the values of build.env (docker run -e in CI, the
 # environment of docker-compose.yml locally); the build stops when one is not
-# given. FIRMWARE_VERSION: the raspberrypi/firmware commit the boot files come
-# from. EFI_ARM64_RPI_FILE: the iPXE file U-Boot loads, relative to the TFTP
+# given. RPI_FIRMWARE_REF: the raspberrypi/firmware commit the boot files come
+# from (the same as under UEFI). EFI_ARM64_RPI_FILE: the iPXE file U-Boot loads, relative to the TFTP
 # root. The others are described where they are used below.
 # shellcheck source=build-info/settings.sh
 . /settings.sh
-require_settings FIRMWARE_VERSION EFI_ARM64_RPI_FILE CONSOLE_MAIN UBOOT_RPI4_ARMSTUB UBOOT_RPI5_ARMSTUB \
+require_settings RPI_FIRMWARE_REF EFI_ARM64_RPI_FILE CONSOLE_MAIN UBOOT_RPI4_ARMSTUB UBOOT_RPI5_ARMSTUB \
   UBOOT_PRE_DHCP_SLEEP UBOOT_LOCAL_BOOT_ORDER UBOOT_RPI5_EFI_FDT \
   RPI5_FAN RPI5_FAN_START_TEMP RPI5_FAN_MAX_TEMP RPI5_FAN_OS_PERCENT
 
@@ -209,7 +209,7 @@ fingerprint_files() {
 uboot_fingerprint=$( {
   printf '%s\n' "MODEL=${MODEL}" "ARCH=${ARCH}" "CROSS_COMPILE=${CROSS_COMPILE}" \
     "U-Boot=$(git -C /build/u-boot rev-parse HEAD)" "rpi-dts=$(git -C /rpi-dts rev-parse HEAD)" \
-    "RPI_FIRMWARE_URL=${RPI_FIRMWARE_URL}" "FIRMWARE_VERSION=${FIRMWARE_VERSION}" \
+    "RPI_FIRMWARE_URL=${RPI_FIRMWARE_URL}" "RPI_FIRMWARE_REF=${RPI_FIRMWARE_REF}" \
     "CONSOLE_MAIN=${CONSOLE_MAIN}" "EFI_ARM64_RPI_FILE=${EFI_ARM64_RPI_FILE}" \
     "UBOOT_PRE_DHCP_SLEEP=${UBOOT_PRE_DHCP_SLEEP}" "UBOOT_LOCAL_BOOT_ORDER=${UBOOT_LOCAL_BOOT_ORDER}" \
     "UBOOT_VERSION_SUFFIX=${UBOOT_VERSION_SUFFIX:--pxe}" "UBOOT_DEBUG_ARTIFACTS=${UBOOT_DEBUG_ARTIFACTS:-0}"
@@ -232,7 +232,7 @@ if [ "${FORCE_UBOOT_REBUILD:-0}" = "1" ]; then
 elif [ -d "$GENERIC" ] && [ "$(cat "$GENERIC/uboot-fingerprint" 2>/dev/null)" != "${uboot_fingerprint}" ]; then
   echo "[rpi-uboot-build] ${MODEL}: the cached build is not from these inputs (script, patches, settings, sources); removing it."
   rm -rf "$GENERIC"
-  # bootcode.bin comes from FIRMWARE_VERSION, which is part of the fingerprint
+  # bootcode.bin comes from RPI_FIRMWARE_REF, which is part of the fingerprint
   if [ "$NEEDS_BOOTCODE" = "1" ]; then rm -f /out/bootcode.bin; fi
 fi
 
@@ -510,41 +510,41 @@ else
 
   if [ "$NEEDS_BOOTCODE" = "1" ]; then
     fetch_if_missing \
-      "${RPI_FIRMWARE_URL}/raw/${FIRMWARE_VERSION}/boot/bootcode.bin" \
+      "${RPI_FIRMWARE_URL}/raw/${RPI_FIRMWARE_REF}/boot/bootcode.bin" \
       /out/bootcode.bin
   fi
 
   for blob in $FIRMWARE_BLOBS; do
     fetch_if_missing \
-      "${RPI_FIRMWARE_URL}/raw/${FIRMWARE_VERSION}/boot/${blob}" \
+      "${RPI_FIRMWARE_URL}/raw/${RPI_FIRMWARE_REF}/boot/${blob}" \
       "$GENERIC/${blob}"
   done
 
   for dtb in $DTB_FILES; do
     fetch_if_missing \
-      "${RPI_FIRMWARE_URL}/raw/${FIRMWARE_VERSION}/boot/${dtb}" \
+      "${RPI_FIRMWARE_URL}/raw/${RPI_FIRMWARE_REF}/boot/${dtb}" \
       "$GENERIC/${dtb}"
   done
 
   for dtbo in $DTBO_FILES; do
     fetch_if_missing \
-      "${RPI_FIRMWARE_URL}/raw/${FIRMWARE_VERSION}/boot/overlays/${dtbo}" \
+      "${RPI_FIRMWARE_URL}/raw/${RPI_FIRMWARE_REF}/boot/overlays/${dtbo}" \
       "$GENERIC/overlays/${dtbo}"
   done
 
   # ── write model tag ────────────────────────────────────────────────────────────
-  FIRMWARE_SHA=$(curl -fsSL "https://api.github.com/repos/raspberrypi/firmware/commits/${FIRMWARE_VERSION}" \
+  FIRMWARE_SHA=$(curl -fsSL "https://api.github.com/repos/raspberrypi/firmware/commits/${RPI_FIRMWARE_REF}" \
     | python3 -c "import sys,json; print(json.load(sys.stdin)['sha'])") || FIRMWARE_SHA=unknown
   # (informational only — the unauthenticated GitHub API is rate-limited, so it must not fail the build)
 
   # The model's components for the record (see "build record" at the top),
   # saved just before the marker files. The firmware files are fetched by
-  # commit from raw/<FIRMWARE_VERSION>/: the full commit the API names, else
-  # FIRMWARE_VERSION itself (a full commit id, or a branch or tag as version).
+  # commit from raw/<RPI_FIRMWARE_REF>/: the full commit the API names, else
+  # RPI_FIRMWARE_REF itself (a full commit id, or a branch or tag as version).
   if printf '%s' "${FIRMWARE_SHA}" | grep -Eqx '[0-9a-f]{40}'; then
     record_component "Raspberry Pi firmware" for="${MODEL}" source="${RPI_FIRMWARE_URL}" commit="${FIRMWARE_SHA}"
   else
-    record_component "Raspberry Pi firmware" for="${MODEL}" source="${RPI_FIRMWARE_URL}" "$(firmware_ref "${FIRMWARE_VERSION}")"
+    record_component "Raspberry Pi firmware" for="${MODEL}" source="${RPI_FIRMWARE_URL}" "$(firmware_ref "${RPI_FIRMWARE_REF}")"
   fi
   git_component "Linux device trees" "${MODEL}" /rpi-dts
   if [ "${MODEL}" = rpi5 ]; then

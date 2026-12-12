@@ -67,7 +67,7 @@ services:
       - FORCE_UBOOT_REBUILD=${FORCE_UBOOT_REBUILD:-0}
       - UBOOT_DEBUG_ARTIFACTS=${UBOOT_DEBUG_ARTIFACTS:-0}
       # build settings: the require_settings list of build.sh
-      - FIRMWARE_VERSION
+      - RPI_FIRMWARE_REF
       - EFI_ARM64_RPI_FILE
       - CONSOLE_MAIN
       - UBOOT_RPI4_ARMSTUB

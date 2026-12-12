@@ -57,9 +57,7 @@ services:
       - PUID=${PUID:-1000}
       - PGID=${PGID:-1000}
       # build settings: the require_settings list of build.sh
-      - START_ELF_VERSION
-      - DTB_VERSION
-      - DTBO_VERSION
+      - RPI_FIRMWARE_REF
       - UEFI_BUILD_TYPE
       - UEFI_BOOT_TIMEOUT
       - UEFI_SYSTEM_TABLE
