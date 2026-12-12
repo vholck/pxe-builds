@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -504,6 +505,130 @@ func TestOtherHostsDownloadIsNotTheBootingMachines(t *testing.T) {
 	if u := a.eng.Unknown["192.0.2.99"]; u == nil || u.Requests != 2 {
 		t.Errorf("the other host's requests are not listed by address: %+v", a.eng.Unknown)
 	}
+}
+
+// A Pi 5 that the ui saw boot through its boot ROM is restarted from its OS
+// and the boot is seen from U-Boot on (no firmware stage in it). Files that
+// name another model are then joined to that boot from the machine's own
+// address (a script fetching another board's file, or another host's read
+// joined to it). Seen on a deployment with rpi/u-boot-rpi3.bin and
+// rpi/u-boot-rpi4.bin: the first file name with a model in it set the model,
+// the machine became a "Raspberry Pi 3", and the boot menu offered it a Pi 3's
+// entries and refused its own as "wrong model".
+func TestBootWithoutFirmwareStageKeepsModel(t *testing.T) {
+	const mac, ip = "02:00:00:00:00:05", "192.0.2.75"
+	romBoot := []string{
+		// the boot ROM and the Pi 5's own firmware files, then U-Boot and iPXE
+		"Dec  7 04:20:00 dnsmasq-dhcp[1]: 1 vendor class: PXEClient:Arch:00000:UNDI:002001",
+		"Dec  7 04:20:00 dnsmasq-dhcp[1]: 1 PXE(eth0) " + mac + " proxy",
+		"Dec  7 04:20:00 dnsmasq-dhcp[1]: 1 tags: pxearch0, pi, eth0",
+		"Dec  7 04:20:02 dnsmasq-tftp[1]: sent @config.txt to " + ip,
+		"Dec  7 04:20:02 dnsmasq-tftp[1]: sent @rpi/bcm2712-rpi-5-b.dtb to " + ip,
+		"Dec  7 04:20:03 dnsmasq-tftp[1]: sent @rpi/u-boot-rpi5.bin to " + ip,
+		"Dec  7 04:20:08 dnsmasq-dhcp[1]: 2 vendor class: PXEClient",
+		"Dec  7 04:20:08 dnsmasq-dhcp[1]: 2 PXE(eth0) " + mac + " proxy",
+		"Dec  7 04:20:08 dnsmasq-dhcp[1]: 2 tags: pi, eth0",
+		"Dec  7 04:20:08 dnsmasq-tftp[1]: sent @ipxe/snponly-arm64-rpi.efi to " + ip,
+		"Dec  7 04:20:09 dnsmasq-dhcp[1]: 3 vendor class: PXEClient:Arch:00011:UNDI:003010",
+		"Dec  7 04:20:09 dnsmasq-dhcp[1]: 3 user class: iPXE-mod",
+		"Dec  7 04:20:09 dnsmasq-dhcp[1]: 3 PXE(eth0) " + ip + " " + mac + " tftp://192.0.2.1/ipxe/netbootxyz.ipxe",
+		"Dec  7 04:20:09 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to " + ip,
+	}
+	restart := []string{
+		// the restart, seen from U-Boot on; the two reads are joined to it
+		"Dec  7 04:28:33 dnsmasq-dhcp[1]: 4 vendor class: PXEClient",
+		"Dec  7 04:28:33 dnsmasq-dhcp[1]: 4 PXE(eth0) " + mac + " proxy",
+		"Dec  7 04:28:33 dnsmasq-dhcp[1]: 4 tags: pi, eth0",
+		"Dec  7 04:28:33 dnsmasq-tftp[1]: sent @ipxe/snponly-arm64-rpi.efi to " + ip,
+		"Dec  7 04:28:33 dnsmasq-dhcp[1]: 5 vendor class: PXEClient:Arch:00011:UNDI:003010",
+		"Dec  7 04:28:33 dnsmasq-dhcp[1]: 5 user class: iPXE-mod",
+		"Dec  7 04:28:33 dnsmasq-dhcp[1]: 5 PXE(eth0) " + ip + " " + mac + " tftp://192.0.2.1/ipxe/netbootxyz.ipxe",
+		"Dec  7 04:28:34 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to " + ip,
+		"Dec  7 04:28:49 dnsmasq-tftp[1]: sent @rpi/u-boot-rpi3.bin to " + ip,
+		"Dec  7 04:28:55 dnsmasq-tftp[1]: sent @rpi/u-boot-rpi4.bin to " + ip,
+	}
+	menuQuery := url.Values{"arch": {"arm64"}, "platform": {"efi"}}
+
+	t.Run("known from an earlier boot ROM stage", func(t *testing.T) {
+		d := newDeployment(t)
+		d.write(t, "log/dnsmasq.log", fileLog(append(append([]string{}, romBoot...), restart...)...))
+		a := d.app(t, mustTime("2026-12-07T04:40:00Z"))
+		newPoller(a).once(true)
+		m, b := lastBoot(t, a, mac)
+		if len(m.Boots) != 2 || m.Boots[0].PiModel != "5" {
+			t.Fatalf("%d boots; first boot model %q", len(m.Boots), m.Boots[0].PiModel)
+		}
+		if m.Boots[0].ModelBy != ModelFirmware {
+			t.Errorf("first boot: model from %q, want from firmware", m.Boots[0].ModelBy)
+		}
+		n := 0
+		for _, ev := range b.Events {
+			if strings.Contains(ev.Text, "u-boot-rpi") {
+				n++
+			}
+		}
+		if n != 2 {
+			t.Fatalf("the replay does not join both reads to the restart (%d joined); it tests nothing", n)
+		}
+		if m.PiModel != "5" || m.ModelBy != ModelFirmware {
+			t.Errorf("machine model %q from %q, want 5 from firmware", m.PiModel, m.ModelBy)
+		}
+		if b.PiModel != "5" || b.ModelBy != ModelEarlier {
+			t.Errorf("restart model %q from %q, want 5 from an earlier boot", b.PiModel, b.ModelBy)
+		}
+		if mt := menuTarget(m, mac, menuQuery); mt.Model != "rpi5" {
+			t.Errorf("boot menu for %s", mt.Describe())
+		}
+		if got := platformLabel(m.Platform, m.Firmware, m.PiModel, m.ModelBy); got != "Raspberry Pi 5, U-Boot" {
+			t.Errorf("machine shown as %q", got)
+		}
+		if v := bootView(b, false); v.Platform != "Raspberry Pi 5 (model from an earlier boot), U-Boot" {
+			t.Errorf("restart shown as %q", v.Platform)
+		}
+	})
+
+	t.Run("not known yet, then the boot ROM stage", func(t *testing.T) {
+		d := newDeployment(t)
+		d.write(t, "log/dnsmasq.log", fileLog(restart...))
+		a := d.app(t, mustTime("2026-12-07T04:40:00Z"))
+		p := newPoller(a)
+		p.once(true)
+		m, b := lastBoot(t, a, mac)
+		// the file name is all there is: kept as a guess, not used by the menu
+		if m.PiModel != "3" || m.ModelBy != ModelFileName || b.ModelBy != ModelFileName {
+			t.Errorf("machine model %q from %q, boot from %q; want 3 from a file name", m.PiModel, m.ModelBy, b.ModelBy)
+		}
+		if mt := menuTarget(m, mac, menuQuery); mt.Model != "" || !mt.Pi {
+			t.Errorf("boot menu used a guessed model: %s", mt.Describe())
+		}
+		if got := platformLabel(m.Platform, m.Firmware, m.PiModel, m.ModelBy); got != "Raspberry Pi 3 (model guessed from a file name), U-Boot" {
+			t.Errorf("machine shown as %q", got)
+		}
+		// the next boot through the boot ROM sets the model from firmware
+		d.appendTo(t, "log/dnsmasq.log", fileLog(strings.NewReplacer("04:20:", "04:50:").Replace(strings.Join(romBoot, "\n"))))
+		p.once(true)
+		m, _ = lastBoot(t, a, mac)
+		if m.PiModel != "5" || m.ModelBy != ModelFirmware {
+			t.Errorf("after the boot ROM stage: machine model %q from %q, want 5 from firmware", m.PiModel, m.ModelBy)
+		}
+		if mt := menuTarget(m, mac, menuQuery); mt.Model != "rpi5" {
+			t.Errorf("boot menu after the boot ROM stage: %s", mt.Describe())
+		}
+	})
+
+	t.Run("older record without a source", func(t *testing.T) {
+		d := newDeployment(t)
+		d.write(t, "log/dnsmasq.log", fileLog(restart...))
+		a := d.app(t, mustTime("2026-12-07T04:40:00Z"))
+		// as saved before the source of the model was recorded
+		a.eng.Machines[mac] = &Machine{MAC: mac, Platform: PfPi, Firmware: FwUBoot, PiModel: "5",
+			FirstSeen: mustTime("2026-12-06T00:00:00Z"), LastSeen: mustTime("2026-12-06T00:00:00Z")}
+		newPoller(a).once(true)
+		m, b := lastBoot(t, a, mac)
+		if m.PiModel != "5" || b.PiModel != "5" {
+			t.Errorf("machine model %q, boot model %q; want 5 kept", m.PiModel, b.PiModel)
+		}
+	})
 }
 
 func TestHistorySurvivesRestartAndCap(t *testing.T) {

@@ -31,6 +31,40 @@ import (
 // README.md ("Boots and stages"): a new boot starts after 15 minutes without
 // an event, or at a DHCP request from firmware (not from iPXE) when the boot
 // so far has already gone further than that firmware step.
+//
+// A Pi's model: a MAC is one board, so its model cannot change between
+// boots, but a file can be joined to the wrong machine (another host's read
+// joined by time) or be rightly joined and name another model (a script that
+// fetches another board's file). The model is therefore learnt from the
+// board's own firmware stage only: a file that names a model, requested
+// after the Pi boot ROM's DHCP request and before the next firmware (U-Boot,
+// UEFI) or iPXE asks or iPXE is sent. That model is the machine's, and the
+// newest such boot wins. A file that names a model at any other time is a
+// guess from a file name: it is kept, marked, only while nothing better is
+// known, and the boot menu does not use it. A boot without a firmware stage
+// of its own shows the model the machine's firmware gave, marked as from an
+// earlier boot.
+
+// Where a Pi's model was learnt.
+const (
+	ModelFirmware = "firmware"     // a file of the board's own firmware stage
+	ModelFileName = "file name"    // only a file name outside the firmware stage
+	ModelEarlier  = "earlier boot" // a boot without a firmware stage: the machine's model
+)
+
+// modelFromFirmware: the model was learnt from a firmware stage (records
+// from before ModelBy existed count as that).
+func modelFromFirmware(model, by string) bool {
+	return model != "" && (by == ModelFirmware || by == "")
+}
+
+// inheritModel gives a Pi boot that has no model of its own yet the model the
+// machine's firmware gave in an earlier boot.
+func inheritModel(m *Machine, b *Boot) {
+	if b.Platform == PfPi && b.PiModel == "" && modelFromFirmware(m.PiModel, m.ModelBy) {
+		b.PiModel, b.ModelBy = m.PiModel, ModelEarlier
+	}
+}
 
 const (
 	bindAhead     = 10 * time.Second
@@ -62,6 +96,8 @@ type Boot struct {
 	Platform string    `json:"platform,omitempty"`
 	Firmware string    `json:"firmware,omitempty"`
 	PiModel  string    `json:"pi_model,omitempty"`
+	ModelBy  string    `json:"pi_model_from,omitempty"` // ModelFirmware, ModelFileName or ModelEarlier; empty in older records: firmware
+	ROMPhase bool      `json:"rom_phase,omitempty"`     // a Pi's boot ROM asked and no later firmware or iPXE has yet
 	Stage    int       `json:"stage"`
 	Chain    string    `json:"chain,omitempty"` // the default chain target dnsmasq named to iPXE
 	Chained  string    `json:"chained,omitempty"`
@@ -87,6 +123,7 @@ type Machine struct {
 	Platform   string            `json:"platform,omitempty"`
 	Firmware   string            `json:"firmware,omitempty"`
 	PiModel    string            `json:"pi_model,omitempty"`
+	ModelBy    string            `json:"pi_model_from,omitempty"` // ModelFirmware or ModelFileName; empty in older records: firmware
 	FirstSeen  time.Time         `json:"first_seen,omitzero"`
 	LastSeen   time.Time         `json:"last_seen,omitzero"`
 	IP         string            `json:"ip,omitempty"`
@@ -454,15 +491,24 @@ func (e *Engine) touch(m *Machine, b *Boot, t time.Time) {
 	if t.After(m.LastSeen) {
 		m.LastSeen = t
 	}
-	if b.Platform != "" && (m.Platform != b.Platform || m.Firmware != b.Firmware && b.Firmware != "" || m.PiModel != b.PiModel && b.PiModel != "") {
+	if b.Platform != "" && (m.Platform != b.Platform || m.Firmware != b.Firmware && b.Firmware != "") {
 		m.Platform = b.Platform
 		if b.Firmware != "" {
 			m.Firmware = b.Firmware
 		}
-		if b.PiModel != "" {
-			m.PiModel = b.PiModel
-		}
 		e.dirtyM = true
+	}
+	inheritModel(m, b)
+	if b.PiModel != "" && b.ModelBy != ModelEarlier {
+		by := b.ModelBy
+		if by == "" {
+			by = ModelFirmware
+		}
+		// a model from a file name never replaces one from firmware
+		if (m.PiModel != b.PiModel || m.ModelBy != by) && (by == ModelFirmware || !modelFromFirmware(m.PiModel, m.ModelBy)) {
+			m.PiModel, m.ModelBy = b.PiModel, by
+			e.dirtyM = true
+		}
 	}
 	e.dirtyH = true
 }
@@ -494,6 +540,10 @@ func (e *Engine) addDHCP(d *DHCPEvent) {
 	if k.firmware != "" && b.Firmware == "" {
 		b.Firmware = k.firmware
 	}
+	// the files after the boot ROM's request, up to the next firmware's or
+	// iPXE's, are the board's firmware stage (a Pi 3's bootcode.bin asks
+	// like the boot ROM and keeps it open)
+	b.ROMPhase = k.rom && b.Stage < StIPXE
 	if d.IP != "" && b.IP == "" {
 		b.IP = d.IP
 	}
@@ -560,8 +610,19 @@ func (e *Engine) addTFTP(t *TFTPEvent) bool {
 	if b.Platform == PfPi && b.Firmware == "" && t.Path == "ipxe/snponly-arm64.efi" && t.Result == "sent" {
 		b.Firmware = FwUEFI
 	}
-	if in.piModel != "" && b.PiModel == "" {
-		b.PiModel = in.piModel
+	inheritModel(m, b)
+	switch {
+	case in.piModel == "":
+	case b.ROMPhase:
+		// the board's own firmware stage: the first file that names a model
+		if b.ModelBy != ModelFirmware {
+			b.PiModel, b.ModelBy = in.piModel, ModelFirmware
+		}
+	case b.PiModel == "":
+		b.PiModel, b.ModelBy = in.piModel, ModelFileName
+	}
+	if in.stage >= StIPXE {
+		b.ROMPhase = false
 	}
 	if in.stage == StBoot && (b.Default || b.HostRan || b.MBAsked) {
 		// boot.ipxe again in the same boot (chained by hand from the iPXE

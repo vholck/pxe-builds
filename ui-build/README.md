@@ -129,7 +129,7 @@ Mount the five sources read-only: the program only ever opens them for reading (
 
 | File | What it holds |
 |---|---|
-| `machines.json` | One entry per MAC: name and note (given on the machine's page), Pi serial when seen, last platform and firmware, first and last seen, last address, last labels sent to Matchbox. |
+| `machines.json` | One entry per MAC: name and note (given on the machine's page), Pi serial when seen, last platform and firmware, Pi model and where it came from, first and last seen, last address, last labels sent to Matchbox. |
 | `history.json` | The boots of each machine (the last 50), the IP-to-MAC bindings learnt, the Pi serials, the TFTP requests that could not be given to a MAC, and how far each log has been read. |
 
 Each write goes to a temporary file in the same directory that is then renamed. Deleting the directory loses the names, notes and history and nothing else; the logs that are still there are then read again from the start.
@@ -260,9 +260,20 @@ The boot scripts of these images ask the TFTP server for a file under `ipxe/log/
 | x86-64 UEFI | client architecture 7 or 9; `snponly-x86_64.efi` |
 | arm64 UEFI | client architecture 11 without the tag `pi` |
 | Raspberry Pi | dnsmasq's tag `pi` (by MAC prefix) |
-| Pi model | the firmware files it loads: `start4.elf`, `bcm2711`, `rpi4` = Pi 4; `bootcode.bin`, `start.elf`, `bcm2710`/`bcm2837`, `rpi3` = Pi 3; `bcm2712`, `rpi5` = Pi 5 |
+| Pi model | the firmware files it loads: `start4.elf`, `bcm2711`, `rpi4` = Pi 4; `bootcode.bin`, `start.elf`, `bcm2710`/`bcm2837`, `rpi3` = Pi 3; `bcm2712`, `rpi5` = Pi 5. See [The model of a Pi](#the-model-of-a-pi) for which files count |
 | Pi under U-Boot | `u-boot-rpi*.bin` sent, `ipxe/snponly-arm64-rpi.efi` sent (U-Boot's fixed file name), or a DHCP request with the plain vendor class `PXEClient` after the boot ROM |
 | Pi under UEFI | `RPI_EFI.fd` sent, a DHCP request with client architecture 11 from a Pi that is not iPXE, or `ipxe/snponly-arm64.efi` sent to a Pi |
+
+### The model of a Pi
+
+A MAC address is one board, so a Pi's model cannot change from one boot to the next; but a file can be joined to the wrong machine (another host's read, joined by time) or be rightly joined and name another model (a script that fetches another board's file). So the model is taken from the board's own firmware stage only:
+
+| Where the file name with a model comes from | The model |
+|---|---|
+| the firmware stage: after the Pi boot ROM's DHCP request (also the second one of a Pi 3's `bootcode.bin`), before the next request of U-Boot, the UEFI firmware or iPXE and before iPXE is sent; the first such file decides | the machine's model. A later boot with a firmware stage replaces it (the newest wins) |
+| anywhere else in a boot, while the machine's firmware stage has never given a model | a guess, shown as "model guessed from a file name". The [boot menu](#boot-menu) does not use it: the machine counts as a Pi whose model is not known. A firmware stage replaces it; a guess never replaces a model from firmware |
+
+A boot without a firmware stage of its own (a Pi restarted by its OS that comes back seen from U-Boot or UEFI on, or one that loads its firmware from its SD card) shows the machine's model from firmware, marked "model from an earlier boot". `machines.json` and the boots in `history.json` keep where the model came from (`pi_model_from`: `firmware`, `file name`, `earlier boot`); a model saved without it counts as from firmware.
 
 The Deployed page also shows each `<serial>/` directory in the TFTP root: made by the [rpi-uefi](../rpi-uefi-build/) stage (marker file `.rpi-uefi-stage` with the model, build time from `<model>-uefi.txt`) or by hand (UEFI when it holds `RPI_EFI.fd`, U-Boot when it holds `u-boot*.bin`).
 
@@ -323,7 +334,7 @@ An offer is listed when all of this holds; otherwise the machine's page and a co
 
 | Check | How |
 |---|---|
-| It fits the machine | `arch`, `models` and `firmware` of the offer against the machine. The architecture and a PC's firmware are what iPXE says in the request (`arch=${buildarch}`, `platform=${platform}`). A Pi's model and firmware cannot be told by iPXE: they come from the boot the ui saw (the firmware files the Pi loaded, see [Platform and firmware](#platform-and-firmware)). A Pi whose model or firmware is not known gets only the offers that are not limited by it. |
+| It fits the machine | `arch`, `models` and `firmware` of the offer against the machine. The architecture and a PC's firmware are what iPXE says in the request (`arch=${buildarch}`, `platform=${platform}`). A Pi's model and firmware cannot be told by iPXE: they come from the boots the ui saw (the model from the firmware files the Pi loaded, see [The model of a Pi](#the-model-of-a-pi)). A Pi whose model or firmware is not known, or whose model is only guessed from a file name, gets only the offers that are not limited by it. |
 | Matchbox is on and the profile exists | `profiles/<profile>.json` with an `id`. |
 | The profile's templates exist | `ignition_id`, `generic_id`, `cloud_id` as files in `ignition/`, `generic/`, `cloud/` of Matchbox's data directory. |
 | What it loads from this server is there | `http://${next-server}:8080/assets/...` as a file under Matchbox's `assets/`; `tftp://${next-server}/...` as a file in the TFTP root (a path with an iPXE variable, such as the device tree the firmware names, cannot be checked and is not). What it loads from elsewhere is not checked. |
@@ -382,4 +393,4 @@ The program is this repository's own. The Go builder image is pinned (`golang:1.
 docker run --rm -v "$PWD/ui-build:/src" -w /src golang:1.27.5-alpine3.24 go test ./...
 ```
 
-The tests use invented MAC addresses, serials and addresses. They cover the parsing of both kinds of dnsmasq lines and of Matchbox's log, the year of syslog times, both kinds of log rotation, joining requests to MACs (neighbour table, port 4011, file names, Pi serials, time, an ambiguous time, a reused address), boots and stages of an x86 BIOS, an x86-64 UEFI, a Pi 4 under U-Boot, a Pi 5 under UEFI and a Pi 3, Matchbox's group rule, the boot menu (which offers each of x86 BIOS, x86-64 UEFI, Pi 3, Pi 4 and Pi 5 under U-Boot and under UEFI and an arm64 machine that is not a Pi gets, the reason for each offer left out, the script, a boot through an entry in the logs), the name form, `UI_CLIENTS`, `UI_HIDE_MACS`, and that the program never writes to the deployment (a check of the code, and a run of every page that compares every file before and after).
+The tests use invented MAC addresses, serials and addresses. They cover the parsing of both kinds of dnsmasq lines and of Matchbox's log, the year of syslog times, both kinds of log rotation, joining requests to MACs (neighbour table, port 4011, file names, Pi serials, time, an ambiguous time, a reused address), boots and stages of an x86 BIOS, an x86-64 UEFI, a Pi 4 under U-Boot, a Pi 5 under UEFI and a Pi 3, a Pi's model (from its firmware stage, kept through a boot without one, a file name only as a guess the menu does not use), Matchbox's group rule, the boot menu (which offers each of x86 BIOS, x86-64 UEFI, Pi 3, Pi 4 and Pi 5 under U-Boot and under UEFI and an arm64 machine that is not a Pi gets, the reason for each offer left out, the script, a boot through an entry in the logs), the name form, `UI_CLIENTS`, `UI_HIDE_MACS`, and that the program never writes to the deployment (a check of the code, and a run of every page that compares every file before and after).

@@ -96,13 +96,19 @@ type MachinesView struct {
 	LogState     string       `json:"log_state"`
 }
 
-func platformLabel(platform, firmware, model string) string {
+func platformLabel(platform, firmware, model, modelBy string) string {
 	s := platform
 	if s == "" {
 		return "unknown"
 	}
 	if platform == PfPi && model != "" {
 		s = "Raspberry Pi " + model
+		switch modelBy {
+		case ModelFileName:
+			s += " (model guessed from a file name)"
+		case ModelEarlier:
+			s += " (model from an earlier boot)"
+		}
 	}
 	// the firmware is named for a Pi only: the platform of a PC already says it
 	if platform == PfPi && firmware != "" {
@@ -291,7 +297,7 @@ func clip(s string, n int) string {
 }
 
 func bootView(b *Boot, withEvents bool) *BootView {
-	v := &BootView{Start: b.Start, End: b.End, IP: b.IP, Platform: platformLabel(b.Platform, b.Firmware, b.PiModel),
+	v := &BootView{Start: b.Start, End: b.End, IP: b.IP, Platform: platformLabel(b.Platform, b.Firmware, b.PiModel, b.ModelBy),
 		Stage: b.Stage, GotTo: b.gotTo(), Decided: b.decidedText(), Chain: b.Chain, Dropped: b.Dropped}
 	for _, m := range b.Markers {
 		v.Markers = append(v.Markers, markerText(m))
@@ -341,7 +347,7 @@ func (a *App) snapshot() ([]Machine, []*Address, string) {
 
 func (a *App) row(m *Machine, mb *MatchboxData, chain string) MachineRow {
 	r := MachineRow{MAC: m.MAC, Name: m.Name, Note: m.Note, Serial: m.Serial,
-		Platform: platformLabel(m.Platform, m.Firmware, m.PiModel), IP: m.IP,
+		Platform: platformLabel(m.Platform, m.Firmware, m.PiModel, m.ModelBy), IP: m.IP,
 		FirstSeen: m.FirstSeen, LastSeen: m.LastSeen, BootCount: len(m.Boots)}
 	r.Decision = a.decide(m, mb, chain)
 	if n := len(m.Boots); n > 0 {
