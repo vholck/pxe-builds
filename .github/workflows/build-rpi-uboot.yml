@@ -120,11 +120,14 @@ jobs:
           test -s output/tftp/rpi/overlays/README
           # The record (README "Build and settings records") must fit the format,
           # and list for each model exactly the patches of its directories:
-          # U-Boot patches/ and patches/<model>/, Trusted Firmware-A tfa/patches/
+          # U-Boot patches/ and patches/<model>/ (Pi 5: UBOOT_RPI5_PATCH_SET),
+          # Trusted Firmware-A tfa/patches/
           set --
           for model in rpi3 rpi4 rpi5; do
             subs=.
-            if [ -d "rpi-uboot-build/patches/$model" ]; then subs=".,$model"; fi
+            dir=$model
+            if [ "$model" = rpi5 ]; then dir="${UBOOT_RPI5_PATCH_SET}"; fi
+            if [ -d "rpi-uboot-build/patches/$dir" ]; then subs=".,$dir"; fi
             set -- "$@" --patches "U-Boot@$model=rpi-uboot-build/patches:$subs"
           done
           if [ "${UBOOT_RPI4_ARMSTUB}" = tfa ]; then set -- "$@" --patches 'Trusted Firmware-A@rpi4=tfa/patches:.'; fi

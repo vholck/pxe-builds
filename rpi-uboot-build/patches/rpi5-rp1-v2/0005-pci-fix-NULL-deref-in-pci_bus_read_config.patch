@@ -1,0 +1,31 @@
+From: Torsten Duwe <duwe@suse.de>
+Date: Thu, 19 Nov 2026 19:35:02 +0100 (CET)
+Subject: [PATCH] pci: fix NULL deref in pci_bus_read_config
+
+If a PCI bridge device does not have dm_pci_ops at all, do not even try
+to look at one of them.
+[Taken unchanged from the U-Boot mailing list: Patchwork patch 2348661,
+ https://patchwork.ozlabs.org/project/uboot/patch/20261119183502.30B9C68BEB@verein.lst.de/]
+---
+
+This popped up during work on the RP1 peripherial:
+"Why is a dummy dm_pci_op read_config needed at all?"
+Here's why. Pretty obvious.
+
+---
+ drivers/pci/pci-uclass.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/pci/pci-uclass.c b/drivers/pci/pci-uclass.c
+index f4ce630118f..41f2adfcefc 100644
+--- a/drivers/pci/pci-uclass.c
++++ b/drivers/pci/pci-uclass.c
+@@ -367,7 +367,7 @@ int pci_bus_read_config(const struct udevice *bus, pci_dev_t bdf, int offset,
+ 	struct dm_pci_ops *ops;
+ 
+ 	ops = pci_get_ops(bus);
+-	if (!ops->read_config) {
++	if (!ops || !ops->read_config) {
+ 		*valuep = pci_conv_32_to_size(~0, offset, size);
+ 		return -ENOSYS;
+ 	}

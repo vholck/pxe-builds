@@ -1,6 +1,6 @@
 # Source patches
 
-Patch files for U-Boot, applied by `build.sh` before the build: `*.patch` in this directory for every model, then `<model>/*.patch` (for example `rpi5/`) for that model only, each in file name order. `build.sh` uses `git apply --check`: a patch that no longer applies fails the build instead of being skipped silently.
+Patch files for U-Boot, applied by `build.sh` before the build: `*.patch` in this directory for every model, then `<model>/*.patch` (for example `rpi5/`) for that model only, each in file name order. For the Pi 5 the directory is the one `UBOOT_RPI5_PATCH_SET` names (`rpi5` by default; the test set below). `build.sh` uses `git apply --check`: a patch that no longer applies fails the build instead of being skipped silently.
 
 Create a patch with `git diff` inside `/build/u-boot` of the build image, at the U-Boot release pinned by `UBOOT_TAG` and `UBOOT_COMMIT` in [build.env](../../build.env). `.gitattributes` marks `*.patch` as `-text` so git never converts their line endings.
 
@@ -210,6 +210,25 @@ When an operating system is started (`board_quiesce_devices()`: `bootm` and Exit
 It prints one line: `RPI: fan follows the SoC temperature (off below 50 C, full speed at 75 C; now 41 C)` or `RPI: fan at full speed (RP1 GPIO 45 low)`.
 
 Tested on a Pi 5 B with the active cooler, no serial or HDMI cable (2026-12-10, `ramp` with the defaults): waiting in U-Boot, with temperature, tachometer and duty read from the registers every 15 s, the fan stayed off up to 50 °C, started at 30 % (1400 rpm) and settled at 52 to 55 °C with 36 to 42 % (2400 to 2900 rpm) at 5.1 to 5.6 W; after ten minutes waiting in iPXE, Raspberry Pi OS found 55.7 °C at 15 s uptime (66.7 °C without the patch) and its fan driver took over (1700 rpm); Fedora CoreOS 45, which has no fan driver, boots as before and finds GPIO 45 an output that reads low. With the pin simply driven low (what `on` does) the same ten minutes ended at 41.9 °C with 6.2 to 6.5 W. Builds with `on` and with `firmware` were booted into Fedora CoreOS: the pin reads low with `on` and high (fan still, 4.6 to 4.8 W) with `firmware`. Not tested: a CM5, a Pi 500.
+
+### Test set `rpi5-rp1-v2`: Torsten Duwe's RP1 drivers (v2)
+
+Not used by default. With `UBOOT_RPI5_PATCH_SET=rpi5-rp1-v2` in `build.env` the Pi 5 build applies `rpi5-rp1-v2/` instead of `rpi5/`, to build and boot-test the RP1 drivers that are on their way upstream: Torsten Duwe's "Almost complete Raspberry Pi 5 support" v2 ([Patchwork series 539803](https://patchwork.ozlabs.org/project/uboot/list/?series=539803), 2026-12-11). Built and booted: not yet. Every file applies in order on v2026.10 after the patches of this directory (checked with `git apply --check` as `build.sh` applies them, 2026-12-12).
+
+| File | Origin and format |
+| --- | --- |
+| `0002-math64-add-DIV_U64_ROUND_CLOSEST` | ours; hand-written `Subject:` header and `git diff`. His clock driver is written against U-Boot's `next` branch and uses `DIV_U64_ROUND_CLOSEST()`, which v2026.10 lacks (`next` commit `b7fd64c36d4c`). Only the macro, as `next` defines it. Drop it at the U-Boot version that has it |
+| `0005-pci-fix-NULL-deref-in-pci_bus_read_config` | his fix, which the cover letter of the series asks for ([Patchwork 2348661](https://patchwork.ozlabs.org/project/uboot/patch/20261119183502.30B9C68BEB@verein.lst.de/)); unchanged, mail headers reduced to `From:`, `Date:`, `Subject:`, with a source note. Needed on v2026.10: his MFD is a PCI bus device without PCI operations, and U-Boot reads them when it scans the RP1 for devices |
+| `0006-clk-...`, `0007-gpio-...`, `0008-mfd-...`, `0011-configs-...` | his patches 1/4 to 4/4, unchanged, in the same format. They take the place of `rpi5/0006` to `rpi5/0008` (clock, GPIO, MFD); 4/4 enables the DWC3 USB drivers, which `rpi5/0014` enabled too |
+| `0016-clk-rp1-report-the-clocks-it-does-not-handle-as-enabled` | ours, on top of his clock driver; hand-written `Subject:` header and `git diff`. His `enable()` returns `-ENODEV` for every clock but `RP1_CLK_ETH_TSU`; the firmware's device tree gives the Ethernet controller `RP1_CLK_SYS` (pclk, hclk) and `RP1_CLK_ETH` (tx_clk), and the MACB driver (`0010`) fails its probe on that error. The patch returns 0 for the clocks the driver does not handle, as the clock driver of `rpi5/` did |
+| `0013`, `0014` | `rpi5/` files with their original header and a note: `0013` names the RP1 by his `PCI_DEVICE_ID_RPI_RP1_C0`; `0014` no longer sets `MFD_RP1`, `RP1_GPIO`, `CLK`, `USB_DWC3` and `USB_XHCI_DWC3`, which his patches set |
+| `0001`, `0004`, `0009`, `0010`, `0012`, `0015`, `0017` to `0023` | copies of the `rpi5/` files; a change there is made here too as long as the test set exists |
+
+`rpi5/0003` (the RP1's PCI IDs) is left out: his MFD patch adds the same IDs to `include/pci_ids.h` and the file would no longer apply.
+
+Compared with `rpi5/0006` to `0008`: the clock driver handles the same single clock (the Ethernet timestamp clock from the 50 MHz crystal) and now returns the rate it set; the GPIO driver is the same apart from `get_function()` (`GPIOF_FUNC` for a pin in another function instead of an error); the MFD sets BAR1 to bus address 0 (the device tree's view, the same result as `rpi5/0006`'s swap), checks the chip ID as before and no longer carries the address map header, its own device name or dummy PCI operations. It binds the RP1 as a PCI bus (`UCLASS_PCI`), so the device tree children are bound by the PCI uclass, not by the driver, and U-Boot's PCI auto-configuration also walks them. None of the later patches calls into these drivers: the GPIO console (`0017`, `0019`, `0021`) and the fan (`0022`) write the RP1's registers through its BAR, and the MACB uses the clock and GPIO uclasses.
+
+To test, on a Pi 5: the `RPI: RP1 initialized successfully` line, `Net:` with `ethernet@...`, DHCP and the iPXE download, `usb start` with a stick or keyboard, the console on GPIO 14/15 with its replay, the fan line and a fan that turns. Then report the results on the list (the clock `enable()` result and the need for the PCI fix are worth his attention).
 
 ## Tried and not kept
 
