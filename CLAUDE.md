@@ -9,7 +9,7 @@ A push to `main` builds the changed image and pins it in `vholck/stacks` (`stack
 ## Conventions
 
 - **Public repository:** no passwords, tokens, keys or real e-mail addresses, and no MAC addresses or Pi serials of real boards (use `02:00:00:00:00:01`-style MACs and `1234abcd`-style serials). Private LAN addresses are fine.
-- **Build settings** live only in `build.env`. Run-time settings are container variables, documented in each image's README and in `examples/compose/`.
+- **Build settings** live only in `build.env`: no default for one in a script, Dockerfile, compose file, workflow or doc (`require_settings` of `build-info/settings.sh` stops a build that lacks one; `.github/scripts/check-settings.py` in lint fails on a second value, and on a patch default that differs). Run-time settings are container variables, documented in each image's README and in `examples/compose/`.
 - **No private references in public files:** no issue numbers of `vholck/stacks`, no paths or files of that repository, no "the lab", "the stack" or "the boot host"; describe things for any user of the images.
 - **Patches** live under each image's `patches/`, are `-text` in `.gitattributes`, are diffs against the pinned upstream version that `git apply` takes (most made with `git diff`, some with `git format-patch`, some with a hand-written `Subject:` or message header), and fail the build when they no longer apply.
 - **Deviations from upstream:** a commit that adds, changes or removes a patch, build option or pin updates its row in `UPSTREAM.md` and `UPSTREAM-TRACKING.md` in the same commit. Look for existing work upstream first (PRs, Patchwork series, forks). A new tracker row gets an entry in `.github/upstream-watch.json`.
