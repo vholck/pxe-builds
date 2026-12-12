@@ -3,6 +3,7 @@ package main
 import (
 	"net/url"
 	"path"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -142,16 +143,16 @@ type Binding struct {
 	Src  string    `json:"src"`
 }
 
-// Address: TFTP requests and NFS sightings of an IP that could not be joined
-// to a MAC.
+// Address: TFTP requests and NFS or iSCSI sightings of an IP that could not
+// be joined to a MAC.
 type Address struct {
 	IP       string    `json:"ip"`
 	First    time.Time `json:"first"`
 	Last     time.Time `json:"last"`
 	Requests int       `json:"requests"`
 	Paths    []string  `json:"recent_paths"`
-	Root     string    `json:"root,omitempty"`          // "NFS client seen (NFSv3)": the last such sighting
-	RootSeen time.Time `json:"root_last_seen,omitzero"` // its last request
+	Root     string    `json:"root,omitempty"`          // "NFS client seen (NFSv3)", "iSCSI disk <name> connected (<initiator>)": the last such sighting
+	RootSeen time.Time `json:"root_last_seen,omitzero"` // its time: the NFS client's last request, the iscsi status file's time
 }
 
 type mbRecent struct {
@@ -174,22 +175,26 @@ type Engine struct {
 	recentDHCP []DHCPEvent
 	recentMB   []mbRecent
 	pending    []item
-	nfsWait    map[string]nfsSighting // per client address: seen in the status, not yet applied
+	statusWait map[string]sighting // per NFS client or iSCSI connection: seen in a status file, not yet applied
 	dirtyM     bool
 	dirtyH     bool
 }
 
-// nfsSighting: the nfs status listed an address as a client, with its last
-// request at T.
-type nfsSighting struct {
+// sighting: a status file showed a root in use from an address: the nfs
+// status a client with its last request at T, the iscsi status a connection
+// in the file written at T.
+type sighting struct {
+	IP   string
 	T    time.Time
-	Text string
+	Text string   // "NFS client seen (NFSv3)", "iSCSI disk <name> connected (<initiator>)"
+	Note string   // added to Text in the boot's event
+	MACs []string // the machines the record itself names, best first (iSCSI: initiator, disk)
 }
 
 func newEngine(bootsCap int) *Engine {
 	return &Engine{Machines: map[string]*Machine{}, Unknown: map[string]*Address{},
 		Serials: map[string]string{}, Logs: map[string]*TailState{}, BootsCap: bootsCap,
-		nfsWait: map[string]nfsSighting{}}
+		statusWait: map[string]sighting{}}
 }
 
 // item is one parsed log event of any kind.
@@ -810,85 +815,182 @@ func (e *Engine) addUnknown(t *TFTPEvent) {
 // srcStatus: an event from the nfs or iscsi status file.
 const srcStatus = "status"
 
-// Observe applies what the nfs and iscsi status files show to the last boot
-// of each machine whose address is known. logUpTo is the time up to which
-// the logs have been handed to Ingest (zero: all of them). The status file
-// is read as it is now, the log only up to a few seconds ago, so an NFS
-// client's last request is applied only once the log has caught up with it:
-// otherwise it lands before the log lines of the same seconds (U-Boot's DHCP
-// request before iPXE's own nfs:// read). The first last-request time seen
-// for an address waits; a client that keeps reading moves its last request
-// on while it waits.
+// Observe applies what the nfs and iscsi status files show: each NFS client
+// and each iSCSI connection is a sighting, given to one machine's last boot
+// at most (statusBoot). logUpTo is the time up to which the logs have been
+// handed to Ingest (zero: all of them). The status files are read as they
+// are now, the log only up to a few seconds ago, so a sighting is applied
+// only once the log has caught up with it: otherwise it lands before the log
+// lines of the same seconds (U-Boot's DHCP request before iPXE's own nfs://
+// read), or is joined by the address before the log shows the boot that now
+// has it. The first time seen for a client or connection waits; one that
+// goes on is seen again later.
 func (e *Engine) Observe(nfs *NFSStatus, iscsi *ISCSIStatus, logUpTo time.Time) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	wait := func(key string, s sighting) {
+		if _, ok := e.statusWait[key]; !ok && s.IP != "" && !s.T.IsZero() {
+			e.statusWait[key] = s
+		}
+	}
 	if nfs != nil {
 		for _, c := range nfs.Clients {
-			if _, ok := e.nfsWait[c.IP]; ok || c.IP == "" || c.LastSeen.IsZero() {
-				continue
-			}
 			v := "NFSv4"
 			if c.NFSv3 && !c.NFSv4 {
 				v = "NFSv3"
 			}
-			e.nfsWait[c.IP] = nfsSighting{T: c.LastSeen, Text: "NFS client seen (" + v + ")"}
+			wait("nfs "+c.IP, sighting{IP: c.IP, T: c.LastSeen, Text: "NFS client seen (" + v + ")",
+				Note: ", last request " + c.LastSeen.Format("15:04:05")})
 		}
 	}
-	for ip, s := range e.nfsWait {
+	if iscsi != nil {
+		// a connection has no time of its own: it is there when the file
+		// was written
+		for _, d := range iscsi.Disks {
+			for _, c := range d.Connected {
+				var macs []string
+				for _, n := range []string{c.Initiator, d.Name} {
+					if mac := macInName(n); mac != "" {
+						macs = append(macs, mac)
+					}
+				}
+				wait("iscsi "+d.Name+" "+c.Initiator+" "+c.IP, sighting{IP: c.IP, T: iscsi.Updated,
+					Text: "iSCSI disk " + d.Name + " connected (" + c.Initiator + ")", MACs: macs})
+			}
+		}
+	}
+	var ready []string
+	for k, s := range e.statusWait {
 		if logUpTo.IsZero() || s.T.Before(logUpTo) {
-			e.nfsSeen(ip, s)
-			delete(e.nfsWait, ip)
+			ready = append(ready, k)
 		}
 	}
-	e.observeISCSI(iscsi)
+	sort.Slice(ready, func(i, j int) bool {
+		a, b := e.statusWait[ready[i]], e.statusWait[ready[j]]
+		return a.T.Before(b.T) || a.T.Equal(b.T) && ready[i] < ready[j]
+	})
+	for _, k := range ready {
+		e.seen(e.statusWait[k])
+		delete(e.statusWait, k)
+	}
 }
 
-// nfsSeen applies one NFS sighting. The NFS server names an address, and an
-// address can be shared (virtual machines behind the host that runs them) or
-// change hands, so the sighting goes to one machine only: the one whose last
-// boot at that address was seen last. It joins that boot when it falls in the
-// boot's time, from its start to bootGap after its last event (the gap after
-// which a new boot starts); a request from before the boot started is an
-// earlier one, already applied or not the boot's. A sighting after that time
-// is not given to any machine and is listed under its address. A boot that
-// already shows the same sighting keeps it (a root in use for days).
-func (e *Engine) nfsSeen(ip string, s nfsSighting) {
-	var m *Machine
-	var b *Boot
-	for _, x := range e.Machines {
-		if len(x.Boots) == 0 {
-			continue
+// macHyp: a MAC written lower- or upper-case with hyphens, as iPXE's
+// ${mac:hexhyp} writes it into disk and initiator names: six groups, not
+// part of a longer run of hex groups ("debian-02-00-00-00-00-01" yes,
+// "0a-02-00-00-00-00-01" no).
+var macHyp = regexp.MustCompile(`(?i)(?:^-?|[^0-9a-f-]|[^0-9a-f]-)([0-9a-f]{2}(?:-[0-9a-f]{2}){5})(?:$|[^0-9a-f-]|-[^0-9a-f]|-$)`)
+
+// macInName: the MAC an iSCSI disk or initiator name carries
+// ("debian-02-00-00-00-00-01", "iqn.2026-11.pxe.stack:client-02-00-00-00-00-01"),
+// or "".
+func macInName(s string) string {
+	if m := macHyp.FindStringSubmatch(s); m != nil {
+		return normMAC(m[1])
+	}
+	return ""
+}
+
+// seen applies one sighting: to the boot statusBoot picks, or under its
+// address when it picks none.
+func (e *Engine) seen(s sighting) {
+	b, list := e.statusBoot(s)
+	switch {
+	case b != nil:
+		b.Root = s.Text
+		b.add(Event{T: s.T, Stage: StRoot, Src: srcStatus, Text: s.Text + s.Note})
+		e.dirtyH = true
+	case list:
+		e.unknownRoot(s)
+	}
+}
+
+// statusBoot decides which machine a status file's sighting belongs to, for
+// the nfs and the iscsi status alike. It returns the boot to add it to; or
+// list: give it to no machine and list it under its address; or neither:
+// leave it out.
+//
+// A record that names a machine (an iSCSI initiator or disk named after the
+// MAC) is that machine's: it goes to the machine's last boot, however long
+// after the boot it is seen (a machine runs from its iSCSI disk for days, and
+// its session can log in again). Otherwise only the address is known, and an
+// address can be shared (virtual machines that reach the network through the
+// host that runs them) or change hands, so the sighting goes to one machine
+// at most: the one whose last boot at that address was seen last, and only
+// in that boot's time (inBootTime). Either way a sighting from before the
+// boot started is an earlier one, already applied or not the boot's, and a
+// boot that already shows the sighting keeps it (a root in use for days).
+func (e *Engine) statusBoot(s sighting) (b *Boot, list bool) {
+	named := false
+	for _, mac := range s.MACs {
+		if m := e.Machines[mac]; m != nil && len(m.Boots) > 0 {
+			b, named = m.Boots[len(m.Boots)-1], true
+			break
 		}
-		xb := x.Boots[len(x.Boots)-1]
-		bip := xb.IP
-		if bip == "" {
-			bip = x.IP
-		}
-		if bip != ip {
-			continue
-		}
-		if b == nil || xb.End.After(b.End) || xb.End.Equal(b.End) && xb.Start.After(b.Start) ||
-			xb.End.Equal(b.End) && xb.Start.Equal(b.Start) && x.MAC > m.MAC {
-			m, b = x, xb
+	}
+	if !named && len(s.MACs) > 0 {
+		// the record names a machine that has no boot here: not one
+		// that had its address
+		return nil, true
+	}
+	if !named {
+		var m *Machine
+		for _, x := range e.Machines {
+			if len(x.Boots) == 0 {
+				continue
+			}
+			xb := x.Boots[len(x.Boots)-1]
+			bip := xb.IP
+			if bip == "" {
+				bip = x.IP
+			}
+			if bip != s.IP {
+				continue
+			}
+			if b == nil || xb.End.After(b.End) || xb.End.Equal(b.End) && xb.Start.After(b.Start) ||
+				xb.End.Equal(b.End) && xb.Start.Equal(b.Start) && x.MAC > m.MAC {
+				m, b = x, xb
+			}
 		}
 	}
 	switch {
-	case b != nil && b.Root == s.Text:
-	case b != nil && s.T.Before(b.Start):
-	case b != nil && !s.T.After(b.End.Add(bootGap)):
-		b.Root = s.Text
-		b.add(Event{T: s.T, Stage: StRoot, Src: srcStatus, Text: s.Text + ", last request " + s.T.Format("15:04:05")})
-		e.dirtyH = true
-	default:
-		e.unknownRoot(ip, s)
+	case b == nil:
+		return nil, true
+	case b.shows(s.Text), s.T.Before(b.Start):
+		return nil, false
+	case named || inBootTime(b, s.T):
+		return b, false
 	}
+	return nil, true
 }
 
-// unknownRoot lists an NFS sighting that belongs to no machine under its
-// address. A client that keeps reading moves its last request on: the
-// history is written again when the text changes or a minute has passed.
-func (e *Engine) unknownRoot(ip string, s nfsSighting) {
-	a := e.address(ip, s.T)
+// inBootTime: t falls in the boot's time, from its start to bootGap after its
+// last event (the gap after which a new boot starts). The one window for a
+// status file's sighting that only its address joins to a boot.
+func inBootTime(b *Boot, t time.Time) bool {
+	return !t.Before(b.Start) && !t.After(b.End.Add(bootGap))
+}
+
+// shows: the boot already has this sighting (two disks of one machine, or an
+// NFS root beside an iSCSI disk, are each added once and not again in turn).
+func (b *Boot) shows(text string) bool {
+	if b.Root == text {
+		return true
+	}
+	for _, ev := range b.Events {
+		if ev.Src == srcStatus && strings.HasPrefix(ev.Text, text) {
+			return true
+		}
+	}
+	return false
+}
+
+// unknownRoot lists a sighting that belongs to no machine under its address.
+// A client that keeps reading moves its last request on, a connection that
+// lasts its time seen: the history is written again when the text changes
+// or a minute has passed.
+func (e *Engine) unknownRoot(s sighting) {
+	a := e.address(s.IP, s.T)
 	if a.Root != s.Text || s.T.Sub(a.RootSeen) > time.Minute {
 		e.dirtyH = true
 	}
@@ -900,42 +1002,6 @@ func (e *Engine) unknownRoot(ip string, s nfsSighting) {
 	}
 	if s.T.Before(a.First) {
 		a.First = s.T
-	}
-}
-
-func (e *Engine) observeISCSI(iscsi *ISCSIStatus) {
-	if iscsi == nil {
-		return
-	}
-	for _, m := range e.Machines {
-		if len(m.Boots) == 0 {
-			continue
-		}
-		b := m.Boots[len(m.Boots)-1]
-		ip := b.IP
-		if ip == "" {
-			ip = m.IP
-		}
-		if ip == "" {
-			continue
-		}
-		for _, d := range iscsi.Disks {
-			for _, c := range d.Connected {
-				if c.IP != ip {
-					continue
-				}
-				text := "iSCSI disk " + d.Name + " connected"
-				if b.Root != text {
-					t := iscsi.Updated
-					if t.Before(b.End) {
-						t = b.End
-					}
-					b.Root = text
-					b.add(Event{T: t, Stage: StRoot, Src: srcStatus, Text: text + " (" + c.Initiator + ")"})
-					e.dirtyH = true
-				}
-			}
-		}
 	}
 }
 

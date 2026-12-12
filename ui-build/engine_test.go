@@ -840,6 +840,135 @@ func TestNFSSightingOnSharedAddress(t *testing.T) {
 	}
 }
 
+// The iscsi status names an address, an initiator and a disk, and a
+// connection lasts as long as the machine runs from the disk. Two machines
+// had one address at different times; a connection from it days later whose
+// record names no MAC belongs to neither (it is listed under the address),
+// one whose disk is named after a machine's MAC is that machine's, and a
+// machine that boots and connects seconds later gets its connection, once the
+// log has been handed over past it, and keeps it while it stays connected.
+func TestISCSIConnectionOnSharedAddress(t *testing.T) {
+	const ip = "192.0.2.61"
+	const first, second = "02:00:00:00:00:01", "02:00:00:00:00:02"
+	const ipxeIQN, osIQN = "iqn.2010-04.org.ipxe:0123abcd", "iqn.1993-08.org.debian:01:0123456789ab"
+	status := func(updated string, conns ...[2]string) string {
+		var disks []string
+		for _, c := range conns {
+			disks = append(disks, `{"name": "`+c[0]+`", "size": 1, "used": 1, "target": "iqn.2026-11.pxe.stack:`+c[0]+
+				`", "connected": [{"initiator": "`+c[1]+`", "ip": "`+ip+`"}]}`)
+		}
+		return `{"updated": "` + updated + `", "bases": [], "disks": [` + strings.Join(disks, ", ") + `]}`
+	}
+	biosBoot := func(ts, xid, mac string) []string {
+		return []string{
+			ts + " dnsmasq-dhcp[1]: " + xid + "0 available DHCP subnet: 192.0.2.1/255.255.255.0",
+			ts + " dnsmasq-dhcp[1]: " + xid + "0 vendor class: PXEClient:Arch:00000:UNDI:002001",
+			ts + " dnsmasq-dhcp[1]: " + xid + "0 PXE(eth0) " + mac + " proxy",
+			ts + " dnsmasq-dhcp[1]: " + xid + "0 tags: pxearch0, eth0",
+			ts + " dnsmasq-dhcp[1]: " + xid + "1 vendor class: PXEClient:Arch:00000:UNDI:002001",
+			ts + " dnsmasq-dhcp[1]: " + xid + "1 PXE(eth0) " + ip + " " + mac + " ipxe/ipxe.kpxe",
+			ts + " dnsmasq-tftp[1]: sent @ipxe/ipxe.kpxe to " + ip,
+		}
+	}
+	var log []string
+	log = append(log, biosBoot("Dec  3 10:00:00", "1", first)...)
+	log = append(log, biosBoot("Dec  5 10:00:00", "2", second)...)
+
+	d := newDeployment(t)
+	d.write(t, "log/dnsmasq.log", fileLog(log...))
+	d.write(t, "iscsi/status.json", status("2026-12-08T12:00:00Z", [2]string{"test", ipxeIQN}))
+	clock := mustTime("2026-12-08T12:00:30Z")
+	a := d.app(t, clock)
+	a.now = func() time.Time { return clock }
+	p := newPoller(a)
+	sightings := func(mac string) []string {
+		_, b := lastBoot(t, a, mac)
+		var s []string
+		for _, e := range b.Events {
+			if e.Src == "status" {
+				s = append(s, e.T.Format(time.RFC3339)+" "+e.Text)
+			}
+		}
+		return s
+	}
+
+	// days after both boots, a record that names no machine
+	p.once(true)
+	for _, mac := range []string{first, second} {
+		if s := sightings(mac); len(s) != 0 {
+			t.Errorf("%s: a connection days after its last boot was added to it: %v", mac, s)
+		}
+	}
+	if u := a.eng.Unknown[ip]; u == nil || !strings.Contains(u.Root, "iSCSI disk test connected") {
+		t.Errorf("the connection is not listed under its address: %+v", u)
+	}
+
+	// the disk is named after the first machine's MAC: its own, however long
+	// after its boot, and not the second machine's
+	d.write(t, "iscsi/status.json", status("2026-12-08T12:10:00Z", [2]string{"debian-02-00-00-00-00-01", osIQN}))
+	clock = mustTime("2026-12-08T12:10:30Z")
+	p.once(true)
+	if s := sightings(first); len(s) != 1 || !strings.Contains(s[0], "debian-02-00-00-00-00-01") {
+		t.Errorf("the connection to the first machine's disk is not in its boot: %v", s)
+	}
+	if s := sightings(second); len(s) != 0 {
+		t.Errorf("the first machine's disk was added to the second machine: %v", s)
+	}
+
+	// the second machine boots and connects seconds later (its initiator and
+	// disk name no MAC); the connection waits for the log to reach it
+	d.appendTo(t, "log/dnsmasq.log", fileLog(biosBoot("Dec  8 12:20:00", "3", second)...))
+	d.write(t, "iscsi/status.json", status("2026-12-08T12:20:05Z", [2]string{"test", ipxeIQN}))
+	clock = mustTime("2026-12-08T12:20:06Z")
+	p.once(false)
+	if s := sightings(second); len(s) != 0 {
+		t.Errorf("the connection was applied before the log reached its second: %v", s)
+	}
+	clock = mustTime("2026-12-08T12:20:40Z")
+	p.once(false)
+	if s := sightings(second); len(s) != 1 || !strings.HasPrefix(s[0], "2026-12-08T12:20:05Z iSCSI disk test connected") {
+		t.Errorf("the second machine's connection is not in its new boot: %v", s)
+	}
+	if s := sightings(first); len(s) != 1 {
+		t.Errorf("the second machine's connection was added to the first machine: %v", s)
+	}
+
+	// still connected two days later: kept, not added again, not listed
+	// under the address
+	u0 := a.eng.Unknown[ip]
+	if u0 == nil {
+		t.Fatalf("no entry for the address")
+	}
+	before := *u0
+	d.write(t, "iscsi/status.json", status("2026-12-10T12:20:00Z", [2]string{"test", ipxeIQN}))
+	clock = mustTime("2026-12-10T12:20:30Z")
+	p.once(true)
+	if s := sightings(second); len(s) != 1 {
+		t.Errorf("a connection that lasts was added again: %v", s)
+	}
+	if u := a.eng.Unknown[ip]; !u.RootSeen.Equal(before.RootSeen) {
+		t.Errorf("a connection the boot shows was listed under its address: %+v", u)
+	}
+}
+
+func TestMACInName(t *testing.T) {
+	for in, want := range map[string]string{
+		"debian-02-00-00-00-00-01":                       "02:00:00:00:00:01",
+		"iqn.2026-11.pxe.stack:client-02-00-00-00-00-0A": "02:00:00:00:00:0a",
+		"raspios-02-00-00-00-00-01-old":                  "02:00:00:00:00:01",
+		"02-00-00-00-00-01":                              "02:00:00:00:00:01",
+		"iqn.2010-04.org.ipxe:0123abcd":                  "",
+		"iqn.1993-08.org.debian:01:0123456789ab":         "",
+		"test":                                           "",
+		"0a-02-00-00-00-00-01":                           "",
+		"02-00-00-00-00-01-0b":                           "",
+	} {
+		if got := macInName(in); got != want {
+			t.Errorf("macInName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestHistorySurvivesRestartAndCap(t *testing.T) {
 	d, a := fullDeployment(t)
 	a.save()
