@@ -7,6 +7,7 @@ The tools for the records every image writes about itself, `build-info/<image>/b
 | [record.sh](record.sh) | Functions for a build or start script to write the two records. Plain `sh` (also busybox), needs `jq` |
 | [check.sh](check.sh) | Checks records against the format. Needs `jq` |
 | [test.sh](test.sh) | Tests of both; CI runs it ([lint.yml](../.github/workflows/lint.yml)) |
+| [settings.sh](settings.sh) | `require_settings` for a build script or Dockerfile step: stops the build, naming every [build.env](../build.env) setting it needs that was not given (an empty value counts as given). `settings_args` and `settings_required` print the settings a Dockerfile takes as `ARG` and a build script requires, which CI and builds by hand pass by name. Plain `sh` |
 
 ## Writing a record
 

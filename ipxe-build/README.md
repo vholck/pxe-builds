@@ -105,7 +105,15 @@ The image writes the two [build and settings records](../README.md#build-and-set
 
 `IPXE_BIOS_UNDI_MACS` is recorded with its value: the MAC addresses of your machines, your own setting on your own server. `build-info/` is in the TFTP root, so any machine that can reach the TFTP server can read them.
 
-The workflow checks `build.json` with [check.sh](../build-info/check.sh), including that it lists exactly the patches in `patches/`. To build the image by hand, from the top of the repository: `docker build --build-context build-info=build-info -t local/ipxe-build ipxe-build` (`record.sh` comes from [build-info/](../build-info/)).
+The workflow checks `build.json` with [check.sh](../build-info/check.sh), including that it lists exactly the patches in `patches/`. To build the image by hand, from the top of the repository, with the settings of [build.env](../build.env) (the build fails, naming them, when one is not given):
+
+```sh
+set -a; . ./build.env; set +a; . build-info/settings.sh
+docker build $(settings_args ipxe-build/Dockerfile | sed 's/^/--build-arg /') \
+  --build-context build-info=build-info -t local/ipxe-build ipxe-build
+```
+
+`record.sh` and `settings.sh` come from [build-info/](../build-info/).
 
 ## netboot.xyz CA
 
