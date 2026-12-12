@@ -17,54 +17,45 @@
 # The firmware is generic: nothing device-specific is compiled in.
 set -eu
 
-# ── settings (defaults allow running the image without the compose file) ─────
+# ── settings ─────────────────────────────────────────────────────────────────
+# Defaults of the build environment, so the image also runs without the
+# compose file. Not build settings: those have no default here.
 MODELS="${MODEL:-rpi3 rpi4 rpi5}"
 : "${RPI_FIRMWARE_URL:=https://github.com/raspberrypi/firmware}"
-# Raspberry Pi firmware commits the boot files are taken from
-: "${START_ELF_VERSION:=56306e81b6701ad72f2fb2a1ff1b543c1d4de332}"
-: "${DTB_VERSION:=56306e81b6701ad72f2fb2a1ff1b543c1d4de332}"
-: "${DTBO_VERSION:=56306e81b6701ad72f2fb2a1ff1b543c1d4de332}"
-# warn (default) = errors and warnings on serial, asserts do not halt, boots as
-# fast as release (measured on a Pi 4); release = quiet;
-# debug = full EDK2 debug output, asserts halt the boot
-: "${UEFI_BUILD_TYPE:=warn}"
-# Settings menu defaults. They matter because settings changed in the firmware
-# menu may not survive a reboot when the firmware is loaded over TFTP.
-: "${UEFI_BOOT_TIMEOUT:=2}"          # seconds the boot prompt is shown
-# Every Pi: acpi | both | devicetree | upstream (keep each model's default:
-# Pi 3 both, Pi 4 and Pi 5 acpi). both (default) = ACPI and the Pi firmware's
-# device tree; arm64 Linux uses the tree, which Raspberry Pi kernels need (they
-# panic with ACPI only) and which gives a distribution kernel Ethernet behind
-# the Pi 5's RP1. One setting for all families (design rule R4, README.md; it replaced
-# UEFI_RPI5_SYSTEM_TABLE, which had the same values and default).
-: "${UEFI_SYSTEM_TABLE:=both}"
-# Pi 5: device tree of the Pi 5 B boards the firmware loads and hands to the
-# OS. firmware (default) = Raspberry Pi's trees, as on every Pi (design rule R3); an
-# OS that needs the upstream tree loads it itself by the FdtFile variable.
-# upstream = the upstream Linux trees with the RP1's UART0 (dts/ at the
-# repository root) for every OS. Boards without an upstream tree (CM5, Pi 500)
-# always get Raspberry Pi's.
-: "${UEFI_RPI5_DT:=firmware}"
-: "${RPI5_FAN:=ramp}"                # Pi 5: ramp | on | firmware (build.env)
-: "${RPI5_FAN_START_TEMP:=50}"       # Pi 5, ramp: fan off below this (degrees C)
-: "${RPI5_FAN_MAX_TEMP:=75}"         # Pi 5, ramp: full speed from this (degrees C)
-: "${RPI5_FAN_OS_PERCENT:=40}"       # Pi 5, ramp: speed left for the operating system (percent)
-: "${UEFI_RAM_LIMIT_3GB:=0}"         # Pi 4 only: 1 limits RAM to 3 GB (upstream default), 0 uses all RAM
-# 1 = the firmware has its IPv6 network stack (upstream), with the boot options
-# PXE over IPv6 and HTTP boot over IPv6. 0 = IPv4 only: those two options do not
-# exist, so nothing waits for them (about 2 minutes on a network without an
-# IPv6 router, e.g. after iPXE hands back).
-: "${UEFI_IPV6:=0}"
-# HDMI mode as <group>:<mode> (config.txt hdmi_group / hdmi_mode), e.g. 1:4 = 720p60,
-# 1:16 = 1080p60. Empty = let the Pi choose (640x480 when no display is detected).
-: "${UEFI_HDMI_MODE:=}"
-# Main console of the OS (build.env, design rule R2). EDK2's ConsolePrefDxe removes
-# stdout-path and the SPCR table when a display is present and its preference
-# is "graphical". auto = graphical (the upstream default): the display is main
-# when connected, serial otherwise. serial = both are always kept, so serial
-# is main and the display second.
-: "${CONSOLE_MAIN:=auto}"
 : "${FORCE_UEFI_REBUILD:=0}"
+# Build settings, with the values of build.env (docker run -e in CI, the
+# environment of docker-compose.yml locally); the build stops when one is not
+# given. Their meaning is described in build.env:
+#   START_ELF_VERSION, DTB_VERSION, DTBO_VERSION  Raspberry Pi firmware commits
+#                        of start*.elf/fixup*.dat, the device trees, the overlays
+#   UEFI_BUILD_TYPE      warn | release | debug
+#   UEFI_BOOT_TIMEOUT    seconds the boot prompt is shown (settings menu
+#                        defaults matter: settings changed in the menu may not
+#                        survive a reboot when the firmware is loaded over TFTP)
+#   UEFI_SYSTEM_TABLE    every Pi: acpi | both | devicetree | upstream (upstream
+#                        keeps each model's default: Pi 3 both, Pi 4 and Pi 5
+#                        acpi). One setting for all families (design rule R4,
+#                        README.md; it replaced UEFI_RPI5_SYSTEM_TABLE)
+#   UEFI_RPI5_DT         Pi 5 B device tree: firmware | upstream (the upstream
+#                        Linux trees with the RP1's UART0, dts/; CM5 and Pi 500
+#                        always get Raspberry Pi's)
+#   RPI5_FAN, RPI5_FAN_START_TEMP, RPI5_FAN_MAX_TEMP, RPI5_FAN_OS_PERCENT
+#                        the Pi 5's fan: ramp | on | firmware, degrees C, percent
+#   UEFI_RAM_LIMIT_3GB   Pi 4 only: 1 limits RAM to 3 GB (upstream), 0 uses all
+#   UEFI_IPV6            1 = the IPv6 network stack and its two boot options
+#                        (upstream); 0 = IPv4 only, nothing waits for them
+#   UEFI_HDMI_MODE       <group>:<mode> (config.txt hdmi_group / hdmi_mode);
+#                        empty = the Pi chooses
+#   CONSOLE_MAIN         main console of the OS (design rule R2): EDK2's
+#                        ConsolePrefDxe removes stdout-path and the SPCR table
+#                        when a display is present and its preference is
+#                        "graphical". auto = graphical (upstream); serial = both
+#                        are always kept, serial main and the display second
+# shellcheck source=build-info/settings.sh
+. /settings.sh
+require_settings START_ELF_VERSION DTB_VERSION DTBO_VERSION UEFI_BUILD_TYPE UEFI_BOOT_TIMEOUT \
+  UEFI_SYSTEM_TABLE UEFI_RPI5_DT RPI5_FAN RPI5_FAN_START_TEMP RPI5_FAN_MAX_TEMP RPI5_FAN_OS_PERCENT \
+  UEFI_RAM_LIMIT_3GB UEFI_IPV6 UEFI_HDMI_MODE CONSOLE_MAIN
 
 # Source tree of the model being built; set by build_model.
 SRC=/build
