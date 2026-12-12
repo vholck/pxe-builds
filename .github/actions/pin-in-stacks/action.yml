@@ -69,9 +69,10 @@ runs:
             echo "$KEY is already $VALUE in $TARGET_REPO"
             exit 0
           fi
-          # [skip ci]: a pin starts no workflow in the stacks repository (its
-          # deployment polls git and needs none)
-          git commit --quiet -m "$COMMIT_MSG [skip ci]" -m "Built by $SOURCE"
+          # No [skip ci]: the pin is the commit that deploys, so the target
+          # repository's lint must run on it. The generated .env is part of
+          # this commit, so its merge workflow finds nothing to add.
+          git commit --quiet -m "$COMMIT_MSG" -m "Built by $SOURCE"
           git push --quiet origin HEAD:main && break
           # Other pins push to the same branch: start again from its new tip
           [ "$attempt" -ge 4 ] && { echo "::error::push to $TARGET_REPO still rejected after $attempt attempts"; exit 1; }
