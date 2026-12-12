@@ -20,6 +20,11 @@ RUN apt-get update -qq && apt-get install -y -qq \
   jq \
  && rm -rf /var/lib/apt/lists/*
 
+# require_settings (build-info/settings.sh, named build context "build-info"):
+# the steps below that take build settings as ARG stop, naming them, when one
+# is not given. The ARGs have no defaults: their values are in build.env.
+COPY --from=build-info settings.sh /settings.sh
+
 # ── clone U-Boot ──────────────────────────────────────────────────────────────
 RUN git clone --depth 1 --branch v2026.10 https://github.com/u-boot/u-boot.git /build/u-boot
 
@@ -31,7 +36,8 @@ RUN git clone --depth 1 --branch v2026.10 https://github.com/u-boot/u-boot.git /
 ARG RPI5_TFA_REPO=https://github.com/ARM-software/arm-trusted-firmware.git
 ARG RPI5_TFA_TAG
 ARG RPI5_TFA_COMMIT
-RUN git -c advice.detachedHead=false clone -q --depth 1 --branch "$RPI5_TFA_TAG" \
+RUN . /settings.sh && require_settings RPI5_TFA_TAG RPI5_TFA_COMMIT && \
+    git -c advice.detachedHead=false clone -q --depth 1 --branch "$RPI5_TFA_TAG" \
       "$RPI5_TFA_REPO" /build/arm-trusted-firmware && \
     got=$(git -C /build/arm-trusted-firmware rev-parse HEAD) && \
     if [ "$got" != "$RPI5_TFA_COMMIT" ]; then \
@@ -62,7 +68,8 @@ RUN : > /tfa-patches.applied && \
 ARG RPI_DT_TAG
 ARG RPI_DT_COMMIT
 COPY --from=dts fetch-rpi-dts.sh /fetch-rpi-dts.sh
-RUN sh /fetch-rpi-dts.sh "$RPI_DT_TAG" "$RPI_DT_COMMIT" /rpi-dts
+RUN . /settings.sh && require_settings RPI_DT_TAG RPI_DT_COMMIT && \
+    sh /fetch-rpi-dts.sh "$RPI_DT_TAG" "$RPI_DT_COMMIT" /rpi-dts
 
 # Source patches, applied by build.sh (see patches/README.md)
 COPY patches/ /patches/

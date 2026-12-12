@@ -131,7 +131,7 @@ The [ui](ui-build/) shows them on its Deployed page; on the host, `jq . build-in
 | `settings[]` in `build.json` | the build settings the image was built with | optional; a fixed list per image, never the whole environment |
 | `started` | when the container wrote `settings.json` (UTC) | |
 | `settings[]` in `settings.json` | the run-time settings in effect, after the image's own defaults and checks | a fixed list per image, never the whole environment; the list may be empty |
-| `value`, `default` | what the setting is, and the image's own default | both are strings and both are always present (an empty string is a value). A deployment usually passes every variable, so "not set" cannot be told from "set to the default"; the two side by side is what can be known |
+| `value`, `default` | what the setting is, and the image's own default | both are strings and both are always present (an empty string is a value). A deployment usually passes every variable, so "not set" cannot be told from "set to the default"; the two side by side is what can be known. A build setting in `build.json` has no default of the image's own ([build.env](build.env) is its only source), so its `default` is the value it was built with |
 | `effect` | one short sentence on what the value leads to | optional; for a value that does not say it by itself (a client list after a default was applied, an option that is ignored) |
 | `secret`, `set` | a setting whose value must not be shown: `"secret": true` and `"set": true` or `false` | a secret has no `value` and no `default`. Its value is written nowhere |
 
