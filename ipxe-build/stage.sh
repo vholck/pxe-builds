@@ -51,35 +51,21 @@ find . -type d | while read -r d; do own "$OUT/$d"; done
 # Remove files an earlier version of this image published and this one no longer
 # ships. Only names from the manifest the previous run left behind are touched,
 # so hand-placed files (ipxe/hosts/ scripts) and other images' files are safe.
-# Before the first manifest existed the files below were published to the TFTP
-# root; they moved to ipxe/ and build-info/ipxe/.
-# The root snponly-arm64-rpi.efi is deliberately not on the list: U-Boot builds
-# from before the move (per-device {serial}/ directories made by hand) have that
-# name compiled in. Delete it by hand once no such directory is left.
+# Without a manifest (the first start) nothing is removed.
 MANIFEST=$OUT/build-info/ipxe/published-files
-LEGACY="undionly.kpxe undionly.kpxe.0 snponly-x86_64.efi snponly-arm64.efi
-ipxe.pxe ipxe.lkrn ipxe-x86_64.efi snp-x86_64.efi ipxe-arm64.efi snp-arm64.efi
-ipxe-arm64-rpi.efi snp-arm64-rpi.efi ipxe.iso ipxe.usb
-boot.ipxe netbootxyz.ipxe hosts/README.txt version.extra
-debug/autoexec.ipxe.embedded debug/branding.h debug/console.h debug/crypto.h
-debug/general.h debug/ipxe-commit debug/product-name debug/build-inputs.sha256
-debug/ca-certificates.crt"
 find . -type f | sed 's|^\./||' | sort > /tmp/published-files
 if [ -f "$MANIFEST" ]; then
-  cat "$MANIFEST"
-else
-  # shellcheck disable=SC2086  # word splitting is intended: one name per line
-  printf '%s\n' $LEGACY
-fi | while read -r f; do
-  case "$f" in ''|/*|*..*) continue ;; esac
-  grep -qxF "$f" /tmp/published-files && continue
-  [ -f "$OUT/$f" ] || continue
-  rm -f "$OUT/$f"
-  echo "[stage] removed $f (no longer published)"
-  # drop directories this left empty
-  d=$(dirname "$f")
-  while [ "$d" != . ] && rmdir "$OUT/$d" 2>/dev/null; do d=$(dirname "$d"); done
-done
+  while read -r f; do
+    case "$f" in ''|/*|*..*) continue ;; esac
+    grep -qxF "$f" /tmp/published-files && continue
+    [ -f "$OUT/$f" ] || continue
+    rm -f "$OUT/$f"
+    echo "[stage] removed $f (no longer published)"
+    # drop directories this left empty
+    d=$(dirname "$f")
+    while [ "$d" != . ] && rmdir "$OUT/$d" 2>/dev/null; do d=$(dirname "$d"); done
+  done < "$MANIFEST"
+fi
 cp /tmp/published-files "$MANIFEST.stage-tmp"
 own "$MANIFEST.stage-tmp"
 mv -f "$MANIFEST.stage-tmp" "$MANIFEST"

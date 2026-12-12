@@ -35,8 +35,15 @@ runs:
         SSH_KEY: ${{ inputs.ssh-key }}
         TARGET_REPO: ${{ inputs.repository }}
         SOURCE: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
+        RUN_REF: ${{ github.ref }}
       run: |
         set -eu
+        # Only a run for main deploys; the calling step's condition should
+        # already say so, this catches a workflow that forgets it.
+        if [ "$RUN_REF" != refs/heads/main ]; then
+          echo "::error::refusing to pin $KEY from a run for $RUN_REF (only refs/heads/main pins)"
+          exit 1
+        fi
         if [ -z "$SSH_KEY" ]; then
           echo "::warning::STACKS_DEPLOY_KEY is not set: image built and pushed, but $KEY was not pinned in $TARGET_REPO"
           exit 0

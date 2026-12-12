@@ -25,7 +25,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: 'Git ref to build (branch, tag, or full commit SHA). Defaults to the branch selected above.'
+        description: 'Git ref to build (branch, tag, or full commit SHA). Defaults to the branch selected above. Only a run on main with this left empty tags latest and pins; any other run pushes the commit tag only.'
         required: false
         default: ''
 
@@ -212,7 +212,7 @@ jobs:
 
       # Pin (after a hardware test, by hand for now). When it is automated:
       # - name: Pin the root in the stacks repository
-      #   if: github.event_name != 'workflow_dispatch' || inputs.ref == ''
+      #   if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.ref == '')
       #   uses: ./.github/actions/pin-in-stacks
       #   with:
       #     key: ROOT_DEBIAN_ARM64_TAG   # ROOT_DEBIAN_AMD64_TAG for amd64
@@ -266,7 +266,7 @@ jobs:
       - name: Build and push the stage image
         env:
           SHA: ${{ steps.sha.outputs.sha }}
-          TAG_LATEST: ${{ github.event_name == 'push' || inputs.ref == '' }}
+          TAG_LATEST: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.ref == '') }}
           # built_by of the image's build.json
           BUILT_BY_REPOSITORY: ${{ github.server_url }}/${{ github.repository }}
           BUILT_BY_RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
