@@ -5,6 +5,8 @@
     { "id": "uboot-series-rpi5-almost-complete", "type": "patchwork-series", "server": "https://patchwork.ozlabs.org", "series": 525225, "row": "U-Boot rpi5 RP1 set" },
     { "id": "uboot-series-rpi5-macb", "type": "patchwork-series", "server": "https://patchwork.ozlabs.org", "series": 525226, "row": "U-Boot rpi5 RP1 set, rpi5/0015, rpi5/0018" },
     { "id": "uboot-series-rpi-nvme", "type": "patchwork-series", "server": "https://patchwork.ozlabs.org", "series": 534875, "row": "U-Boot rpi5 RP1 set (rpi5/0012)" },
+    { "id": "uboot-series-rpi5-almost-complete-v2", "type": "patchwork-series", "server": "https://patchwork.ozlabs.org", "series": 539803, "row": "U-Boot rpi5 RP1 set, test set rpi5-rp1-v2" },
+    { "id": "uboot-series-pci-null-ops", "type": "patchwork-series", "server": "https://patchwork.ozlabs.org", "series": 534876, "row": "U-Boot test set rpi5-rp1-v2 (rpi5-rp1-v2/0005)" },
 
     { "id": "uboot-search-rp1", "type": "patchwork-search", "server": "https://patchwork.ozlabs.org", "project": "uboot", "q": "rp1", "row": "U-Boot rpi5 RP1 set" },
     { "id": "uboot-search-rp1-pwm", "type": "patchwork-search", "server": "https://patchwork.ozlabs.org", "project": "uboot", "q": "rp1 pwm", "row": "U-Boot rpi5/0022 (Pi 5 fan)" },

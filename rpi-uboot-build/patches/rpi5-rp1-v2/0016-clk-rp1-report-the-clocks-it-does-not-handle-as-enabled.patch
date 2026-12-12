@@ -1,0 +1,42 @@
+Subject: [PATCH] clk: rp1: report the clocks it does not handle as enabled
+
+Ours, on top of Torsten Duwe's RP1 clock driver (rpi5-rp1-v2/0006,
+Patchwork series 539803 v2 1/4). His enable() handles only RP1_CLK_ETH_TSU
+and returns -ENODEV for every other clock.
+
+The device tree the Raspberry Pi firmware passes to U-Boot (Raspberry Pi's
+rp1.dtsi) gives the Ethernet controller four RP1 clocks: "pclk" and "hclk"
+are RP1_CLK_SYS, "tsu_clk" is RP1_CLK_ETH_TSU and "tx_clk" is RP1_CLK_ETH.
+The MACB driver (rpi5/0010) enables pclk, hclk and tsu_clk in
+macb_enable_clk() and fails its probe on any error other than -ENOSYS, and
+the rp1-gem configuration's clk_init enables tx_clk when the link comes up.
+With -ENODEV the Pi 5 has no Ethernet.
+
+Those clocks are running when U-Boot starts: the RP1 clock driver of
+rpi5/0007, whose enable() returned 0 for every clock but RP1_CLK_ETH_TSU,
+gives a working Ethernet with the same device tree. This patch restores
+that: enable() returns 0 for a clock it does not handle. RP1_CLK_ETH_TSU
+is handled as in his patch. Drop it when the posted driver handles these
+clocks or reports them as enabled (his Ethernet patches are not posted
+yet).
+---
+diff --git a/drivers/clk/clk-rp1.c b/drivers/clk/clk-rp1.c
+index 2f70e784..04acbf66 100644
+--- a/drivers/clk/clk-rp1.c
++++ b/drivers/clk/clk-rp1.c
+@@ -162,8 +162,14 @@ static int rp1_clock_on(struct clk *hw)
+ 	const struct rp1_clock_data *data = &rp1_data[hw->id];
+ 	struct rp1_clockman *clockman = dev_get_priv(hw->dev);
+ 
++	/*
++	 * The other RP1 clocks a device tree names, such as RP1_CLK_SYS (pclk
++	 * and hclk of the Ethernet controller) and RP1_CLK_ETH (its tx_clk),
++	 * are already running when U-Boot starts. Report them as enabled, so
++	 * that their consumers can probe.
++	 */
+ 	if (hw->id != RP1_CLK_ETH_TSU)
+-		return -ENODEV;
++		return 0;
+ 
+ 	spin_lock(&clockman->regs_lock);
+ 	clockman_write(clockman, data->ctrl_reg,

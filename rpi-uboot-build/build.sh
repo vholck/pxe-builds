@@ -77,6 +77,9 @@ build_model() {
   # Only the Pi 5 sets it (below): no upstream tree is handed over on the others.
   local UPSTREAM_DT=0
   local LOCAL_ORDER=""
+  # Directory below /patches with this model's own patches (the Pi 5 can pick
+  # another set below)
+  local MODEL_PATCHES="${MODEL}"
 
 # ── model config ──────────────────────────────────────────────────────────────
 case "${MODEL}" in
@@ -161,7 +164,15 @@ EOF
     # Ethernet with those. See UBOOT_RPI5_EFI_FDT below.
     UPSTREAM_DT=1
     # Pi 5 Ethernet and USB sit behind the RP1 chip, which upstream U-Boot has no
-    # driver for: patches/rpi5 adds them.
+    # driver for: patches/rpi5 adds them. UBOOT_RPI5_PATCH_SET (build.env)
+    # names the directory: rpi5 (default) or the test set rpi5-rp1-v2, which
+    # takes the RP1 clock, GPIO and MFD drivers from Torsten Duwe's posted
+    # series (patches/README.md).
+    MODEL_PATCHES="${UBOOT_RPI5_PATCH_SET:-rpi5}"
+    case "${MODEL_PATCHES}" in
+      rpi5|rpi5-rp1-v2) ;;
+      *) echo "[rpi-uboot-build] ERROR: UBOOT_RPI5_PATCH_SET must be rpi5 or rpi5-rp1-v2 (got '${MODEL_PATCHES}')" >&2; exit 1 ;;
+    esac
     # No wait before DHCP (see rpi4). Measured on a Pi 5: 16 s from U-Boot's
     # download to the iPXE download with a 5 s sleep, 10 to 10.6 s without, in
     # 8 boots out of 8, cold and warm.
@@ -213,7 +224,7 @@ uboot_fingerprint=$( {
       "RPI5_FAN_OS_PERCENT=${RPI5_FAN_OS_PERCENT:-40}"
   fi
   "${CROSS_COMPILE}gcc" --version | head -n 1
-  fingerprint_files "$0" /record.sh /patches/*.patch "/patches/${MODEL}"/*.patch
+  fingerprint_files "$0" /record.sh /patches/*.patch "/patches/${MODEL_PATCHES}"/*.patch
   # shellcheck disable=SC2046 # file names under dts/ have no spaces
   fingerprint_files $(find /dts -type f | LC_ALL=C sort)
 } | sha256sum | cut -d' ' -f1 )
@@ -250,10 +261,12 @@ else
   git_component "U-Boot" "${MODEL}" /build/u-boot built="$(record_now)"
   # ── source patches ──────────────────────────────────────────────────────────
   # /patches/*.patch for every model, then /patches/<model>/*.patch (see
-  # patches/README.md). Applied before the defconfig step because a patch may
-  # change the defconfig. A patch that no longer applies fails the build instead
-  # of being skipped silently. Recorded by their path below patches/.
-  for p in /patches/*.patch "/patches/${MODEL}"/*.patch; do
+  # patches/README.md; on the Pi 5 the directory UBOOT_RPI5_PATCH_SET names).
+  # Applied before the defconfig step because a patch may change the
+  # defconfig. A patch that no longer applies fails the build instead of being
+  # skipped silently. Recorded by their path below patches/, which also shows
+  # the Pi 5's patch set; the fingerprint below has their paths too.
+  for p in /patches/*.patch "/patches/${MODEL_PATCHES}"/*.patch; do
     [ -f "$p" ] || continue
     if ! git apply --check "$p"; then
       echo "[rpi-uboot-build] ERROR: $(basename "$p") does not apply to U-Boot; upstream changed" >&2
