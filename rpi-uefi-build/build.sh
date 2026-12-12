@@ -627,7 +627,7 @@ build_type=${UEFI_BUILD_TYPE}
 boot_timeout=${UEFI_BOOT_TIMEOUT}
 system_table=${table}
 device_tree=$( [ "$upstream_dt" = 1 ] && echo "upstream (devicetree-rebasing ${UPSTREAM_DTS} + RP1 UART0)" || echo firmware )
-hdmi_mode=${UEFI_HDMI_MODE:-auto}
+hdmi_mode=$( [ -n "$UEFI_HDMI_MODE" ] && echo "$UEFI_HDMI_MODE" || echo auto )
 ipv6=${UEFI_IPV6}
 start_elf_version=${RPI_FIRMWARE_REF}
 dtb_version=${RPI_FIRMWARE_REF}

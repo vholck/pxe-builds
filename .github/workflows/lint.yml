@@ -40,6 +40,10 @@ jobs:
         run: |
           python3 .github/scripts/check-patch-rows.py
 
+      - name: build.env is the only source of build settings
+        run: |
+          python3 .github/scripts/check-settings.py
+
       - name: Stage scripts delete only what their manifest lists
         run: |
           sh .github/scripts/test-stage-cleanup.sh
