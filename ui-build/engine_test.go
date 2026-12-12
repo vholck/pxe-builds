@@ -758,6 +758,88 @@ func TestNFSSightingBeforeFirmwareRequestIsOneBoot(t *testing.T) {
 	}
 }
 
+// Three machines that had one address (two virtual machines that reach the
+// network through the PC that runs them, and that PC), each with its last
+// boot days ago; then the nfs status lists the address with a request 29
+// hours after the newest of those boots. Seen on a deployment (replayed here
+// with documentation addresses): the sighting was added to the last boot of
+// all three. It belongs to none of them, and is listed under the address.
+// Within a boot's time it goes to the one machine last seen there.
+func TestNFSSightingOnSharedAddress(t *testing.T) {
+	const ip = "192.0.2.59"
+	const pc, vmBIOS, vmUEFI = "02:00:00:00:00:01", "02:00:00:00:00:02", "02:00:00:00:00:03"
+	status := func(lastSeen string) string {
+		return `{"updated": "` + lastSeen + `", "clean": [], "machine": [],
+ "clients": [{"ip": "` + ip + `", "nfsv3": true, "nfsv4": false, "last_seen": "` + lastSeen + `"}]}`
+	}
+	biosBoot := func(ts, xid, mac string) []string {
+		return []string{
+			ts + " dnsmasq-dhcp[1]: " + xid + "0 available DHCP subnet: 192.0.2.1/255.255.255.0",
+			ts + " dnsmasq-dhcp[1]: " + xid + "0 vendor class: PXEClient:Arch:00000:UNDI:002001",
+			ts + " dnsmasq-dhcp[1]: " + xid + "0 PXE(eth0) " + mac + " proxy",
+			ts + " dnsmasq-dhcp[1]: " + xid + "0 tags: pxearch0, eth0",
+			ts + " dnsmasq-dhcp[1]: " + xid + "1 vendor class: PXEClient:Arch:00000:UNDI:002001",
+			ts + " dnsmasq-dhcp[1]: " + xid + "1 PXE(eth0) " + ip + " " + mac + " ipxe/ipxe.kpxe",
+			ts + " dnsmasq-tftp[1]: sent @ipxe/ipxe.kpxe to " + ip,
+		}
+	}
+	var log []string
+	log = append(log, biosBoot("Dec  3 03:34:25", "1", pc)...)
+	log = append(log, "Dec  3 03:34:26 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to "+ip)
+	// the UEFI VM's DHCP goes to another server; it names itself in a path
+	log = append(log,
+		"Dec  6 01:20:26 dnsmasq-tftp[1]: sent @ipxe/fcos.ipxe to "+ip,
+		"Dec  6 01:20:30 dnsmasq-tftp[1]: file @coreos/ignition/02-00-00-00-00-03.ign not found for "+ip)
+	log = append(log, biosBoot("Dec  6 01:22:08", "2", vmBIOS)...)
+	log = append(log,
+		"Dec  6 01:31:39 dnsmasq-tftp[1]: sent @ipxe/fcos.ipxe to "+ip,
+		"Dec  6 01:31:48 dnsmasq-tftp[1]: file @coreos/ignition/02-00-00-00-00-03.ign not found for "+ip)
+
+	d := newDeployment(t)
+	d.write(t, "log/dnsmasq.log", fileLog(log...))
+	d.write(t, "nfs/status.json", status("2026-12-07T06:39:38Z"))
+	clock := mustTime("2026-12-07T06:40:00Z")
+	a := d.app(t, clock)
+	a.now = func() time.Time { return clock }
+	p := newPoller(a)
+	p.once(true)
+	sighted := func(mac string) bool {
+		_, b := lastBoot(t, a, mac)
+		for _, e := range b.Events {
+			if e.Src == "status" {
+				return true
+			}
+		}
+		return false
+	}
+	for _, mac := range []string{pc, vmBIOS, vmUEFI} {
+		if sighted(mac) {
+			_, b := lastBoot(t, a, mac)
+			t.Errorf("%s: a sighting 29 h after its last boot was added to it (boot %s to %s, got to %q)", mac,
+				b.Start.Format(time.RFC3339), b.End.Format(time.RFC3339), b.gotTo())
+		}
+	}
+	if u := a.eng.Unknown[ip]; u == nil || !strings.Contains(u.Root, "NFS client seen") || !u.RootSeen.Equal(mustTime("2026-12-07T06:39:38Z")) {
+		t.Errorf("the sighting is not listed under its address: %+v", u)
+	}
+
+	// The BIOS VM boots again; a sighting a few seconds later is its own,
+	// and only its own.
+	d.appendTo(t, "log/dnsmasq.log", fileLog(biosBoot("Dec  7 06:41:00", "3", vmBIOS)...))
+	d.write(t, "nfs/status.json", status("2026-12-07T06:41:20Z"))
+	clock = mustTime("2026-12-07T06:42:00Z")
+	p.once(true)
+	if !sighted(vmBIOS) {
+		_, b := lastBoot(t, a, vmBIOS)
+		t.Errorf("the BIOS VM's sighting is not in its boot: %+v", b.Events)
+	}
+	for _, mac := range []string{pc, vmUEFI} {
+		if sighted(mac) {
+			t.Errorf("%s: the BIOS VM's sighting was added to it too", mac)
+		}
+	}
+}
+
 func TestHistorySurvivesRestartAndCap(t *testing.T) {
 	d, a := fullDeployment(t)
 	a.save()

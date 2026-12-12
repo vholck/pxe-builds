@@ -142,13 +142,16 @@ type Binding struct {
 	Src  string    `json:"src"`
 }
 
-// Address: TFTP requests of an IP that could not be joined to a MAC.
+// Address: TFTP requests and NFS sightings of an IP that could not be joined
+// to a MAC.
 type Address struct {
 	IP       string    `json:"ip"`
 	First    time.Time `json:"first"`
 	Last     time.Time `json:"last"`
 	Requests int       `json:"requests"`
 	Paths    []string  `json:"recent_paths"`
+	Root     string    `json:"root,omitempty"`          // "NFS client seen (NFSv3)": the last such sighting
+	RootSeen time.Time `json:"root_last_seen,omitzero"` // its last request
 }
 
 type mbRecent struct {
@@ -771,8 +774,10 @@ func (e *Engine) addMatchbox(ev *MatchboxEvent) {
 	}
 }
 
-func (e *Engine) addUnknown(t *TFTPEvent) {
-	a := e.Unknown[t.IP]
+// address returns the entry of ip among the addresses without a MAC, made
+// (first seen at t) when there is none.
+func (e *Engine) address(ip string, t time.Time) *Address {
+	a := e.Unknown[ip]
 	if a == nil {
 		if len(e.Unknown) >= maxUnknown {
 			var oldest string
@@ -783,9 +788,14 @@ func (e *Engine) addUnknown(t *TFTPEvent) {
 			}
 			delete(e.Unknown, oldest)
 		}
-		a = &Address{IP: t.IP, First: t.T}
-		e.Unknown[t.IP] = a
+		a = &Address{IP: ip, First: t, Last: t}
+		e.Unknown[ip] = a
 	}
+	return a
+}
+
+func (e *Engine) addUnknown(t *TFTPEvent) {
+	a := e.address(t.IP, t.T)
 	a.Requests++
 	if t.T.After(a.Last) {
 		a.Last = t.T
@@ -833,23 +843,63 @@ func (e *Engine) Observe(nfs *NFSStatus, iscsi *ISCSIStatus, logUpTo time.Time) 
 	e.observeISCSI(iscsi)
 }
 
-// nfsSeen applies one NFS sighting to the last boot of each machine at ip.
+// nfsSeen applies one NFS sighting. The NFS server names an address, and an
+// address can be shared (virtual machines behind the host that runs them) or
+// change hands, so the sighting goes to one machine only: the one whose last
+// boot at that address was seen last. It joins that boot when it falls in the
+// boot's time, from its start to bootGap after its last event (the gap after
+// which a new boot starts); a request from before the boot started is an
+// earlier one, already applied or not the boot's. A sighting after that time
+// is not given to any machine and is listed under its address. A boot that
+// already shows the same sighting keeps it (a root in use for days).
 func (e *Engine) nfsSeen(ip string, s nfsSighting) {
-	for _, m := range e.Machines {
-		if len(m.Boots) == 0 {
+	var m *Machine
+	var b *Boot
+	for _, x := range e.Machines {
+		if len(x.Boots) == 0 {
 			continue
 		}
-		b := m.Boots[len(m.Boots)-1]
-		bip := b.IP
+		xb := x.Boots[len(x.Boots)-1]
+		bip := xb.IP
 		if bip == "" {
-			bip = m.IP
+			bip = x.IP
 		}
-		if bip != ip || s.T.Before(b.Start) || b.Root == s.Text {
+		if bip != ip {
 			continue
 		}
+		if b == nil || xb.End.After(b.End) || xb.End.Equal(b.End) && xb.Start.After(b.Start) ||
+			xb.End.Equal(b.End) && xb.Start.Equal(b.Start) && x.MAC > m.MAC {
+			m, b = x, xb
+		}
+	}
+	switch {
+	case b != nil && b.Root == s.Text:
+	case b != nil && s.T.Before(b.Start):
+	case b != nil && !s.T.After(b.End.Add(bootGap)):
 		b.Root = s.Text
 		b.add(Event{T: s.T, Stage: StRoot, Src: srcStatus, Text: s.Text + ", last request " + s.T.Format("15:04:05")})
 		e.dirtyH = true
+	default:
+		e.unknownRoot(ip, s)
+	}
+}
+
+// unknownRoot lists an NFS sighting that belongs to no machine under its
+// address. A client that keeps reading moves its last request on: the
+// history is written again when the text changes or a minute has passed.
+func (e *Engine) unknownRoot(ip string, s nfsSighting) {
+	a := e.address(ip, s.T)
+	if a.Root != s.Text || s.T.Sub(a.RootSeen) > time.Minute {
+		e.dirtyH = true
+	}
+	if a.Root != s.Text || s.T.After(a.RootSeen) {
+		a.Root, a.RootSeen = s.Text, s.T
+	}
+	if s.T.After(a.Last) {
+		a.Last = s.T
+	}
+	if s.T.Before(a.First) {
+		a.First = s.T
 	}
 }
 

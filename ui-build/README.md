@@ -130,7 +130,7 @@ Mount the five sources read-only: the program only ever opens them for reading (
 | File | What it holds |
 |---|---|
 | `machines.json` | One entry per MAC: name and note (given on the machine's page), Pi serial when seen, last platform and firmware, Pi model and where it came from, first and last seen, last address, last labels sent to Matchbox. |
-| `history.json` | The boots of each machine (the last 50), the IP-to-MAC bindings learnt, the Pi serials, the TFTP requests that could not be given to a MAC, and how far each log has been read. |
+| `history.json` | The boots of each machine (the last 50), the IP-to-MAC bindings learnt, the Pi serials, the TFTP requests and NFS clients that could not be given to a MAC, and how far each log has been read. |
 
 Each write goes to a temporary file in the same directory that is then renamed. Deleting the directory loses the names, notes and history and nothing else; the logs that are still there are then read again from the start.
 
@@ -234,9 +234,11 @@ How far a boot has gone counts here by the logs only, not by the status files (s
 | host script or Matchbox | `ipxe/hosts/<mac>.ipxe` sent, or `ipxe/matchbox.ipxe` sent and the Matchbox request (with or without a profile) |
 | chained script | the default chain target (the boot file dnsmasq names to iPXE) or another `ipxe/*.ipxe` script sent; `ipxe/menu.ipxe` sent is shown as "boot menu asked for"; a default that followed it as "default, picked in the boot menu or the ui gave no menu" (the log does not hold the ui's answer) |
 | kernel, initrd or OS files fetched | other files over TFTP (kernels, initrds, `rpi/upstream/` device trees, Ignition configs), Matchbox `/assets/...` and `/ignition` requests |
-| root in use | the nfs status file lists the machine's address as a client since the boot started, or the iscsi status file lists it connected to a disk |
+| root in use | the nfs status file lists the machine's address as a client with a request in the boot's time (see below), or the iscsi status file lists it connected to a disk |
 
 The status files are read as they are at each poll, the logs only up to a few seconds before it (until every DHCP request in them is complete). An NFS client's last request is therefore applied only once the logs have been read up to its second, and it is shown after the log lines of that second. The status files report addresses, not what made the request (an NFS read during the firmware stages can be iPXE's own `nfs://` download), so a sighting is never a reason to start a new boot.
+
+An address can be shared (virtual machines that reach the network through the host that runs them) or change hands, so an NFS client's request is given to one machine at most: the one whose last boot at that address was seen last, and only when the request falls in that boot's time, from its start to 15 minutes after its last event (the gap after which a new boot starts). A request from before the boot started is an earlier one and is left out. Any other request is given to no machine and is listed under its address ("Addresses without a known MAC", with its last request). A boot that already shows the NFS client keeps it while the client goes on reading.
 
 A Matchbox `/assets/...` request has no MAC or address in Matchbox's log; it is given to the one machine Matchbox answered with a profile in the 5 minutes before, and to none when there were several. Downloads over HTTP from elsewhere (netboot.xyz, a distribution's mirror) are not seen.
 
