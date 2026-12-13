@@ -1009,8 +1009,9 @@ const srcStatus = "status"
 // only once the log has caught up with it: otherwise it lands before the log
 // lines of the same seconds (U-Boot's DHCP request before iPXE's own nfs://
 // read), or is joined by the address before the log shows the boot that now
-// has it. The first time seen for a client or connection waits; one that
-// goes on is seen again later.
+// has it. It also waits while a TFTP request from its address, of its second
+// or before, waits to be joined (joinWaits). The first time seen for a client
+// or connection waits; one that goes on is seen again later.
 func (e *Engine) Observe(nfs *NFSStatus, iscsi *ISCSIStatus, logUpTo time.Time) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -1047,7 +1048,7 @@ func (e *Engine) Observe(nfs *NFSStatus, iscsi *ISCSIStatus, logUpTo time.Time) 
 	}
 	var ready []string
 	for k, s := range e.statusWait {
-		if logUpTo.IsZero() || s.T.Before(logUpTo) {
+		if (logUpTo.IsZero() || s.T.Before(logUpTo)) && !e.joinWaits(s.IP, s.T) {
 			ready = append(ready, k)
 		}
 	}
@@ -1059,6 +1060,20 @@ func (e *Engine) Observe(nfs *NFSStatus, iscsi *ISCSIStatus, logUpTo time.Time) 
 		e.seen(e.statusWait[k])
 		delete(e.statusWait, k)
 	}
+}
+
+// joinWaits: a TFTP request from ip, at t or before, has been handed over but
+// waits to be joined (Ingest retries it for pendingMax of log time, until a
+// later line names its machine). A sighting from that address waits for it:
+// the request can start or extend the boot the sighting belongs to, and the
+// log's lines of a second come before a status file's sighting of it.
+func (e *Engine) joinWaits(ip string, t time.Time) bool {
+	for _, it := range e.pending {
+		if it.tftp != nil && it.tftp.IP == ip && !it.T.After(t) {
+			return true
+		}
+	}
+	return false
 }
 
 // macHyp: a MAC written lower- or upper-case with hyphens, as iPXE's

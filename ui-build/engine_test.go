@@ -1345,3 +1345,48 @@ func TestRestartSeenOnlyAsIPXEDownload(t *testing.T) {
 		}
 	})
 }
+
+// A TFTP request that cannot be joined yet waits (up to 2 minutes of log
+// time) for a later line that names its machine; a status file's sighting
+// waits only until the log has been handed over past its second. A machine
+// whose DHCP this server does not see and whose address it does not know yet
+// (a stock iPXE that runs a script fetching its kernel over nfs://, its MAC
+// named only by the Ignition request seconds later): its script request and
+// the NFS read fall in one second. The sighting was applied while the request
+// still waited, found no machine at the address and was listed under it; the
+// boot got it only when the status file still showed it at the next poll.
+// The sighting belongs to the boot, after the log lines of its second, and
+// is not listed under the address.
+func TestSightingWaitsForJoinOfItsSecond(t *testing.T) {
+	const mac, ip = "02:00:00:00:00:31", "192.0.2.131"
+	d := newDeployment(t)
+	d.write(t, "log/dnsmasq.log", fileLog(
+		"Dec  4 01:20:26 dnsmasq-tftp[1]: sent @ipxe/fcos.ipxe to "+ip,
+		"Dec  4 01:20:30 dnsmasq-tftp[1]: file @coreos/ignition/02-00-00-00-00-31.ign not found for "+ip,
+	))
+	d.write(t, "nfs/status.json", `{"updated": "2026-12-04T01:20:32Z", "clean": [], "machine": [],
+ "clients": [{"ip": "`+ip+`", "nfsv3": true, "nfsv4": false, "last_seen": "2026-12-04T01:20:26Z"}]}`)
+	clock := mustTime("2026-12-04T01:20:33Z")
+	a := d.app(t, clock)
+	a.now = func() time.Time { return clock }
+	p := newPoller(a)
+	// the log handed over up to 01:20:28: the script request waits to be
+	// joined, the Ignition request is not handed over yet
+	p.once(false)
+	if len(a.eng.pending) != 1 {
+		t.Fatalf("the replay does not hold the script request back (%d waiting); it tests nothing", len(a.eng.pending))
+	}
+	clock = mustTime("2026-12-04T01:20:40Z")
+	p.once(false)
+	m, b := lastBoot(t, a, mac)
+	var got []string
+	for _, e := range b.Events {
+		got = append(got, e.T.Format("15:04:05")+" "+e.Src+" "+e.Text)
+	}
+	if len(m.Boots) != 1 || len(got) != 3 || !strings.HasPrefix(got[1], "01:20:26 status NFS client seen") {
+		t.Errorf("%d boots; last boot's events:\n%s", len(m.Boots), strings.Join(got, "\n"))
+	}
+	if u := a.eng.Unknown[ip]; u != nil {
+		t.Errorf("the boot's sighting was listed under its address: %+v", u)
+	}
+}
