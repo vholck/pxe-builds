@@ -1,12 +1,21 @@
 name: Lint
 
-# Static checks only; nothing is built or deployed.
+# Static checks only; nothing is built or deployed. Every build workflow
+# calls this workflow first and builds only when it passes, so a commit that
+# fails the lint is not built, pushed or pinned.
 
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref the calling build checks out; empty = the commit of the run
+        type: string
+        required: false
+        default: ''
 
 jobs:
   lint:
@@ -16,6 +25,10 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6
+        with:
+          # a build workflow passes the ref it builds (its ref input), so the
+          # lint checks the same commit
+          ref: ${{ inputs.ref }}
 
       - name: Shell scripts (shellcheck)
         run: |

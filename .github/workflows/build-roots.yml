@@ -49,7 +49,17 @@ defaults:
     shell: bash
 
 jobs:
+  # the whole lint first: nothing is built, pushed or pinned from a commit
+  # that fails it
+  lint:
+    uses: ./.github/workflows/lint.yml
+    permissions:
+      contents: read
+    with:
+      ref: ${{ inputs.ref || '' }}
+
   changes:
+    needs: lint
     runs-on: ubuntu-latest
     permissions:
       contents: read
