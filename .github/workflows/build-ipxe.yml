@@ -11,6 +11,7 @@ on:
       - ipxe-build/**
       - build.env
       - build-info/record.sh
+      - build-info/settings.sh
       - .github/workflows/build-ipxe.yml
       # documentation only: no rebuild, no pin, no redeploy
       - '!**.md'
@@ -66,13 +67,17 @@ jobs:
           set -a
           . ./build.env
           set +a
+          . build-info/settings.sh
           # Fingerprint: every file in the build context except documentation,
-          # record.sh (named build context), this workflow (it passes the
-          # build arguments), plus the build settings
+          # record.sh and settings.sh (named build context), this workflow (it
+          # passes the build arguments), plus the build settings: every
+          # build.env setting the Dockerfile declares as ARG, the same list
+          # the build step passes
           hash=$( {
-            git ls-files -s ipxe-build build-info/record.sh .github/workflows/build-ipxe.yml | grep -v '\.md$'
-            printf '%s\n' "$IPXE_REF" "$IPXE_PRODUCT_NAME" "$IPXE_KEYBOARD_MAP" "$IPXE_ON_FAILURE" \
-              "${IPXE_IPV6:-0}" "${IPXE_SERIAL_CONSOLE:-bios}" "${IPXE_TRUST_NETBOOTXYZ:-1}" "${IPXE_TLS_MAX:-1.3}" "$IPXE_DEBUG" "$IPXE_BUILD_TAG" "$BUILD_EXTRA_IPXE_ARTIFACTS" "$BUILD_OPTIONAL_IPXE_MEDIA"
+            git ls-files -s ipxe-build build-info/record.sh build-info/settings.sh .github/workflows/build-ipxe.yml | grep -v '\.md$'
+            for name in $(settings_args ipxe-build/Dockerfile); do
+              printf '%s=%s\n' "$name" "$(printenv "$name")"
+            done
           } | sha256sum | cut -c1-20 )
           echo "tag=inputs-${hash}" >> "$GITHUB_OUTPUT"
           # A manual run always builds
@@ -89,23 +94,16 @@ jobs:
           SHA: ${{ steps.sha.outputs.sha }}
         run: |
           set -eu
-          # Settings are read from build.env, never from workflow inputs.
+          # Settings are read from build.env, never from workflow inputs:
+          # every build.env setting the Dockerfile declares as ARG, passed by
+          # name (docker takes the value from the environment)
           set -a
           . ./build.env
           set +a
-          docker build \
-            --build-arg "IPXE_REF=${IPXE_REF}" \
-            --build-arg "IPXE_PRODUCT_NAME=${IPXE_PRODUCT_NAME}" \
-            --build-arg "IPXE_KEYBOARD_MAP=${IPXE_KEYBOARD_MAP}" \
-            --build-arg "IPXE_ON_FAILURE=${IPXE_ON_FAILURE}" \
-            --build-arg "IPXE_IPV6=${IPXE_IPV6:-0}" \
-            --build-arg "IPXE_SERIAL_CONSOLE=${IPXE_SERIAL_CONSOLE:-bios}" \
-            --build-arg "IPXE_TRUST_NETBOOTXYZ=${IPXE_TRUST_NETBOOTXYZ:-1}" \
-            --build-arg "IPXE_TLS_MAX=${IPXE_TLS_MAX:-1.3}" \
-            --build-arg "IPXE_DEBUG=${IPXE_DEBUG}" \
-            --build-arg "IPXE_BUILD_TAG=${IPXE_BUILD_TAG}" \
-            --build-arg "BUILD_EXTRA_IPXE_ARTIFACTS=${BUILD_EXTRA_IPXE_ARTIFACTS}" \
-            --build-arg "BUILD_OPTIONAL_IPXE_MEDIA=${BUILD_OPTIONAL_IPXE_MEDIA}" \
+          . build-info/settings.sh
+          settings=()
+          for name in $(settings_args ipxe-build/Dockerfile); do settings+=(--build-arg "$name"); done
+          docker build "${settings[@]}" \
             --build-arg "BUILT_BY_REPOSITORY=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
             --build-arg "BUILT_BY_COMMIT=${SHA}" \
             --build-arg "BUILT_BY_RUN=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \

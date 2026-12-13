@@ -19,7 +19,10 @@
 #   UBOOT_DEBUG_ARTIFACTS=1  copy the U-Boot ELF, map and .config to out/debug/
 #   PUID, PGID               owner of the output files (default 1000)
 # Build settings (firmware commit, device trees, console, ...) come from
-# ../build.env, the file CI builds with.
+# ../build.env, the file CI builds with, and only from there: they are listed
+# below by name, without a value, so compose takes them from --env-file
+# ../build.env (a variable of the same name in the shell wins, for a test
+# build). Without --env-file the build stops and names what is missing.
 #
 # Usage:
 #   MODEL=rpi3 SERIAL=12345678 docker compose --env-file ../build.env run --rm rpi-uboot-build
@@ -32,13 +35,15 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      # device tree sources (../build.env); the build fails without them
+      # the build.env settings the Dockerfile takes as ARG (U-Boot, device
+      # tree sources, Trusted Firmware-A)
       args:
-        RPI_DT_TAG: ${RPI_DT_TAG}
-        RPI_DT_COMMIT: ${RPI_DT_COMMIT}
-        # Trusted Firmware-A for the Pi 5 (../build.env); the build fails without them
-        RPI5_TFA_TAG: ${RPI5_TFA_TAG}
-        RPI5_TFA_COMMIT: ${RPI5_TFA_COMMIT}
+        - UBOOT_TAG
+        - UBOOT_COMMIT
+        - RPI_DT_TAG
+        - RPI_DT_COMMIT
+        - RPI5_TFA_TAG
+        - RPI5_TFA_COMMIT
       # shared device tree sources (Dockerfile: COPY --from=dts)
       additional_contexts:
         dts: ../dts
@@ -52,27 +57,28 @@ services:
         source: *out_dir
         target: /out
     environment:
-      DEBIAN_FRONTEND: noninteractive
-      ARCH: arm
-      CROSS_COMPILE: aarch64-linux-gnu-
-      MODEL: ${MODEL:-rpi3 rpi4 rpi5}
-      FIRMWARE_VERSION: ${FIRMWARE_VERSION:-}
-      UBOOT_PRE_DHCP_SLEEP: ${UBOOT_PRE_DHCP_SLEEP:-}
-      UBOOT_LOCAL_BOOT_ORDER: ${UBOOT_LOCAL_BOOT_ORDER:-}
-      UBOOT_RPI5_EFI_FDT: ${UBOOT_RPI5_EFI_FDT:-firmware}
-      UBOOT_RPI4_ARMSTUB: ${UBOOT_RPI4_ARMSTUB:-tfa}
-      UBOOT_RPI5_ARMSTUB: ${UBOOT_RPI5_ARMSTUB:-tfa}
-      CONSOLE_MAIN: ${CONSOLE_MAIN:-}
-      RPI5_FAN: ${RPI5_FAN:-ramp}
-      RPI5_FAN_START_TEMP: ${RPI5_FAN_START_TEMP:-50}
-      RPI5_FAN_MAX_TEMP: ${RPI5_FAN_MAX_TEMP:-75}
-      RPI5_FAN_OS_PERCENT: ${RPI5_FAN_OS_PERCENT:-40}
-      UBOOT_VERSION_SUFFIX: ${UBOOT_VERSION_SUFFIX:-}
-      RPI_FIRMWARE_URL: https://github.com/raspberrypi/firmware
-      PUID: ${PUID:-1000}
-      PGID: ${PGID:-1000}
-      SERIAL: ${SERIAL:-}
-      FORCE_UBOOT_REBUILD: ${FORCE_UBOOT_REBUILD:-0}
-      UBOOT_DEBUG_ARTIFACTS: ${UBOOT_DEBUG_ARTIFACTS:-0}
-      EFI_ARM64_RPI_FILE: ${EFI_ARM64_RPI_FILE:-ipxe/snponly-arm64-rpi.efi}
+      - DEBIAN_FRONTEND=noninteractive
+      - ARCH=arm
+      - CROSS_COMPILE=aarch64-linux-gnu-
+      - MODEL=${MODEL:-rpi3 rpi4 rpi5}
+      - UBOOT_VERSION_SUFFIX=${UBOOT_VERSION_SUFFIX:-}
+      - RPI_FIRMWARE_URL=https://github.com/raspberrypi/firmware
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - SERIAL=${SERIAL:-}
+      - FORCE_UBOOT_REBUILD=${FORCE_UBOOT_REBUILD:-0}
+      - UBOOT_DEBUG_ARTIFACTS=${UBOOT_DEBUG_ARTIFACTS:-0}
+      # build settings: the require_settings list of build.sh
+      - RPI_FIRMWARE_REF
+      - EFI_ARM64_RPI_FILE
+      - CONSOLE_MAIN
+      - UBOOT_RPI4_ARMSTUB
+      - UBOOT_RPI5_ARMSTUB
+      - UBOOT_PRE_DHCP_SLEEP
+      - UBOOT_LOCAL_BOOT_ORDER
+      - UBOOT_RPI5_EFI_FDT
+      - RPI5_FAN
+      - RPI5_FAN_START_TEMP
+      - RPI5_FAN_MAX_TEMP
+      - RPI5_FAN_OS_PERCENT
     entrypoint: ["/bin/bash", "/build.sh"]

@@ -1,13 +1,23 @@
 #!/bin/bash
 set -eux
 
-# Defaults, so the image also runs without the compose file (e.g. in CI).
+# Defaults of the build environment, so the image also runs without the
+# compose file (e.g. in CI). Not build settings: those have no default here.
 : "${ARCH:=arm}"
 : "${CROSS_COMPILE:=aarch64-linux-gnu-}"
 : "${RPI_FIRMWARE_URL:=https://github.com/raspberrypi/firmware}"
-# Pinned raspberrypi/firmware commit the boot files come from
-: "${FIRMWARE_VERSION:=56306e81b6701ad72f2fb2a1ff1b543c1d4de332}"
-: "${EFI_ARM64_RPI_FILE:=ipxe/snponly-arm64-rpi.efi}"
+
+# Build settings, with the values of build.env (docker run -e in CI, the
+# environment of docker-compose.yml locally); the build stops when one is not
+# given. RPI_FIRMWARE_REF: the raspberrypi/firmware commit the boot files come
+# from (the same as under UEFI). EFI_ARM64_RPI_FILE: the iPXE file U-Boot loads, relative to the TFTP
+# root. The others are described where they are used below.
+# shellcheck source=build-info/settings.sh
+. /settings.sh
+require_settings RPI_FIRMWARE_REF EFI_ARM64_RPI_FILE CONSOLE_MAIN UBOOT_RPI4_ARMSTUB UBOOT_RPI5_ARMSTUB \
+  UBOOT_PRE_DHCP_SLEEP UBOOT_LOCAL_BOOT_ORDER UBOOT_RPI5_EFI_FDT \
+  RPI5_FAN RPI5_FAN_START_TEMP RPI5_FAN_MAX_TEMP RPI5_FAN_OS_PERCENT
+
 # Main console of the operating system (build.env; the same setting as under
 # UEFI). Becomes the environment variable console_main, read by patches/0007
 # when U-Boot hands a device tree to an EFI program:
@@ -16,7 +26,6 @@ set -eux
 #   serial  stdout-path is always kept: serial is main, the display second
 # For one boot it can also be changed at the U-Boot prompt
 # (setenv console_main serial; boot).
-: "${CONSOLE_MAIN:=auto}"
 case "${CONSOLE_MAIN}" in
   auto|serial) ;;
   *) echo "[rpi-uboot-build] ERROR: CONSOLE_MAIN must be auto or serial (got '${CONSOLE_MAIN}')" >&2; exit 1 ;;
@@ -32,8 +41,6 @@ esac
 #             (README.md, "Trusted Firmware-A on the Pi 4 and Pi 5").
 #   firmware  no armstub= line: the firmware's built-in stub (upstream
 #             behaviour)
-: "${UBOOT_RPI4_ARMSTUB:=tfa}"
-: "${UBOOT_RPI5_ARMSTUB:=tfa}"
 check_armstub() {
   case "$2" in
     tfa|firmware) ;;
@@ -202,15 +209,15 @@ fingerprint_files() {
 uboot_fingerprint=$( {
   printf '%s\n' "MODEL=${MODEL}" "ARCH=${ARCH}" "CROSS_COMPILE=${CROSS_COMPILE}" \
     "U-Boot=$(git -C /build/u-boot rev-parse HEAD)" "rpi-dts=$(git -C /rpi-dts rev-parse HEAD)" \
-    "RPI_FIRMWARE_URL=${RPI_FIRMWARE_URL}" "FIRMWARE_VERSION=${FIRMWARE_VERSION}" \
+    "RPI_FIRMWARE_URL=${RPI_FIRMWARE_URL}" "RPI_FIRMWARE_REF=${RPI_FIRMWARE_REF}" \
     "CONSOLE_MAIN=${CONSOLE_MAIN}" "EFI_ARM64_RPI_FILE=${EFI_ARM64_RPI_FILE}" \
-    "UBOOT_PRE_DHCP_SLEEP=${UBOOT_PRE_DHCP_SLEEP:-}" "UBOOT_LOCAL_BOOT_ORDER=${UBOOT_LOCAL_BOOT_ORDER:-}" \
+    "UBOOT_PRE_DHCP_SLEEP=${UBOOT_PRE_DHCP_SLEEP}" "UBOOT_LOCAL_BOOT_ORDER=${UBOOT_LOCAL_BOOT_ORDER}" \
     "UBOOT_VERSION_SUFFIX=${UBOOT_VERSION_SUFFIX:--pxe}" "UBOOT_DEBUG_ARTIFACTS=${UBOOT_DEBUG_ARTIFACTS:-0}"
   # settings only the Pi 5's build reads
   if [ "${MODEL}" = rpi5 ]; then
-    printf '%s\n' "UBOOT_RPI5_EFI_FDT=${UBOOT_RPI5_EFI_FDT:-firmware}" "RPI5_FAN=${RPI5_FAN:-ramp}" \
-      "RPI5_FAN_START_TEMP=${RPI5_FAN_START_TEMP:-50}" "RPI5_FAN_MAX_TEMP=${RPI5_FAN_MAX_TEMP:-75}" \
-      "RPI5_FAN_OS_PERCENT=${RPI5_FAN_OS_PERCENT:-40}"
+    printf '%s\n' "UBOOT_RPI5_EFI_FDT=${UBOOT_RPI5_EFI_FDT}" "RPI5_FAN=${RPI5_FAN}" \
+      "RPI5_FAN_START_TEMP=${RPI5_FAN_START_TEMP}" "RPI5_FAN_MAX_TEMP=${RPI5_FAN_MAX_TEMP}" \
+      "RPI5_FAN_OS_PERCENT=${RPI5_FAN_OS_PERCENT}"
   fi
   "${CROSS_COMPILE}gcc" --version | head -n 1
   fingerprint_files "$0" /record.sh /patches/*.patch "/patches/${MODEL}"/*.patch
@@ -225,7 +232,7 @@ if [ "${FORCE_UBOOT_REBUILD:-0}" = "1" ]; then
 elif [ -d "$GENERIC" ] && [ "$(cat "$GENERIC/uboot-fingerprint" 2>/dev/null)" != "${uboot_fingerprint}" ]; then
   echo "[rpi-uboot-build] ${MODEL}: the cached build is not from these inputs (script, patches, settings, sources); removing it."
   rm -rf "$GENERIC"
-  # bootcode.bin comes from FIRMWARE_VERSION, which is part of the fingerprint
+  # bootcode.bin comes from RPI_FIRMWARE_REF, which is part of the fingerprint
   if [ "$NEEDS_BOOTCODE" = "1" ]; then rm -f /out/bootcode.bin; fi
 fi
 
@@ -309,7 +316,7 @@ else
   kconfig --enable CMD_NVEDIT_EFI
   # The Pi 5's fan (RPI5_FAN, patches/rpi5/0022): the Raspberry Pi bootloader
   # stops it before U-Boot starts.
-  #   ramp (default)  speed by the SoC temperature while U-Boot or an EFI
+  #   ramp            speed by the SoC temperature while U-Boot or an EFI
   #                   program runs: off below RPI5_FAN_START_TEMP, full speed
   #                   at RPI5_FAN_MAX_TEMP; RPI5_FAN_OS_PERCENT when an OS
   #                   is started
@@ -317,12 +324,12 @@ else
   #   firmware        the pin is left as the bootloader set it: no fan until
   #                   an OS with a fan driver runs
   if [ "${MODEL}" = rpi5 ]; then
-    fan_start="${RPI5_FAN_START_TEMP:-50}"
-    fan_max="${RPI5_FAN_MAX_TEMP:-75}"
+    fan_start="${RPI5_FAN_START_TEMP}"
+    fan_max="${RPI5_FAN_MAX_TEMP}"
     case "${fan_start}${fan_max}" in
       *[!0-9]*|"") echo "[rpi-uboot-build] ERROR: RPI5_FAN_START_TEMP and RPI5_FAN_MAX_TEMP must be whole degrees C (got '${fan_start}' and '${fan_max}')" >&2; exit 1 ;;
     esac
-    fan_os="${RPI5_FAN_OS_PERCENT:-40}"
+    fan_os="${RPI5_FAN_OS_PERCENT}"
     case "${fan_os}" in
       *[!0-9]*|"") echo "[rpi-uboot-build] ERROR: RPI5_FAN_OS_PERCENT must be a whole number from 0 to 100 (got '${fan_os}')" >&2; exit 1 ;;
     esac
@@ -332,7 +339,7 @@ else
     if [ "${fan_max}" -lt "${fan_start}" ]; then
       echo "[rpi-uboot-build] ERROR: RPI5_FAN_MAX_TEMP (${fan_max}) is below RPI5_FAN_START_TEMP (${fan_start})" >&2; exit 1
     fi
-    case "${RPI5_FAN:-ramp}" in
+    case "${RPI5_FAN}" in
       ramp)
         kconfig --enable RPI5_FAN
         kconfig --enable RPI5_FAN_RAMP
@@ -382,8 +389,9 @@ else
   #                        wait gives the prompt.
   # The file name and the per-model parts vary, so this is generated here rather
   # than kept as a patch file.
-  PRE_DHCP_SLEEP="${UBOOT_PRE_DHCP_SLEEP:-$PRE_DHCP_SLEEP}"
-  if [ -z "${UBOOT_LOCAL_BOOT_ORDER:-}" ]; then
+  # An empty UBOOT_PRE_DHCP_SLEEP keeps the model's own wait (set above).
+  if [ -n "${UBOOT_PRE_DHCP_SLEEP}" ]; then PRE_DHCP_SLEEP="${UBOOT_PRE_DHCP_SLEEP}"; fi
+  if [ -z "${UBOOT_LOCAL_BOOT_ORDER}" ]; then
     # upstream's boot_targets without the network targets
     LOCAL_TARGETS='setenv boot_targets; for target in ${all_targets}; do if test ${target} != pxe && test ${target} != dhcp; then setenv boot_targets ${boot_targets} ${target}; fi; done'
   else
@@ -407,7 +415,7 @@ else
   FDTFILE_VAR_GUID=eedf58fc-1b9b-4ab0-8b6b-954d79d6b052
   # Device tree handed to iPXE and from there to the kernel it starts
   # (UBOOT_RPI5_EFI_FDT, Pi 5 only):
-  #   firmware (default)  the firmware's tree, U-Boot's own (${fdt_addr}), as on
+  #   firmware            the firmware's tree, U-Boot's own (${fdt_addr}), as on
   #                       every Pi (design rule R3, README.md): an OS that needs the upstream tree
   #                       loads it itself (`fdt` by the FdtFile variable)
   #   upstream            rpi/upstream/${fdtfile} from the TFTP server, an
@@ -417,7 +425,7 @@ else
   EFI_FDT_STEP=""
   EFI_FDT_ADDR='${fdt_addr}'
   EFI_FDT_ENV=""
-  case "${UBOOT_RPI5_EFI_FDT:-firmware}" in
+  case "${UBOOT_RPI5_EFI_FDT}" in
     upstream)
       if [ "${UPSTREAM_DT}" = 1 ]; then
         EFI_FDT_STEP='run efifdt && '
@@ -437,13 +445,13 @@ else
   record_option CONSOLE_MAIN "${CONSOLE_MAIN}"
   record_option EFI_ARM64_RPI_FILE "${EFI_ARM64_RPI_FILE}"
   record_option UBOOT_PRE_DHCP_SLEEP "${PRE_DHCP_SLEEP}"
-  if [ -n "${UBOOT_LOCAL_BOOT_ORDER:-}" ]; then
+  if [ -n "${UBOOT_LOCAL_BOOT_ORDER}" ]; then
     record_option UBOOT_LOCAL_BOOT_ORDER "${LOCAL_ORDER}"
   fi
   if [ "${MODEL}" = rpi5 ]; then
-    record_option UBOOT_RPI5_EFI_FDT "${UBOOT_RPI5_EFI_FDT:-firmware}"
-    record_option RPI5_FAN "${RPI5_FAN:-ramp}"
-    if [ "${RPI5_FAN:-ramp}" = ramp ]; then
+    record_option UBOOT_RPI5_EFI_FDT "${UBOOT_RPI5_EFI_FDT}"
+    record_option RPI5_FAN "${RPI5_FAN}"
+    if [ "${RPI5_FAN}" = ramp ]; then
       record_option RPI5_FAN_START_TEMP "${fan_start}"
       record_option RPI5_FAN_MAX_TEMP "${fan_max}"
       record_option RPI5_FAN_OS_PERCENT "${fan_os}"
@@ -502,41 +510,41 @@ else
 
   if [ "$NEEDS_BOOTCODE" = "1" ]; then
     fetch_if_missing \
-      "${RPI_FIRMWARE_URL}/raw/${FIRMWARE_VERSION}/boot/bootcode.bin" \
+      "${RPI_FIRMWARE_URL}/raw/${RPI_FIRMWARE_REF}/boot/bootcode.bin" \
       /out/bootcode.bin
   fi
 
   for blob in $FIRMWARE_BLOBS; do
     fetch_if_missing \
-      "${RPI_FIRMWARE_URL}/raw/${FIRMWARE_VERSION}/boot/${blob}" \
+      "${RPI_FIRMWARE_URL}/raw/${RPI_FIRMWARE_REF}/boot/${blob}" \
       "$GENERIC/${blob}"
   done
 
   for dtb in $DTB_FILES; do
     fetch_if_missing \
-      "${RPI_FIRMWARE_URL}/raw/${FIRMWARE_VERSION}/boot/${dtb}" \
+      "${RPI_FIRMWARE_URL}/raw/${RPI_FIRMWARE_REF}/boot/${dtb}" \
       "$GENERIC/${dtb}"
   done
 
   for dtbo in $DTBO_FILES; do
     fetch_if_missing \
-      "${RPI_FIRMWARE_URL}/raw/${FIRMWARE_VERSION}/boot/overlays/${dtbo}" \
+      "${RPI_FIRMWARE_URL}/raw/${RPI_FIRMWARE_REF}/boot/overlays/${dtbo}" \
       "$GENERIC/overlays/${dtbo}"
   done
 
   # ── write model tag ────────────────────────────────────────────────────────────
-  FIRMWARE_SHA=$(curl -fsSL "https://api.github.com/repos/raspberrypi/firmware/commits/${FIRMWARE_VERSION}" \
+  FIRMWARE_SHA=$(curl -fsSL "https://api.github.com/repos/raspberrypi/firmware/commits/${RPI_FIRMWARE_REF}" \
     | python3 -c "import sys,json; print(json.load(sys.stdin)['sha'])") || FIRMWARE_SHA=unknown
   # (informational only — the unauthenticated GitHub API is rate-limited, so it must not fail the build)
 
   # The model's components for the record (see "build record" at the top),
   # saved just before the marker files. The firmware files are fetched by
-  # commit from raw/<FIRMWARE_VERSION>/: the full commit the API names, else
-  # FIRMWARE_VERSION itself (a full commit id, or a branch or tag as version).
+  # commit from raw/<RPI_FIRMWARE_REF>/: the full commit the API names, else
+  # RPI_FIRMWARE_REF itself (a full commit id, or a branch or tag as version).
   if printf '%s' "${FIRMWARE_SHA}" | grep -Eqx '[0-9a-f]{40}'; then
     record_component "Raspberry Pi firmware" for="${MODEL}" source="${RPI_FIRMWARE_URL}" commit="${FIRMWARE_SHA}"
   else
-    record_component "Raspberry Pi firmware" for="${MODEL}" source="${RPI_FIRMWARE_URL}" "$(firmware_ref "${FIRMWARE_VERSION}")"
+    record_component "Raspberry Pi firmware" for="${MODEL}" source="${RPI_FIRMWARE_URL}" "$(firmware_ref "${RPI_FIRMWARE_REF}")"
   fi
   git_component "Linux device trees" "${MODEL}" /rpi-dts
   if [ "${MODEL}" = rpi5 ]; then
@@ -780,8 +788,10 @@ EOF
   local stub4="the firmware's built-in stub" stub5="the stub built into the bootloader"
   if [ -f "$os/bl31-rpi4.bin" ]; then stub4="Trusted Firmware-A, rpi/bl31-rpi4.bin"; fi
   if [ -f "$os/bl31-rpi5.bin" ]; then stub5="Trusted Firmware-A, rpi/bl31-rpi5.bin"; fi
-  record_setting UBOOT_RPI4_ARMSTUB "${UBOOT_RPI4_ARMSTUB}" tfa "a Pi 4 starts U-Boot through ${stub4}"
-  record_setting UBOOT_RPI5_ARMSTUB "${UBOOT_RPI5_ARMSTUB}" tfa "a Pi 5 starts U-Boot through ${stub5}"
+  # No default of the image's own (build.env is the only source): the
+  # record's default is the value it was built with.
+  record_setting UBOOT_RPI4_ARMSTUB "${UBOOT_RPI4_ARMSTUB}" "${UBOOT_RPI4_ARMSTUB}" "a Pi 4 starts U-Boot through ${stub4}"
+  record_setting UBOOT_RPI5_ARMSTUB "${UBOOT_RPI5_ARMSTUB}" "${UBOOT_RPI5_ARMSTUB}" "a Pi 5 starts U-Boot through ${stub5}"
   record_write_build "$info"
 }
 

@@ -53,7 +53,7 @@ The full list, with the reason and the evidence for each item, is [UPSTREAM.md](
 
 **UEFI firmware for the Pis** ([details](UPSTREAM.md#edk2-uefi-firmware-rpi-uefi-build))
 - Network boot on the Pi 3 (iPXE's USB Ethernet driver inside the firmware) and the Pi 5 (a new driver for the RP1 Ethernet; about 30 MB/s after a receive ring fix).
-- Pi 3, Pi 4 and Pi 5: Trusted Firmware-A built from the upstream release v2.16.0 (with the CVE-2025-10263 workaround for the Pi 5 and the fix that lets a Pi 3 or Pi 4 restart a stopped CPU) instead of the ports' older copies, so CPU hotplug and kexec work.
+- Pi 3, Pi 4 and Pi 5: Trusted Firmware-A built from a pinned upstream release (`RPI5_TFA_TAG` in [build.env](build.env); one with the CVE-2025-10263 workaround for the Pi 5 and the fix that lets a Pi 3 or Pi 4 restart a stopped CPU) instead of the ports' older copies, so CPU hotplug and kexec work.
 - Pi 5: console and diagnostics on the GPIO header.
 - Headless behaviour: reset when nothing boots, PXE before local disks before HTTP boot, no IPv6 boot options waiting minutes for a router.
 - Pi 4: the device tree is now found (the address in `config.txt` pointed inside the firmware image).
@@ -131,7 +131,7 @@ The [ui](ui-build/) shows them on its Deployed page; on the host, `jq . build-in
 | `settings[]` in `build.json` | the build settings the image was built with | optional; a fixed list per image, never the whole environment |
 | `started` | when the container wrote `settings.json` (UTC) | |
 | `settings[]` in `settings.json` | the run-time settings in effect, after the image's own defaults and checks | a fixed list per image, never the whole environment; the list may be empty |
-| `value`, `default` | what the setting is, and the image's own default | both are strings and both are always present (an empty string is a value). A deployment usually passes every variable, so "not set" cannot be told from "set to the default"; the two side by side is what can be known |
+| `value`, `default` | what the setting is, and the image's own default | both are strings and both are always present (an empty string is a value). A deployment usually passes every variable, so "not set" cannot be told from "set to the default"; the two side by side is what can be known. A build setting in `build.json` has no default of the image's own ([build.env](build.env) is its only source), so its `default` is the value it was built with |
 | `effect` | one short sentence on what the value leads to | optional; for a value that does not say it by itself (a client list after a default was applied, an option that is ignored) |
 | `secret`, `set` | a setting whose value must not be shown: `"secret": true` and `"set": true` or `false` | a secret has no `value` and no `default`. Its value is written nowhere |
 
@@ -195,7 +195,7 @@ The builds follow these rules for every platform they serve (x86 BIOS and UEFI, 
 
 ## Building
 
-All build settings are in [build.env](build.env): source commits, the device tree release, `CONSOLE_MAIN`, `RPI5_FAN`, iPXE options, UEFI defaults. A push to `main` that changes an image's directory or `build.env` rebuilds that image ([.github/workflows/](.github/workflows/)). A build that no longer applies a patch fails.
+All build settings are in [build.env](build.env): source commits, the device tree release, `CONSOLE_MAIN`, `RPI5_FAN`, iPXE options, UEFI defaults. It is the only file that gives them a value: no script, Dockerfile, compose file or workflow has a default of its own, and a build that is not given one of its settings stops and names it ([build-info/settings.sh](build-info/settings.sh)). A push to `main` that changes an image's directory or `build.env` rebuilds that image ([.github/workflows/](.github/workflows/)). A build that no longer applies a patch fails.
 
 The Pi firmware can also be built on any Docker host with the same settings:
 

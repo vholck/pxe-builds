@@ -76,7 +76,7 @@
 
     { "id": "ipxe-efi-fdt-no-fixup", "type": "github-file", "repo": "ipxe/ipxe", "path": "src/interface/efi/efi_fdt.c", "pattern": "fdt_create \\( &efi_fdt_installed, cmdline, 0, 0 \\) \\) != 0 \\) \\{\\s*DBGC[^;]*;\\s*goto err_create;\\s*\\}\\s*/\\* Install table \\*/", "while_matching": "upstream installs a loaded tree without a firmware fixup call: our pxe patch 0002 is still needed", "row": "iPXE pxe patches 0001, 0002" },
 
-    { "id": "uboot-tags", "type": "github-tags", "repo": "u-boot/u-boot", "row": "U-Boot pin v2026.10" },
+    { "id": "uboot-tags", "type": "github-tags", "repo": "u-boot/u-boot", "row": "U-Boot pin (UBOOT_TAG)" },
     { "id": "ipxe-tags", "type": "github-tags", "repo": "ipxe/ipxe", "row": "iPXE pin" },
     { "id": "dnsmasq-image-tags", "type": "github-tags", "repo": "poseidon/dnsmasq", "row": "Other: dnsmasq 2.91 pin" },
     { "id": "matchbox-releases", "type": "github-releases", "repo": "poseidon/matchbox", "row": "Other: Matchbox main build" },
