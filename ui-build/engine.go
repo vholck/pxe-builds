@@ -1022,27 +1022,13 @@ func (e *Engine) Observe(nfs *NFSStatus, iscsi *ISCSIStatus, logUpTo time.Time) 
 	}
 	if nfs != nil {
 		for _, c := range nfs.Clients {
-			v := "NFSv4"
-			if c.NFSv3 && !c.NFSv4 {
-				v = "NFSv3"
-			}
-			wait("nfs "+c.IP, sighting{IP: c.IP, T: c.LastSeen, Text: "NFS client seen (" + v + ")",
-				Note: ", last request " + c.LastSeen.Format("15:04:05")})
+			wait("nfs "+c.IP, nfsSighting(c.IP, c.NFSv3, c.NFSv4, c.LastSeen))
 		}
 	}
 	if iscsi != nil {
-		// a connection has no time of its own: it is there when the file
-		// was written
 		for _, d := range iscsi.Disks {
 			for _, c := range d.Connected {
-				var macs []string
-				for _, n := range []string{c.Initiator, d.Name} {
-					if mac := macInName(n); mac != "" {
-						macs = append(macs, mac)
-					}
-				}
-				wait("iscsi "+d.Name+" "+c.Initiator+" "+c.IP, sighting{IP: c.IP, T: iscsi.Updated,
-					Text: "iSCSI disk " + d.Name + " connected (" + c.Initiator + ")", MACs: macs})
+				wait("iscsi "+d.Name+" "+c.Initiator+" "+c.IP, iscsiSighting(iscsi.Updated, d.Name, c.Initiator, c.IP))
 			}
 		}
 	}
@@ -1060,6 +1046,28 @@ func (e *Engine) Observe(nfs *NFSStatus, iscsi *ISCSIStatus, logUpTo time.Time) 
 		e.seen(e.statusWait[k])
 		delete(e.statusWait, k)
 	}
+}
+
+// nfsSighting: a client of the nfs status, at its last request.
+func nfsSighting(ip string, v3, v4 bool, lastSeen time.Time) sighting {
+	v := "NFSv4"
+	if v3 && !v4 {
+		v = "NFSv3"
+	}
+	return sighting{IP: ip, T: lastSeen, Text: "NFS client seen (" + v + ")",
+		Note: ", last request " + lastSeen.Format("15:04:05")}
+}
+
+// iscsiSighting: a connection of the iscsi status. It has no time of its
+// own: it is there when the file was written.
+func iscsiSighting(updated time.Time, disk, initiator, ip string) sighting {
+	var macs []string
+	for _, n := range []string{initiator, disk} {
+		if mac := macInName(n); mac != "" {
+			macs = append(macs, mac)
+		}
+	}
+	return sighting{IP: ip, T: updated, Text: "iSCSI disk " + disk + " connected (" + initiator + ")", MACs: macs}
 }
 
 // joinWaits: a TFTP request from ip, at t or before, has been handed over but
@@ -1122,38 +1130,7 @@ func (e *Engine) seen(s sighting) {
 // boot started is an earlier one, already applied or not the boot's, and a
 // boot that already shows the sighting keeps it (a root in use for days).
 func (e *Engine) statusBoot(s sighting) (b *Boot, list bool) {
-	named := false
-	for _, mac := range s.MACs {
-		if m := e.Machines[mac]; m != nil && len(m.Boots) > 0 {
-			b, named = m.Boots[len(m.Boots)-1], true
-			break
-		}
-	}
-	if !named && len(s.MACs) > 0 {
-		// the record names a machine that has no boot here: not one
-		// that had its address
-		return nil, true
-	}
-	if !named {
-		var m *Machine
-		for _, x := range e.Machines {
-			if len(x.Boots) == 0 {
-				continue
-			}
-			xb := x.Boots[len(x.Boots)-1]
-			bip := xb.IP
-			if bip == "" {
-				bip = x.IP
-			}
-			if bip != s.IP {
-				continue
-			}
-			if b == nil || xb.End.After(b.End) || xb.End.Equal(b.End) && xb.Start.After(b.Start) ||
-				xb.End.Equal(b.End) && xb.Start.Equal(b.Start) && x.MAC > m.MAC {
-				m, b = x, xb
-			}
-		}
-	}
+	_, b, named := e.statusCandidate(s)
 	switch {
 	case b == nil:
 		return nil, true
@@ -1163,6 +1140,60 @@ func (e *Engine) statusBoot(s sighting) (b *Boot, list bool) {
 		return b, false
 	}
 	return nil, true
+}
+
+// statusCandidate: the machine a sighting can belong to, and its last boot:
+// the first machine the record names that has a boot here (named), else
+// none when the record names a machine, else the machine whose last boot at
+// the sighting's address was seen last.
+func (e *Engine) statusCandidate(s sighting) (m *Machine, b *Boot, named bool) {
+	for _, mac := range s.MACs {
+		if x := e.Machines[mac]; x != nil && len(x.Boots) > 0 {
+			return x, x.Boots[len(x.Boots)-1], true
+		}
+	}
+	if len(s.MACs) > 0 {
+		// the record names a machine that has no boot here: not one
+		// that had its address
+		return nil, nil, false
+	}
+	for _, x := range e.Machines {
+		if len(x.Boots) == 0 {
+			continue
+		}
+		xb := x.Boots[len(x.Boots)-1]
+		bip := xb.IP
+		if bip == "" {
+			bip = x.IP
+		}
+		if bip != s.IP {
+			continue
+		}
+		if b == nil || xb.End.After(b.End) || xb.End.Equal(b.End) && xb.Start.After(b.Start) ||
+			xb.End.Equal(b.End) && xb.Start.Equal(b.Start) && x.MAC > m.MAC {
+			m, b = x, xb
+		}
+	}
+	return m, b, false
+}
+
+// statusMachine: the machine a client or connection the status files list
+// now belongs to, for the pages that list them (the Roots and Disks pages),
+// by the rule statusBoot gives it to a boot by: the machine the record
+// names; else the machine whose last boot at the address was seen last,
+// when the boot shows the sighting already or the sighting falls in the
+// boot's time; else none. Not the address's newest binding: an address can
+// be shared or have changed hands, and a binding stays the newest however
+// old it is.
+func (e *Engine) statusMachine(s sighting) *Machine {
+	m, b, named := e.statusCandidate(s)
+	switch {
+	case b == nil:
+		return nil
+	case named, b.shows(s.Text), inBootTime(b, s.T):
+		return m
+	}
+	return nil
 }
 
 // inBootTime: t falls in the boot's time, from its start to bootGap after its

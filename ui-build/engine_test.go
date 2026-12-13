@@ -1390,3 +1390,79 @@ func TestSightingWaitsForJoinOfItsSecond(t *testing.T) {
 		t.Errorf("the boot's sighting was listed under its address: %+v", u)
 	}
 }
+
+// The Disks and Roots pages name the machine of each iSCSI connection and NFS
+// client. They took the machine that last had the address (its newest
+// binding, however old), while the boots take it by the rule of statusBoot:
+// the machine the record names, else the one whose last boot at the address
+// the sighting falls in, else none. Two machines had one address days apart;
+// days later a connection that names no machine and an NFS client, then a
+// connection whose disk names the first machine, were all shown as the second
+// machine's, which no boot record shows. The pages name the machine the boots
+// give the sighting to.
+func TestStatusPagesNameTheSightingsMachine(t *testing.T) {
+	const ip = "192.0.2.62"
+	const first, second = "02:00:00:00:00:01", "02:00:00:00:00:02"
+	const ipxeIQN, osIQN = "iqn.2010-04.org.ipxe:0123abcd", "iqn.1993-08.org.debian:01:0123456789ab"
+	biosBoot := func(ts, xid, mac string) []string {
+		return []string{
+			ts + " dnsmasq-dhcp[1]: " + xid + "0 vendor class: PXEClient:Arch:00000:UNDI:002001",
+			ts + " dnsmasq-dhcp[1]: " + xid + "0 PXE(eth0) " + mac + " proxy",
+			ts + " dnsmasq-dhcp[1]: " + xid + "1 vendor class: PXEClient:Arch:00000:UNDI:002001",
+			ts + " dnsmasq-dhcp[1]: " + xid + "1 PXE(eth0) " + ip + " " + mac + " ipxe/ipxe.kpxe",
+			ts + " dnsmasq-tftp[1]: sent @ipxe/ipxe.kpxe to " + ip,
+		}
+	}
+	d := newDeployment(t)
+	d.write(t, "log/dnsmasq.log", fileLog(append(biosBoot("Dec  3 10:00:00", "1", first), biosBoot("Dec  5 10:00:00", "2", second)...)...))
+	var clock time.Time
+	a := d.app(t, clock)
+	a.now = func() time.Time { return clock }
+	p := newPoller(a)
+	shown := func() string {
+		var s []string
+		ref := func(m *MachineRef) string {
+			if m == nil {
+				return "none"
+			}
+			return m.MAC
+		}
+		for _, dr := range a.disksView().Disks {
+			for _, c := range dr.Connected {
+				s = append(s, "disk "+dr.Name+": "+ref(c.Machine))
+			}
+		}
+		for _, c := range a.rootsView().Clients {
+			s = append(s, "nfs: "+ref(c.Machine))
+		}
+		return strings.Join(s, "; ")
+	}
+	for _, step := range []struct {
+		name, log, updated, disk, initiator string
+		nfs                                 bool
+		want                                string
+	}{
+		{"days after both boots, no machine named", "", "2026-12-08T12:00:00Z", "test", ipxeIQN, true,
+			"disk test: none; nfs: none"},
+		{"the disk names the first machine", "", "2026-12-08T12:10:00Z", "debian-02-00-00-00-00-01", osIQN, false,
+			"disk debian-02-00-00-00-00-01: " + first},
+		{"the second machine boots, connects and reads seconds later", "Dec  8 12:20:00", "2026-12-08T12:20:05Z", "test", ipxeIQN, true,
+			"disk test: " + second + "; nfs: " + second},
+	} {
+		if step.log != "" {
+			d.appendTo(t, "log/dnsmasq.log", fileLog(biosBoot(step.log, "3", second)...))
+		}
+		d.write(t, "iscsi/status.json", `{"updated": "`+step.updated+`", "bases": [], "disks": [{"name": "`+step.disk+
+			`", "size": 1, "used": 1, "connected": [{"initiator": "`+step.initiator+`", "ip": "`+ip+`"}]}]}`)
+		clients := ""
+		if step.nfs {
+			clients = `{"ip": "` + ip + `", "nfsv3": true, "nfsv4": false, "last_seen": "` + step.updated + `"}`
+		}
+		d.write(t, "nfs/status.json", `{"updated": "`+step.updated+`", "clean": [], "machine": [], "clients": [`+clients+`]}`)
+		clock = mustTime(step.updated).Add(30 * time.Second)
+		p.once(true)
+		if got := shown(); got != step.want {
+			t.Errorf("%s: the pages show %q, want %q", step.name, got, step.want)
+		}
+	}
+}

@@ -247,6 +247,8 @@ Otherwise only the address is known, and an address can be shared (virtual machi
 
 Either way a sighting from before the boot started is an earlier one and is left out, and a boot that already shows the NFS client or the connection keeps it while the client goes on reading or the machine stays connected. Any other sighting is given to no machine and is listed under its address ("Addresses without a known MAC", with the time it was last seen).
 
+The Roots and Disks pages name the machine of each NFS client and iSCSI connection the status files list by the same rule (the machine the record names; else the one whose last boot at the address shows it or whose time it falls in), not by whichever machine had the address last: an address can be shared or change hands, and the last machine to have it may have had it days before. A client or connection given to no machine is shown by its address.
+
 A Matchbox `/assets/...` request has no MAC or address in Matchbox's log; it is given to the one machine Matchbox answered with a profile in the 5 minutes before, and to none when there were several. Downloads over HTTP from elsewhere (netboot.xyz, a distribution's mirror) are not seen.
 
 The boot scripts of these images ask the TFTP server for a file under `ipxe/log/` that does not exist when something ends or fails; the request is the message. They are shown with the boot:
