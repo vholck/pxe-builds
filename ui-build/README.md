@@ -227,7 +227,7 @@ A boot is the events of one MAC in time order. A new boot starts:
 |---|---|
 | ProxyDHCP answer | a `PXE(...)` answer for the MAC |
 | firmware files (Pi) | the Pi firmware's files: `start*.elf`, `config.txt`, `bootcode.bin`, `fixup*.dat`, the device trees and overlays, `u-boot-rpi*.bin`, `bl31-rpi*.bin`, `RPI_EFI.fd` (from the root, `rpi/` or `<serial>/`) |
-| iPXE loaded | an iPXE binary sent (`ipxe/*.efi`, `*.kpxe`), or a DHCP request with this iPXE's user class |
+| iPXE loaded | an iPXE binary sent (`ipxe/*.efi`, `*.kpxe`), or a DHCP request with this iPXE's user class (the setting `IPXE_PRODUCT_NAME` in `build-info/ipxe/build.json`; from the older file `build-info/ipxe/product-name` when the record is missing or lacks it) |
 | boot script | `ipxe/boot.ipxe` sent |
 | host script or Matchbox | `ipxe/hosts/<mac>.ipxe` sent, or `ipxe/matchbox.ipxe` sent and the Matchbox request (with or without a profile) |
 | chained script | the default chain target (the boot file dnsmasq names to iPXE) or another `ipxe/*.ipxe` script sent; `ipxe/menu.ipxe` sent is shown as "boot menu asked for"; a default that followed it as "default, picked in the boot menu or the ui gave no menu" (the log does not hold the ui's answer) |
@@ -264,7 +264,7 @@ The boot scripts of these images ask the TFTP server for a file under `ipxe/log/
 | Pi under U-Boot | `u-boot-rpi*.bin` sent, `ipxe/snponly-arm64-rpi.efi` sent (U-Boot's fixed file name), or a DHCP request with the plain vendor class `PXEClient` after the boot ROM |
 | Pi under UEFI | `RPI_EFI.fd` sent, a DHCP request with client architecture 11 from a Pi that is not iPXE, or `ipxe/snponly-arm64.efi` sent to a Pi |
 
-The Deployed page also shows each `<serial>/` directory in the TFTP root: made by the [rpi-uefi](../rpi-uefi-build/) stage (marker file `.rpi-uefi-stage` with the model, build time from `<model>-uefi.txt`) or by hand (UEFI when it holds `RPI_EFI.fd`, U-Boot when it holds `u-boot*.bin`).
+The Deployed page also shows each `<serial>/` directory in the TFTP root: made by the [rpi-uefi](../rpi-uefi-build/) stage (marker file `.rpi-uefi-stage` with the model; build time: the latest `built` of the model's components in `build-info/rpi-uefi/build.json`, or from `<model>-uefi.txt` in the directory when the record is missing or has none) or by hand (UEFI when it holds `RPI_EFI.fd`, U-Boot when it holds `u-boot*.bin`).
 
 ## What decides a machine's boot
 

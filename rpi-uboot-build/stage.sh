@@ -8,7 +8,20 @@ SRC=/assets/tftp
 OUT=/out
 
 echo "[rpi-uboot-stage] publishing to the TFTP root:"
-cat "$SRC"/build-info/rpi-uboot/*.txt 2>/dev/null || true
+# what was built, from the build record; from the older per-model files
+# build-info/rpi-uboot/<model>.txt when the record is missing or is not one
+# (an image from before the records)
+built=
+if [ -s "$SRC/build-info/rpi-uboot/build.json" ] && command -v jq >/dev/null 2>&1; then
+  built=$(jq -r 'if .format == 1 then .components[]
+      | "\(.name) for \((.for // ["every model"]) | join(" ")): \([.version, ((.commit // "")[0:12])] | map(select(. != null and . != "")) | join(" "))\(if .built then ", built \(.built)" else "" end)\(if (.patches | length) > 0 then ", \(.patches | length) patches" else "" end)"
+    else empty end' "$SRC/build-info/rpi-uboot/build.json" 2>/dev/null) || built=
+fi
+if [ -n "$built" ]; then
+  printf '%s\n' "$built"
+else
+  cat "$SRC"/build-info/rpi-uboot/*.txt 2>/dev/null || true
+fi
 
 # Copy to a temporary name and rename, so a client never downloads a half-written
 # file. Anything else in the TFTP root, including per-device {serial}/ override
