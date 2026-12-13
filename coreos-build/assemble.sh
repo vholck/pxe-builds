@@ -13,8 +13,11 @@
 #    the extra initrds under coreos/initrd/, the newest release in
 #    ipxe/coreos/fedora-coreos-stable.ipxe, and build-info/coreos/ (build.json
 #    with ../build-info/record.sh, which needs jq).
-# 4. Prints "content=<hash>" of the tree and of the stage image's own files
-#    (the image tag; same content, same tag).
+# 4. Prints "content=<hash>" of the tree, of the stage image's own files and
+#    of its build settings (the image tag; same content, same tag).
+#
+# Build settings: those of Dockerfile.stage (the signing keys of the mirror
+# mode), from build.env in the environment: set -a; . ./build.env; set +a
 set -euo pipefail
 
 STORE=${1:?store dir}
@@ -22,6 +25,9 @@ OUT=${2:?out dir}
 KEEP=${KEEP:-6}
 BUILD_IMAGE=${BUILD_IMAGE:-coreos-build}
 HERE=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=build-info/settings.sh
+. "$HERE/../build-info/settings.sh"
+require_settings COREOS_SIGNING_KEYS_COMMIT COREOS_SIGNING_KEYS_SHA256
 mkdir -p "$STORE"
 STORE=$(cd "$STORE" && pwd)
 
@@ -72,7 +78,11 @@ for v in "${RELEASES[@]}"; do
     record_option "extra initrd (aarch64)" "none needed"
   fi
 done
+# The keyring of the mirror mode (Dockerfile.stage fetches and checks it)
+record_component "Fedora signing keys (mirror mode)" \
+  source=https://github.com/coreos/coreos-installer/blob/main/src/signing-keys.asc commit="$COREOS_SIGNING_KEYS_COMMIT"
 record_setting KEEP "$KEEP" 6 "the last $KEEP stable releases; $NEWEST boots when no fcos_version is set"
+record_setting COREOS_SIGNING_KEYS_SHA256 "$COREOS_SIGNING_KEYS_SHA256" "$COREOS_SIGNING_KEYS_SHA256" "the keyring file must have this sha256"
 record_write_build "$T/build-info/coreos"
 
 cat > "$T/ipxe/coreos/fedora-coreos-stable.ipxe" <<EOF
@@ -83,14 +93,16 @@ cat > "$T/ipxe/coreos/fedora-coreos-stable.ipxe" <<EOF
 set fcos_version $NEWEST
 EOF
 
-# The tag hashes the published files and the files that make the stage image
-# (a change to stage.sh must ship too). build.json is left out: it names the
+# The tag hashes the published files, the files that make the stage image
+# (a change to stage.sh must ship too) and its build settings (a new keyring
+# pin must ship too). build.json is left out: it names the
 # CI run, which differs every day, and would make a new tag daily for the
 # same content.
 (cd "$T" && find . -type f ! -path ./build-info/coreos/files.sha256 ! -path ./build-info/coreos/build.json \
   | LC_ALL=C sort | xargs sha256sum) > "$T/build-info/coreos/files.sha256"
 CONTENT=$( { cat "$T/build-info/coreos/files.sha256"
-             (cd "$HERE/.." && sha256sum coreos-build/stage.sh coreos-build/mirror.sh coreos-build/Dockerfile.stage build-info/record.sh); } \
+             (cd "$HERE/.." && sha256sum coreos-build/stage.sh coreos-build/mirror.sh coreos-build/Dockerfile.stage build-info/record.sh build-info/settings.sh)
+             for name in $(settings_args "$HERE/Dockerfile.stage" "$HERE/../build.env"); do printf '%s=%s\n' "$name" "$(printenv "$name")"; done; } \
   | sha256sum | cut -c1-16)
 echo "[assemble] newest: $NEWEST; content $CONTENT"
 echo "content=$CONTENT"

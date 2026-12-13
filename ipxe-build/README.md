@@ -14,22 +14,22 @@ Boot scripts: [autoexec.ipxe](autoexec.ipxe) (embedded), [tftp/ipxe/boot.ipxe](t
 
 ## Build settings
 
-Set in [build.env](../build.env); CI reads them when it builds the image. A push that changes one rebuilds the image.
+Set in [build.env](../build.env), the only file that gives them a value (the build stops and names any it is not given); CI reads it when it builds the image. A push that changes one rebuilds the image. The values in use are in build.env; this table says what each one does.
 
-| Variable | Default | Purpose |
-|---|---|---|
-| `IPXE_REF` | pinned commit | iPXE commit to build |
-| `IPXE_PRODUCT_NAME` | `iPXE-mod` | User-class the binaries send, which dnsmasq matches to tell this iPXE from ROM/stock iPXE; also the banner name |
-| `IPXE_KEYBOARD_MAP` | `us` | Keyboard layout (iPXE's default is `us`). Under UEFI and U-Boot, keys typed over serial reach iPXE through the firmware console like keyboard keys, so the layout applies to them too: with `se`, a `}` typed on a serial terminal arrived as `^`. `us` leaves serial input and automation intact; another layout suits a physical keyboard of that layout but corrupts some symbols typed over serial |
-| `IPXE_ON_FAILURE` | `reboot` | What iPXE does when DHCP or the chain fails: `reboot`, or `shell` for debugging |
-| `IPXE_IPV6` | `0` | `0`: iPXE configures IPv4 only (`ifconf --configurator dhcp`). `1`: it also configures IPv6 (`dhcp`); on a LAN with no IPv6 router that adds about 4 s to every boot, the time iPXE waits for a router advertisement. IPv6 stays compiled in either way, so a script can still run `ifconf --configurator ipv6` |
-| `IPXE_SERIAL_CONSOLE` | `bios` | Which builds write to the serial port themselves (COM1 on x86). Every build also prints through the firmware console, which goes to serial wherever the firmware redirects its console. `bios`: BIOS builds only; UEFI builds rely on the firmware's redirection, as upstream does. `efi`: UEFI builds only, for a site whose BIOS machines redirect their console and whose UEFI machines do not. `all`: every build, for a UEFI PC with a serial cable but no console redirection; firmware that does redirect to the same port then shows every character twice, and the firmware and iPXE both read keys from the one UART. `off`: none; only the firmware console. EFI builds take the port from the firmware's ACPI SPCR table and drive only 16550-type UARTs: the Pis' consoles (PL011, mini UART) are not, so the setting does not change the Pis; an arm64 server with a 16550 console is treated like x86 UEFI |
-| `IPXE_TRUST_NETBOOTXYZ` | `1` | `1`: iPXE trusts iPXE's root CA and the netboot.xyz CA ([certs/](certs/), pinned by SHA-256 fingerprint in [build-ipxe.sh](build-ipxe.sh)), the same two netboot.xyz's own iPXE trusts. netboot.xyz signs its menu scripts with that CA and checks the signatures by default; without it every submenu fails with `Could not verify: Permission denied`. iPXE has one trust list for signatures and HTTPS, so the netboot.xyz CA is also trusted for HTTPS. The explicit list also stops a DHCP server or script from replacing the trusted roots at run time. `0`: upstream, iPXE's root CA only. See "netboot.xyz signatures" below |
-| `IPXE_TLS_MAX` | `1.3` | Highest TLS version iPXE offers for HTTPS: `1.3` (upstream's default) or `1.2`. Up to iPXE `9261ebe` TLS 1.3 failed with the Flatcar, Alpine, Debian and NixOS download servers; since `b847e5f` all work (tested 2026-11-25). `1.2` is a fallback for a server that still fails |
-| `IPXE_DEBUG` | _(empty)_ | iPXE debug subsystems to compile in, e.g. `x509:3,tls:3` (names match `.c` files in the [iPXE source tree](https://github.com/ipxe/ipxe/tree/master/src); the number is verbosity 1-3). See [iPXE debug builds](https://ipxe.org/download#debug_builds) |
-| `IPXE_BUILD_TAG` | _(empty)_ | Optional suffix in the version string |
-| `BUILD_EXTRA_IPXE_ARTIFACTS` | `0` | `1` also builds `ipxe.pxe`, `ipxe.lkrn`, full-driver and SNP EFI variants |
-| `BUILD_OPTIONAL_IPXE_MEDIA` | `0` | `1` also builds `ipxe.iso` and `ipxe.usb` |
+| Variable | Purpose |
+|---|---|
+| `IPXE_REF` | iPXE commit to build |
+| `IPXE_PRODUCT_NAME` | User-class the binaries send, which dnsmasq matches to tell this iPXE from ROM/stock iPXE; also the banner name |
+| `IPXE_KEYBOARD_MAP` | Keyboard layout (iPXE's default is `us`). Under UEFI and U-Boot, keys typed over serial reach iPXE through the firmware console like keyboard keys, so the layout applies to them too: with `se`, a `}` typed on a serial terminal arrived as `^`. `us` leaves serial input and automation intact; another layout suits a physical keyboard of that layout but corrupts some symbols typed over serial |
+| `IPXE_ON_FAILURE` | What iPXE does when DHCP or the chain fails: `reboot`, or `shell` for debugging |
+| `IPXE_IPV6` | `0`: iPXE configures IPv4 only (`ifconf --configurator dhcp`). `1`: it also configures IPv6 (`dhcp`); on a LAN with no IPv6 router that adds about 4 s to every boot, the time iPXE waits for a router advertisement. IPv6 stays compiled in either way, so a script can still run `ifconf --configurator ipv6` |
+| `IPXE_SERIAL_CONSOLE` | Which builds write to the serial port themselves (COM1 on x86). Every build also prints through the firmware console, which goes to serial wherever the firmware redirects its console. `bios`: BIOS builds only; UEFI builds rely on the firmware's redirection, as upstream does. `efi`: UEFI builds only, for a site whose BIOS machines redirect their console and whose UEFI machines do not. `all`: every build, for a UEFI PC with a serial cable but no console redirection; firmware that does redirect to the same port then shows every character twice, and the firmware and iPXE both read keys from the one UART. `off`: none; only the firmware console. EFI builds take the port from the firmware's ACPI SPCR table and drive only 16550-type UARTs: the Pis' consoles (PL011, mini UART) are not, so the setting does not change the Pis; an arm64 server with a 16550 console is treated like x86 UEFI |
+| `IPXE_TRUST_NETBOOTXYZ` | `1`: iPXE trusts iPXE's root CA and the netboot.xyz CA ([certs/](certs/), pinned by SHA-256 fingerprint in [build-ipxe.sh](build-ipxe.sh)), the same two netboot.xyz's own iPXE trusts. netboot.xyz signs its menu scripts with that CA and checks the signatures by default; without it every submenu fails with `Could not verify: Permission denied`. iPXE has one trust list for signatures and HTTPS, so the netboot.xyz CA is also trusted for HTTPS. The explicit list also stops a DHCP server or script from replacing the trusted roots at run time. `0`: upstream, iPXE's root CA only. See "netboot.xyz signatures" below |
+| `IPXE_TLS_MAX` | Highest TLS version iPXE offers for HTTPS: `1.3` (upstream's default) or `1.2`. Up to iPXE `9261ebe` TLS 1.3 failed with the Flatcar, Alpine, Debian and NixOS download servers; since `b847e5f` all work (tested 2026-11-25). `1.2` is a fallback for a server that still fails |
+| `IPXE_DEBUG` | iPXE debug subsystems to compile in, e.g. `x509:3,tls:3` (names match `.c` files in the [iPXE source tree](https://github.com/ipxe/ipxe/tree/master/src); the number is verbosity 1-3). See [iPXE debug builds](https://ipxe.org/download#debug_builds) |
+| `IPXE_BUILD_TAG` | Optional suffix in the version string |
+| `BUILD_EXTRA_IPXE_ARTIFACTS` | `1` also builds `ipxe.pxe`, `ipxe.lkrn`, full-driver and SNP EFI variants |
+| `BUILD_OPTIONAL_IPXE_MEDIA` | `1` also builds `ipxe.iso` and `ipxe.usb` |
 
 ## Compiled-in iPXE features
 
@@ -103,9 +103,19 @@ The image writes the two [build and settings records](../README.md#build-and-set
 | `IPXE_BIOS_UNDI_MACS` | _(empty)_ | the valid MAC addresses, lower case with colons, and their count in `effect` (with the number of entries ignored) |
 | `PUID`, `PGID` | `500` | as given |
 
+At every start the image takes the user class it writes into `dnsmasq.conf` from the setting `IPXE_PRODUCT_NAME` of `build.json`, and the version label it logs from the option `VERSION_EXTRA` of its `iPXE` component; the files `product-name` and `version.extra` are read only when `build.json` is missing or lacks the value (an image from before the records), and the start fails when neither names a user class.
+
 `IPXE_BIOS_UNDI_MACS` is recorded with its value: the MAC addresses of your machines, your own setting on your own server. `build-info/` is in the TFTP root, so any machine that can reach the TFTP server can read them.
 
-The workflow checks `build.json` with [check.sh](../build-info/check.sh), including that it lists exactly the patches in `patches/`. To build the image by hand, from the top of the repository: `docker build --build-context build-info=build-info -t local/ipxe-build ipxe-build` (`record.sh` comes from [build-info/](../build-info/)).
+The workflow checks `build.json` with [check.sh](../build-info/check.sh), including that it lists exactly the patches in `patches/`. To build the image by hand, from the top of the repository, with the settings of [build.env](../build.env) (the build fails, naming them, when one is not given):
+
+```sh
+set -a; . ./build.env; set +a; . build-info/settings.sh
+docker build $(settings_args ipxe-build/Dockerfile | sed 's/^/--build-arg /') \
+  --build-context build-info=build-info -t local/ipxe-build ipxe-build
+```
+
+`record.sh` and `settings.sh` come from [build-info/](../build-info/).
 
 ## netboot.xyz CA
 

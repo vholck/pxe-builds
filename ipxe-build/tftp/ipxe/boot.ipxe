@@ -26,7 +26,16 @@
 clear boot_local
 chain --autofree tftp://${next-server}/ipxe/hosts/${netX/mac:hexhyp}.ipxe && exit ||
 iseq x${boot_local} x1 && goto local ||
-chain --autofree tftp://${next-server}/ipxe/matchbox.ipxe && exit ||
+# ipxe/matchbox.ipxe ends with success and ${mbx_none} set when Matchbox has
+# nothing for this machine (see there); any other success is a profile that
+# ran and came back, and ends this script as before.
+clear mbx_none
+chain --autofree tftp://${next-server}/ipxe/matchbox.ipxe && goto mbx_came_back ||
+goto mbx_done
+:mbx_came_back
+iseq x${mbx_none} x1 || exit
+:mbx_done
+clear mbx_none
 iseq x${boot_local} x1 && goto local ||
 # A Matchbox profile that failed half-way (one of its initrds missing, for
 # example) leaves its kernel and initrds loaded; under UEFI they would be

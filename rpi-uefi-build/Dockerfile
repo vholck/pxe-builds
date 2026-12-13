@@ -22,13 +22,20 @@ RUN apt-get update -qq && apt-get install -y -qq \
   uuid-dev \
  && rm -rf /var/lib/apt/lists/*
 
+# require_settings (build-info/settings.sh, named build context "build-info"):
+# the steps below that take build settings as ARG stop, naming them, when one
+# is not given. The ARGs of build settings have no defaults: their values are
+# in build.env.
+COPY --from=build-info settings.sh /settings.sh
+
 # Pinned source: this commit of pftf/RPi4 fixes the commits of its edk2,
 # edk2-platforms and edk2-non-osi submodules. Bump deliberately, then rebuild and
 # boot-test; set in build.env as PFTF_REF.
 ARG PFTF_REPO=https://github.com/pftf/RPi4.git
-ARG PFTF_REF=3db317e8428bc43211ba5dbc0cad01143a565ef7
+ARG PFTF_REF
 
-RUN git init -q /build && cd /build && \
+RUN . /settings.sh && require_settings PFTF_REF && \
+    git init -q /build && cd /build && \
     git remote add origin "$PFTF_REPO" && \
     git fetch -q --depth 1 origin "$PFTF_REF" && \
     git checkout -q FETCH_HEAD && \
@@ -46,9 +53,10 @@ RUN make -C /build/edk2/BaseTools
 # edk2-non-osi and arm-trusted-firmware submodules. Set in build.env as
 # RPI5_UEFI_REF.
 ARG RPI5_UEFI_REPO=https://github.com/NumberOneGit/rpi5-uefi.git
-ARG RPI5_UEFI_REF=ad501cf3aeb7060b1ce0324b9d8972a4daf19b38
+ARG RPI5_UEFI_REF
 
-RUN git init -q /build5 && cd /build5 && \
+RUN . /settings.sh && require_settings RPI5_UEFI_REF && \
+    git init -q /build5 && cd /build5 && \
     git remote add origin "$RPI5_UEFI_REPO" && \
     git fetch -q --depth 1 origin "$RPI5_UEFI_REF" && \
     git checkout -q FETCH_HEAD && \
@@ -65,9 +73,10 @@ RUN make -C /build5/edk2/BaseTools
 # commit. Set in build.env as RPI5_TFA_TAG and RPI5_TFA_COMMIT; an empty
 # RPI5_TFA_TAG keeps the port's own submodule.
 ARG RPI5_TFA_REPO=https://github.com/ARM-software/arm-trusted-firmware.git
-ARG RPI5_TFA_TAG=v2.16.0
-ARG RPI5_TFA_COMMIT=87cc230066271910096e025cf07376dba6c361d8
-RUN if [ -n "$RPI5_TFA_TAG" ]; then \
+ARG RPI5_TFA_TAG
+ARG RPI5_TFA_COMMIT
+RUN . /settings.sh && require_settings RPI5_TFA_TAG RPI5_TFA_COMMIT && \
+    if [ -n "$RPI5_TFA_TAG" ]; then \
       rm -rf /build5/arm-trusted-firmware && \
       git -c advice.detachedHead=false clone -q --depth 1 --branch "$RPI5_TFA_TAG" \
         "$RPI5_TFA_REPO" /build5/arm-trusted-firmware && \
@@ -106,7 +115,7 @@ RUN if [ -n "$RPI5_TFA_TAG" ]; then \
 #    the firmware image.
 #  - Pi 5: the Ethernet controller in the RP1 chip. patches/ipxe adds the driver,
 #    patches/rpi5 puts the result into the firmware image.
-# Set in build.env as UEFI_IPXE_REF.
+# The commit is IPXE_REF in build.env, the one ipxe-build builds.
 # patches/ipxe/*.patch are applied to the iPXE sources first; one that no longer
 # applies fails the build. /ipxe-patches.applied lists them in the order
 # applied, for the build record (build.sh; it reads the options from
@@ -116,11 +125,12 @@ RUN if [ -n "$RPI5_TFA_TAG" ]; then \
 # inside the firmware, beside the firmware's own "UEFI PXEv4 ... 2": after iPXE
 # handed back, the second one started iPXE and the menu again. The firmware's PXE
 # client finds the link up thanks to patches/ipxe/0003.
-ARG UEFI_IPXE_REF=b847e5f0734f6130c6ee1a4cacdcff508e7aaa3e
+ARG IPXE_REF
 COPY patches/ipxe/ /patches-ipxe/
-RUN git init -q /ipxe && cd /ipxe && \
+RUN . /settings.sh && require_settings IPXE_REF && \
+    git init -q /ipxe && cd /ipxe && \
     git remote add origin https://github.com/ipxe/ipxe.git && \
-    git fetch -q --depth 1 origin "$UEFI_IPXE_REF" && \
+    git fetch -q --depth 1 origin "$IPXE_REF" && \
     git checkout -q FETCH_HEAD && \
     : > /ipxe-patches.applied && \
     for p in /patches-ipxe/*.patch; do \
@@ -146,7 +156,8 @@ RUN git init -q /ipxe && cd /ipxe && \
 ARG RPI_DT_TAG
 ARG RPI_DT_COMMIT
 COPY --from=dts fetch-rpi-dts.sh /fetch-rpi-dts.sh
-RUN sh /fetch-rpi-dts.sh "$RPI_DT_TAG" "$RPI_DT_COMMIT" /rpi-dts
+RUN . /settings.sh && require_settings RPI_DT_TAG RPI_DT_COMMIT && \
+    sh /fetch-rpi-dts.sh "$RPI_DT_TAG" "$RPI_DT_COMMIT" /rpi-dts
 COPY --from=dts . /dts/
 
 # Source patches, applied by build.sh (see patches/README.md)

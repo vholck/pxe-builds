@@ -109,8 +109,12 @@ async function githubSearch(e) {
   return { value, items };
 }
 
+// With 'skip' (a regex on branch names) the branches that match are left out:
+// a dependency bot's branch moves every few days and never carries the work
+// the entry is there to follow.
 async function githubBranches(e) {
-  const list = await ghApi(`/repos/${e.repo}/branches?per_page=100`);
+  const skip = e.skip ? new RegExp(e.skip) : null;
+  const list = (await ghApi(`/repos/${e.repo}/branches?per_page=100`)).filter((b) => !skip || !skip.test(b.name));
   return { value: Object.fromEntries(list.map((b) => [b.name, b.commit.sha.slice(0, 10)])) };
 }
 
@@ -292,7 +296,7 @@ function diff(e, old, now) {
         if (!(k in old)) lines.push(`new ${e.type.replace('github-', '').replace(/es$|s$/, '')}: ${k} (${val})`);
         else if (e.type === 'github-branches' && old[k] !== val) lines.push(`branch ${k} moved ${old[k]} → ${val}`);
       }
-      if (e.type === 'github-branches') for (const k of Object.keys(old)) if (!(k in v)) lines.push(`branch ${k} removed`);
+      if (e.type === 'github-branches') for (const k of Object.keys(old)) if (!(k in v) && !(e.skip && new RegExp(e.skip).test(k))) lines.push(`branch ${k} removed`);
       break;
     case 'web-index':
       for (const k of Object.keys(v)) if (!(k in old)) lines.push(`new: ${k}`);

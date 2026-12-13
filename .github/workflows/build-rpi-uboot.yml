@@ -13,12 +13,14 @@ on:
       - tfa/**
       - build.env
       - build-info/record.sh
+      - build-info/settings.sh
+      - .github/workflows/build-rpi-uboot.yml
       # documentation only: no rebuild, no pin, no redeploy
       - '!**.md'
   workflow_dispatch:
     inputs:
       ref:
-        description: 'Git ref to build (branch, tag, or full commit SHA). Defaults to the branch selected above.'
+        description: 'Git ref to build (branch, tag, or full commit SHA). Defaults to the branch selected above. Only a run on main with this left empty tags latest and pins; any other run pushes the commit tag only.'
         required: false
         default: ''
 
@@ -26,8 +28,24 @@ env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ghcr.io/vholck/pxe-builds/rpi-uboot
 
+# One run at a time: the pin of a run that started later must not be
+# overwritten by an earlier run that happens to finish after it.
+concurrency:
+  group: build-rpi-uboot
+  cancel-in-progress: false
+
 jobs:
+  # the whole lint first: nothing is built, pushed or pinned from a commit
+  # that fails it
+  lint:
+    uses: ./.github/workflows/lint.yml
+    permissions:
+      contents: read
+    with:
+      ref: ${{ inputs.ref || '' }}
+
   build-and-push:
+    needs: lint
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -52,13 +70,20 @@ jobs:
       - name: Build U-Boot for all models
         run: |
           set -eu
-          # Settings are read from build.env, never from workflow inputs.
+          # Settings are read from build.env, never from workflow inputs, and
+          # passed by name (docker takes the value from the environment): to
+          # the image build every build.env setting the Dockerfile declares as
+          # ARG, to each container the settings build.sh requires
           set -a
           . ./build.env
           set +a
+          . build-info/settings.sh
+          build_args=()
+          for name in $(settings_args rpi-uboot-build/Dockerfile); do build_args+=(--build-arg "$name"); done
+          run_env=()
+          for name in $(settings_required rpi-uboot-build/build.sh); do run_env+=(-e "$name"); done
           mkdir -p output
-          docker build --build-arg "RPI_DT_TAG=${RPI_DT_TAG}" --build-arg "RPI_DT_COMMIT=${RPI_DT_COMMIT}" \
-            --build-arg "RPI5_TFA_TAG=${RPI5_TFA_TAG}" --build-arg "RPI5_TFA_COMMIT=${RPI5_TFA_COMMIT}" \
+          docker build "${build_args[@]}" \
             --build-context dts=dts --build-context tfa=tfa --build-context build-info=build-info \
             -t rpi-uboot-build rpi-uboot-build
           # One container per model: each starts from pristine U-Boot sources.
@@ -66,19 +91,8 @@ jobs:
             docker run --rm \
               -e MODEL="$model" \
               -e SERIAL= \
-              -e FIRMWARE_VERSION="${FIRMWARE_VERSION}" \
-              -e UBOOT_PRE_DHCP_SLEEP="${UBOOT_PRE_DHCP_SLEEP}" \
-              -e UBOOT_LOCAL_BOOT_ORDER="${UBOOT_LOCAL_BOOT_ORDER}" \
-              -e UBOOT_RPI5_EFI_FDT="${UBOOT_RPI5_EFI_FDT:-firmware}" \
-              -e UBOOT_RPI4_ARMSTUB="${UBOOT_RPI4_ARMSTUB:-tfa}" \
-              -e UBOOT_RPI5_ARMSTUB="${UBOOT_RPI5_ARMSTUB:-tfa}" \
-              -e CONSOLE_MAIN="${CONSOLE_MAIN:-}" \
-              -e RPI5_FAN="${RPI5_FAN:-ramp}" \
-              -e RPI5_FAN_START_TEMP="${RPI5_FAN_START_TEMP:-50}" \
-              -e RPI5_FAN_MAX_TEMP="${RPI5_FAN_MAX_TEMP:-75}" \
-              -e RPI5_FAN_OS_PERCENT="${RPI5_FAN_OS_PERCENT:-40}" \
+              "${run_env[@]}" \
               -e UBOOT_VERSION_SUFFIX="-pxe-$(git rev-parse --short=7 HEAD)" \
-              -e EFI_ARM64_RPI_FILE="${EFI_ARM64_RPI_FILE:-ipxe/snponly-arm64-rpi.efi}" \
               -e BUILT_BY_REPOSITORY="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
               -e BUILT_BY_COMMIT="$(git rev-parse HEAD)" \
               -e BUILT_BY_RUN="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
@@ -101,8 +115,8 @@ jobs:
               echo "config.txt names an armstub with UBOOT_RPI${1}_ARMSTUB=firmware" >&2; exit 1
             fi
           }
-          check_armstub 4 "${UBOOT_RPI4_ARMSTUB:-tfa}"
-          check_armstub 5 "${UBOOT_RPI5_ARMSTUB:-tfa}"
+          check_armstub 4 "${UBOOT_RPI4_ARMSTUB}"
+          check_armstub 5 "${UBOOT_RPI5_ARMSTUB}"
           test -s output/tftp/rpi/overlays/README
           # The record (README "Build and settings records") must fit the format,
           # and list for each model exactly the patches of its directories:
@@ -113,14 +127,14 @@ jobs:
             if [ -d "rpi-uboot-build/patches/$model" ]; then subs=".,$model"; fi
             set -- "$@" --patches "U-Boot@$model=rpi-uboot-build/patches:$subs"
           done
-          if [ "${UBOOT_RPI4_ARMSTUB:-tfa}" = tfa ]; then set -- "$@" --patches 'Trusted Firmware-A@rpi4=tfa/patches:.'; fi
-          if [ "${UBOOT_RPI5_ARMSTUB:-tfa}" = tfa ]; then set -- "$@" --patches 'Trusted Firmware-A@rpi5=tfa/patches:.'; fi
+          if [ "${UBOOT_RPI4_ARMSTUB}" = tfa ]; then set -- "$@" --patches 'Trusted Firmware-A@rpi4=tfa/patches:.'; fi
+          if [ "${UBOOT_RPI5_ARMSTUB}" = tfa ]; then set -- "$@" --patches 'Trusted Firmware-A@rpi5=tfa/patches:.'; fi
           sh build-info/check.sh "$@" output/tftp/build-info/rpi-uboot/build.json
 
       - name: Build and push stage image
         env:
           SHA: ${{ steps.sha.outputs.sha }}
-          TAG_LATEST: ${{ github.event_name == 'push' || inputs.ref == '' }}
+          TAG_LATEST: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.ref == '') }}
         run: |
           set -eu
           mkdir stage-context
@@ -141,7 +155,7 @@ jobs:
           retention-days: 30
 
       - name: Pin the image in the stacks repository
-        if: github.event_name == 'push' || inputs.ref == ''
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.ref == '')
         uses: ./.github/actions/pin-in-stacks
         with:
           key: RPI_UBOOT_IMAGE_TAG
