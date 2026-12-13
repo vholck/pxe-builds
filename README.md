@@ -206,7 +206,7 @@ The builds follow these rules for every platform they serve (x86 BIOS and UEFI, 
 
 ## Building
 
-All build settings are in [build.env](build.env): source commits, the device tree release, `CONSOLE_MAIN`, `RPI5_FAN`, iPXE options, UEFI defaults. It is the only file that gives them a value: no script, Dockerfile, compose file or workflow has a default of its own, and a build that is not given one of its settings stops and names it ([build-info/settings.sh](build-info/settings.sh)). A push to `main` that changes an image's directory or `build.env` rebuilds that image ([.github/workflows/](.github/workflows/)). A build that no longer applies a patch fails.
+All build settings are in [build.env](build.env): source commits, the device tree release, `CONSOLE_MAIN`, `RPI5_FAN`, iPXE options, UEFI defaults. It is the only file that gives them a value: no script, Dockerfile, compose file or workflow has a default of its own, and a build that is not given one of its settings stops and names it ([build-info/settings.sh](build-info/settings.sh)). A push to `main` that changes an image's directory or `build.env` rebuilds that image ([.github/workflows/](.github/workflows/)). Each build workflow first runs the whole lint ([lint.yml](.github/workflows/lint.yml): shellcheck, actionlint, the patch-row, settings and stage-cleanup checks, compose files) on the commit it builds, and builds nothing when it fails. A build that no longer applies a patch fails.
 
 The Pi firmware can also be built on any Docker host with the same settings:
 
