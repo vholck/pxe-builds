@@ -236,9 +236,11 @@ func (p *poller) once(final bool) {
 	}
 	// Hand over only events older than every request still open, so the
 	// engine sees them in log order (a boot's first DHCP request before the
-	// TFTP requests that follow it).
+	// TFTP requests that follow it). The status files wait for the same
+	// mark (zero: everything was handed over).
+	var wm time.Time
 	if !final {
-		wm := now.Add(-5 * time.Second)
+		wm = now.Add(-5 * time.Second)
 		for _, tx := range p.dhcp.tx {
 			if tx.ev != nil && tx.ev.T.Before(wm) {
 				wm = tx.ev.T
@@ -271,7 +273,7 @@ func (p *poller) once(final bool) {
 	if readStatus(a.cfg.Paths.ISCSI, &iscsi) == "ok" {
 		ip = &iscsi
 	}
-	a.eng.Observe(np, ip)
+	a.eng.Observe(np, ip, wm)
 
 	a.eng.mu.Lock()
 	ds, ms := p.dnsTail.st, p.mbTail.st
