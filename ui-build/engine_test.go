@@ -1252,3 +1252,96 @@ func TestForeignReadInFirstFirmwareStage(t *testing.T) {
 		}
 	})
 }
+
+// A machine whose DHCP requests this server does not see (a virtual machine
+// behind the network of the host that runs it, whose own DHCP server names
+// this TFTP server): its restarts show only as its firmware fetching the iPXE
+// binary again, after the earlier start had run boot.ipxe and more. Seen on a
+// deployment (replayed here with documentation addresses): an x86-64 UEFI
+// virtual machine restarted every few minutes from 08:56 to 09:16, and all of
+// it was one boot. Each fetch of the iPXE binary after a boot that has
+// already run boot.ipxe is a new start, for each kind of iPXE binary; the
+// firmware's second fetch of the same binary a second later, and the default
+// chain target when it is an iPXE binary, are not.
+func TestRestartSeenOnlyAsIPXEDownload(t *testing.T) {
+	tftp := func(ts, file, ip string) string {
+		return ts + " dnsmasq-tftp[1]: sent @" + file + " to " + ip
+	}
+	// a start as the log shows it: the binary (twice for UEFI firmware, which
+	// asks for its size first), boot.ipxe, no host script, Matchbox, the menu
+	start := func(hm, bin, mac, ip string, twice bool) []string {
+		ts := "Dec  9 " + hm
+		l := []string{tftp(ts, bin, ip)}
+		if twice {
+			l = append(l, tftp(ts, bin, ip))
+		}
+		return append(l,
+			tftp(ts, "ipxe/boot.ipxe", ip),
+			ts+" dnsmasq-tftp[1]: file @ipxe/hosts/"+strings.ReplaceAll(mac, ":", "-")+".ipxe not found for "+ip,
+			tftp(ts, "ipxe/matchbox.ipxe", ip),
+			tftp(ts, "ipxe/menu.ipxe", ip))
+	}
+	starts := func(m *Machine) string {
+		var s []string
+		for _, b := range m.Boots {
+			s = append(s, b.Start.Format("15:04:05")+" "+b.Platform+" "+itoa(len(b.Events))+" events")
+		}
+		return strings.Join(s, "; ")
+	}
+	for _, c := range []struct {
+		name, mac, ip, bin, platform string
+		twice                        bool
+	}{
+		{"x86-64 UEFI", "02:00:00:00:00:21", "192.0.2.121", "ipxe/snponly-x86_64.efi", PfX86UEFI, true},
+		{"x86 BIOS", "02:00:00:00:00:22", "192.0.2.122", "ipxe/ipxe.kpxe", PfX86BIOS, false},
+		{"arm64 UEFI", "02:00:00:00:00:23", "192.0.2.123", "ipxe/snponly-arm64.efi", PfARM64, true},
+		{"U-Boot", "02:00:00:00:00:24", "192.0.2.124", "ipxe/snponly-arm64-rpi.efi", PfPi, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var log []string
+			for _, hm := range []string{"08:56:20", "08:59:16", "09:10:40", "09:11:48"} {
+				log = append(log, start(hm, c.bin, c.mac, c.ip, c.twice)...)
+			}
+			d := newDeployment(t)
+			d.write(t, "log/dnsmasq.log", fileLog(log...))
+			a := d.app(t, mustTime("2026-12-09T10:00:00Z"))
+			newPoller(a).once(true)
+			m, _ := lastBoot(t, a, c.mac)
+			if len(m.Boots) != 4 {
+				t.Fatalf("four starts recorded as %d boots: %s", len(m.Boots), starts(m))
+			}
+			for i, b := range m.Boots {
+				if b.Platform != c.platform || b.Stage != StChain || b.IP != c.ip || len(b.Events) != len(log)/4 {
+					t.Errorf("boot %d: %s, stage %d, address %s", i, starts(m), b.Stage, b.IP)
+				}
+			}
+		})
+	}
+
+	t.Run("chain target is an iPXE binary", func(t *testing.T) {
+		// the default chain target dnsmasq names is an iPXE binary: loading
+		// it is a step of the boot, not a restart
+		const mac, ip = "02:00:00:00:00:25", "192.0.2.125"
+		target := "tftp://192.0.2.10/ipxe/ipxe-x86_64.efi"
+		d := newDeployment(t)
+		d.write(t, "log/dnsmasq.log", fileLog(
+			"Dec  9 08:56:19 dnsmasq-dhcp[1]: 1 vendor class: PXEClient:Arch:00007:UNDI:003001",
+			"Dec  9 08:56:19 dnsmasq-dhcp[1]: 1 PXE(eth0) "+mac+" proxy",
+			"Dec  9 08:56:19 dnsmasq-dhcp[1]: 1 tags: eth0",
+			tftp("Dec  9 08:56:20", "ipxe/snponly-x86_64.efi", ip),
+			"Dec  9 08:56:23 dnsmasq-dhcp[1]: 2 vendor class: PXEClient:Arch:00007:UNDI:003001",
+			"Dec  9 08:56:23 dnsmasq-dhcp[1]: 2 user class: iPXE-mod",
+			"Dec  9 08:56:23 dnsmasq-dhcp[1]: 2 PXE(eth0) "+ip+" "+mac+" "+target,
+			"Dec  9 08:56:23 dnsmasq-dhcp[1]: 2 tags: custom, eth0",
+			tftp("Dec  9 08:56:24", "ipxe/boot.ipxe", ip),
+			"Dec  9 08:56:24 dnsmasq-tftp[1]: file @ipxe/hosts/02-00-00-00-00-25.ipxe not found for "+ip,
+			tftp("Dec  9 08:56:24", "ipxe/ipxe-x86_64.efi", ip),
+		))
+		a := d.app(t, mustTime("2026-12-09T10:00:00Z"))
+		newPoller(a).once(true)
+		m, b := lastBoot(t, a, mac)
+		if len(m.Boots) != 1 || !b.Default {
+			t.Errorf("%d boots (%s), default chain loaded %v", len(m.Boots), starts(m), b.Default)
+		}
+	})
+}

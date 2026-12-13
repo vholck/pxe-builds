@@ -30,9 +30,10 @@ import (
 //
 // Boots: the events of one MAC, in time order, grouped as described in
 // README.md ("Boots and stages"): a new boot starts after 15 minutes without
-// an event, or at a DHCP request from firmware (not from iPXE) when the boot
-// so far has already gone further than that firmware step by the logs (a
-// status file's sighting does not count, see Observe).
+// an event, or at a DHCP request from firmware (not from iPXE) or a fetch of
+// an iPXE binary (not the boot's chain target) when the boot so far has
+// already gone further than that step by the logs (a status file's sighting
+// does not count, see Observe).
 //
 // A Pi's model: a MAC is one board, so its model cannot change between
 // boots, but a file can be joined to the wrong machine (another host's read
@@ -553,6 +554,7 @@ const (
 	skNone     startKind = iota
 	skROM                // Pi boot ROM
 	skFirmware           // PC firmware, or a Pi's U-Boot or UEFI firmware
+	skIPXE               // an iPXE binary sent (not as the boot's chain target)
 )
 
 // boot returns the boot an event at t belongs to, starting a new one when
@@ -584,6 +586,14 @@ func (e *Engine) boot(m *Machine, t time.Time, sk startKind) *Boot {
 			start = (logStage(cur) >= StFirmware && !e.onlyBootcode(m.MAC, cur)) || t.Sub(cur.End) > romRepeat
 		case skFirmware:
 			start = logStage(cur) >= StIPXE || t.Sub(cur.End) > firmwareGap
+		case skIPXE:
+			// The firmware fetches the iPXE binary right after its own DHCP
+			// request, so after a boot that has run boot.ipxe it is a new
+			// start, also when this server does not see the firmware's
+			// DHCP (a virtual machine whose DHCP server names this one).
+			// The firmware's second fetch of it (UEFI asks for the size
+			// first) comes before boot.ipxe.
+			start = logStage(cur) >= StBoot || t.Sub(cur.End) > firmwareGap
 		}
 	}
 	if start {
@@ -783,7 +793,15 @@ func (e *Engine) addTFTP(t *TFTPEvent) bool {
 		m.IP = t.IP
 		e.dirtyM = true
 	}
-	b := e.boot(m, t.T, skNone)
+	sk := skNone
+	if in.stage == StIPXE {
+		sk = skIPXE
+		if n := len(m.Boots); n > 0 && chainPath(m.Boots[n-1].Chain) == t.Path {
+			// the default chain target is an iPXE binary: a step of the boot
+			sk = skNone
+		}
+	}
+	b := e.boot(m, t.T, sk)
 	if b.IP == "" || in.hostsMAC == mac {
 		// the first request's address, or the one that names the machine
 		b.IP = t.IP

@@ -219,7 +219,8 @@ A boot is the events of one MAC in time order. A new boot starts:
 
 - after 15 minutes without an event of that machine;
 - at a request of a Pi's boot ROM when the boot so far has already loaded firmware files (except bootcode.bin: a Pi 3's boot ROM loads it, and it asks DHCP again; in the firmware stage only the files from the board's own address count, see [The model of a Pi](#the-model-of-a-pi)), or more than 20 s after the last event;
-- at a request of a PC's firmware, or of a Pi's U-Boot or UEFI firmware (not of iPXE), when the boot so far has already loaded iPXE, or more than 60 s after the last event.
+- at a request of a PC's firmware, or of a Pi's U-Boot or UEFI firmware (not of iPXE), when the boot so far has already loaded iPXE, or more than 60 s after the last event;
+- at a fetch of an iPXE binary (`ipxe/*.efi`, `*.kpxe`) when the boot so far has already fetched `ipxe/boot.ipxe`, or more than 60 s after the last event. The firmware fetches the binary right after its DHCP request, so this is a restart also when this server does not see the firmware's DHCP (a virtual machine whose own DHCP server names this TFTP server). The firmware's second fetch of the same binary (UEFI asks for its size first) comes before `boot.ipxe` and stays in the boot, and so does an iPXE binary that is the boot's default chain target.
 
 A boot's address is that of its first request, replaced by the one the machine names itself in the boot: its address and MAC in one DHCP line, or its MAC in a requested path (another host's read, joined by time, can come first).
 
