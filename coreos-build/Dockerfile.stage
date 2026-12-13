@@ -1,13 +1,41 @@
 # Packages the assembled TFTP tree (assemble.sh) into the small coreos stage
-# image. Built in CI by
-# .github/workflows/build-coreos.yml; the build context must contain tftp/,
-# stage.sh, mirror.sh and record.sh (from build-info/).
+# image. Built in CI by .github/workflows/build-coreos.yml. The build context
+# must contain tftp/, stage.sh, mirror.sh and record.sh (from build-info/);
+# the named build context build-info is the directory build-info/ (for
+# settings.sh). By hand, from the top of the repository (the settings come
+# from build.env):
+#   set -a; . ./build.env; set +a; . build-info/settings.sh
+#   docker build $(settings_args coreos-build/Dockerfile.stage | sed 's/^/--build-arg /') \
+#     --build-context build-info=build-info -f coreos-build/Dockerfile.stage <context>
+
+# Fedora's signing keys for mirror.sh: the keyring coreos-installer verifies
+# the same signatures with, from the commit build.env pins. The build fails
+# when the file does not have the sha256 build.env gives for it.
+FROM alpine:3.24 AS keys
+RUN apk add --no-cache curl gnupg
+# Build settings, without defaults: their values are in build.env.
+ARG COREOS_SIGNING_KEYS_COMMIT
+ARG COREOS_SIGNING_KEYS_SHA256
+COPY --from=build-info settings.sh /settings.sh
+RUN set -eu; \
+    . /settings.sh; \
+    require_settings COREOS_SIGNING_KEYS_COMMIT COREOS_SIGNING_KEYS_SHA256; \
+    curl -fsSL --retry 3 -o /signing-keys.asc \
+      "https://raw.githubusercontent.com/coreos/coreos-installer/${COREOS_SIGNING_KEYS_COMMIT}/src/signing-keys.asc"; \
+    echo "${COREOS_SIGNING_KEYS_SHA256}  /signing-keys.asc" | sha256sum -c -; \
+    export GNUPGHOME=/tmp/gnupg; mkdir -m 700 "$GNUPGHOME"; \
+    gpg --batch --quiet --import /signing-keys.asc; \
+    gpg --batch --list-keys --keyid-format long; \
+    gpg --batch --export > /fedora-signing-keys.gpg; \
+    test -s /fedora-signing-keys.gpg
+
 FROM alpine:3.24
 
 # jq and record.sh: stage.sh writes build-info/coreos/settings.json at each start.
-# curl: mirror.sh downloads the live PXE files.
-RUN apk add --no-cache jq curl
+# curl: mirror.sh downloads the live PXE files; gpgv checks their signatures.
+RUN apk add --no-cache jq curl gpgv
 COPY record.sh /record.sh
+COPY --from=keys /fedora-signing-keys.gpg /usr/share/coreos-mirror/fedora-signing-keys.gpg
 
 COPY tftp/ /assets/tftp/
 COPY stage.sh /stage.sh

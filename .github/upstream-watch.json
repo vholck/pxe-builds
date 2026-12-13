@@ -1,5 +1,5 @@
 {
-  "_comment": "Watch list for .github/workflows/upstream-watch.yml. One entry per thing to follow; 'row' names the UPSTREAM-TRACKING.md row it belongs to. Types: patchwork-series, patchwork-search, github-item, github-search, github-branches, github-commits (every new commit with its full message; optional 'paths': regex on file paths, each commit names the files it changes that match), github-file, github-tags, github-releases (optional 'match': regex on the tag), web-index ('url' and 'match': every match of the regex on that page). Add an entry with every new tracker row.",
+  "_comment": "Watch list for .github/workflows/upstream-watch.yml. One entry per thing to follow; 'row' names the UPSTREAM-TRACKING.md row it belongs to. Types: patchwork-series, patchwork-search, github-item, github-search, github-branches (optional 'skip': regex on branch names to leave out), github-commits (every new commit with its full message; optional 'paths': regex on file paths, each commit names the files it changes that match), github-file, github-tags, github-releases (optional 'match': regex on the tag), web-index ('url' and 'match': every match of the regex on that page). Add an entry with every new tracker row.",
   "watch": [
     { "id": "uboot-series-rpi5-pcie", "type": "patchwork-series", "server": "https://patchwork.ozlabs.org", "series": 506901, "row": "U-Boot rpi5 RP1 set" },
     { "id": "uboot-series-rpi5-almost-complete", "type": "patchwork-series", "server": "https://patchwork.ozlabs.org", "series": 525225, "row": "U-Boot rpi5 RP1 set" },
@@ -58,7 +58,7 @@
     { "id": "rpi5-uefi-issue17", "type": "github-item", "repo": "NumberOneGit/rpi5-uefi", "number": 17, "row": "EDK2 rpi5/0006 (Pi 5 fan)" },
     { "id": "rpi5-uefi-issue33", "type": "github-item", "repo": "NumberOneGit/rpi5-uefi", "number": 33, "row": "EDK2 rpi5/0006 (Pi 5 fan)" },
     { "id": "rpi5-uefi-edk2-platforms-branches", "type": "github-branches", "repo": "NumberOneGit/edk2-platforms", "row": "EDK2 rpi5/0006 (Pi 5 fan)" },
-    { "id": "siderolabs-branches", "type": "github-branches", "repo": "siderolabs/sbc-raspberrypi", "row": "U-Boot rpi5 RP1 set" },
+    { "id": "siderolabs-branches", "type": "github-branches", "repo": "siderolabs/sbc-raspberrypi", "skip": "^renovate/", "row": "U-Boot rpi5 RP1 set" },
     { "id": "pftf-master", "type": "github-commits", "repo": "pftf/RPi4", "branch": "master", "row": "EDK2 Pi 3/4 rows" },
 
     { "id": "uboot-bcmgenet-rxid", "type": "github-file", "repo": "u-boot/u-boot", "path": "drivers/net/bcmgenet.c", "pattern": "PHY_INTERFACE_MODE_RGMII_RXID\\)\\s*\\n\\s*setbits_32\\([^;]*ID_MODE_DIS", "while_matching": "upstream still sets ID_MODE_DIS for rgmii-rxid: our 0001 is still needed", "row": "U-Boot 0001" },
@@ -78,6 +78,10 @@
 
     { "id": "uboot-tags", "type": "github-tags", "repo": "u-boot/u-boot", "row": "U-Boot pin (UBOOT_TAG)" },
     { "id": "ipxe-tags", "type": "github-tags", "repo": "ipxe/ipxe", "row": "iPXE pin" },
+    { "id": "pi-address-prefixes", "type": "web-index", "url": "https://standards-oui.ieee.org/oui/oui.csv", "match": "MA-L,[0-9A-F]{6},\"?Raspberry Pi[^,\"]*", "row": "Other: Raspberry Pi address prefixes" },
+    { "id": "coreos-installer-signing-keys", "type": "github-file", "repo": "coreos/coreos-installer", "path": "src/signing-keys.asc", "pattern": "BEGIN PGP PUBLIC KEY BLOCK", "hash": true, "while_matching": "coreos-installer still ships its keyring in this file", "row": "Other: Fedora signing keys pin (COREOS_SIGNING_KEYS_COMMIT)" },
+    { "id": "coreos-installer-releases", "type": "github-releases", "repo": "coreos/coreos-installer", "row": "Other: Fedora signing keys pin (COREOS_SIGNING_KEYS_COMMIT)" },
+    { "id": "fcos-stable-major", "type": "web-index", "url": "https://builds.coreos.fedoraproject.org/streams/stable.json", "match": "\"release\": *\"[0-9]+[.]", "row": "Other: Fedora signing keys pin (COREOS_SIGNING_KEYS_COMMIT)" },
     { "id": "dnsmasq-image-tags", "type": "github-tags", "repo": "poseidon/dnsmasq", "row": "Other: dnsmasq 2.91 pin" },
     { "id": "matchbox-releases", "type": "github-releases", "repo": "poseidon/matchbox", "row": "Other: Matchbox main build" },
     { "id": "ganesha-nofile", "type": "github-search", "q": "repo:nfs-ganesha/nfs-ganesha repo:nfs-ganesha/ntirpc RLIMIT_NOFILE OR nofile OR \"hook failed\"", "row": "Other: nfs-ganesha open-file limit" },
@@ -102,6 +106,8 @@
 
     { "id": "proxmox-ve-iso", "type": "web-index", "url": "https://download.proxmox.com/iso/SHA256SUMS", "match": "proxmox-ve_[0-9]+[.][0-9]+-[0-9]+[.]iso", "row": "Proxmox VE ISO (proxmox-build)" },
     { "id": "proxmox-auto-install-assistant", "type": "web-index", "url": "http://download.proxmox.com/debian/pve/dists/trixie/pve-no-subscription/binary-amd64/Packages", "match": "proxmox-auto-install-assistant_[^_/ ]+_amd64[.]deb", "row": "Proxmox VE ISO (proxmox-build)" },
-    { "id": "proxmox-ve-iscsi-disk", "type": "web-index", "url": "http://download.proxmox.com/debian/pve/dists/trixie/pve-no-subscription/binary-amd64/Packages", "match": "pve-manager_[0-9]+[.][0-9]+", "row": "Proxmox VE on an iSCSI disk (iscsi-build)" }
+    { "id": "proxmox-ve-iscsi-disk", "type": "web-index", "url": "http://download.proxmox.com/debian/pve/dists/trixie/pve-no-subscription/binary-amd64/Packages", "match": "pve-manager_[0-9]+[.][0-9]+", "row": "Proxmox VE on an iSCSI disk (iscsi-build)" },
+    { "id": "initramfs-tools-configure-networking", "type": "web-index", "url": "https://salsa.debian.org/kernel-team/initramfs-tools/-/raw/debian/latest/scripts/functions", "match": "log_begin_msg \"Waiting up to \\$\\{netdevwait\\}[^]*?for ROUNDTTT", "row": "Debian roots (roots-build): initramfs script scripts/nfs-top/bootif-final-name" },
+    { "id": "initramfs-tools-versions", "type": "web-index", "url": "https://sources.debian.org/api/src/initramfs-tools/", "match": "\"version\":\"[0-9][^\"]*\"", "row": "Debian roots (roots-build): initramfs script scripts/nfs-top/bootif-final-name" }
   ]
 }

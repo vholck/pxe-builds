@@ -41,7 +41,10 @@
 # In the root:
 #   - Debian's kernel and an initramfs that mounts an NFS root on any machine
 #     (all drivers, NFS and overlay modules, and the network drivers of the
-#     machines the root is for; see check-root.sh)
+#     machines the root is for; see check-root.sh), and a script in it that
+#     waits for the boot interface's final name before initramfs-tools looks
+#     the interface up by BOOTIF= (a rename by udev after that lookup hung
+#     the boot)
 #   - boot/netboot/vmlinuz and boot/netboot/initrd.img: copies of the newest
 #     kernel and initramfs under fixed names, kept up to date by a hook at
 #     every kernel or initramfs update; iPXE loads them from there over NFS
@@ -189,6 +192,76 @@ for m in $nics; do
 done
 HOOK
 chmod 755 "$r/etc/initramfs-tools/hooks/netboot-nics"
+
+# The boot interface under its final name. With BOOTIF=01-<mac> and no
+# interface in ip=, initramfs-tools' configure_networking looks the card up by
+# its MAC address and keeps the name the card has at that moment; only then
+# does it wait for udev. When udev renames the card after the lookup (eth0 to
+# end0 on a Raspberry Pi, to enp1s0 or similar on a PC), every later try asks
+# for the old name and the boot hangs without its root ("ipconfig: eth0:
+# SIOCGIFINDEX: No such device"; initramfs-tools 0.148.4 in trixie to 0.151
+# in sid). This script runs before that lookup (nfs-top comes before
+# configure_networking) and waits until the card is there and udev has
+# finished with it.
+mkdir -p "$r/etc/initramfs-tools/scripts/nfs-top"
+cat > "$r/etc/initramfs-tools/scripts/nfs-top/bootif-final-name" <<'HOOK'
+#!/bin/sh
+# Written by get-debian-root.sh: wait until the card named by BOOTIF= has the
+# name udev gives it, before initramfs-tools' configure_networking looks it up
+# by its MAC address and keeps the name it finds.
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "${1-}" in prereqs) prereqs; exit 0 ;; esac
+
+[ -n "${BOOTIF-}" ] || exit 0
+# An interface named in ip= (sixth field) is taken by that name: no lookup.
+field6() ( IFS=:; set -f; set -- ${IP-}; echo "${6-}" )
+[ -z "$(field6)" ] || exit 0
+
+. /scripts/functions
+
+# 01-aa-bb-cc-dd-ee-ff to aa:bb:cc:dd:ee:ff, as configure_networking does
+mac=
+IFS=-
+for x in ${BOOTIF#*-}; do mac="${mac:+$mac:}$x"; done
+unset IFS
+by_mac() {
+	for d in /sys/class/net/*; do
+		if [ -f "$d/address" ] && [ "$(cat "$d/address")" = "$mac" ]; then
+			echo "${d##*/}"
+			return 0
+		fi
+	done
+	return 1
+}
+uptime_s() { read -r u _ < /proc/uptime; echo "${u%.*}"; }
+nap() { sleep 0.2 2>/dev/null || sleep 1; }
+
+# The card: up to 60 s (configure_networking keeps waiting after that).
+end=$(( $(uptime_s) + 60 ))
+until first=$(by_mac); do
+	[ "$(uptime_s)" -lt "$end" ] || exit 0
+	nap
+done
+# udev is done with the card when its event queue is empty: the rename, if
+# any, has happened then. The pause covers the moment between the card's
+# appearance in /sys and the kernel's event for it.
+nap
+end=$(( $(uptime_s) + 60 ))
+until wait_for_udev 10; do
+	if [ "$(uptime_s)" -ge "$end" ]; then
+		log_warning_msg "boot interface $mac: udev still busy after 60 s; going on as $(by_mac)"
+		exit 0
+	fi
+done
+now=$(by_mac)
+if [ "$now" != "$first" ]; then
+	log_success_msg "boot interface $mac: $first is now $now (renamed by udev before the network is set up)"
+else
+	log_success_msg "boot interface $mac: $now"
+fi
+HOOK
+chmod 755 "$r/etc/initramfs-tools/scripts/nfs-top/bootif-final-name"
 
 # The newest kernel and initramfs under fixed names, for iPXE. Run by the
 # kernel packages and by update-initramfs.

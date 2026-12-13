@@ -55,7 +55,7 @@ func TestRoutesCarryInstanceName(t *testing.T) {
 			t.Errorf("machines page lacks %q", want)
 		}
 	}
-	if w := do(t, h, "GET", "/machines/52:54:00:00:00:99", lanClient, nil, nil); w.Code != 404 {
+	if w := do(t, h, "GET", "/machines/02:00:00:00:00:99", lanClient, nil, nil); w.Code != 404 {
 		t.Errorf("unknown machine: %d", w.Code)
 	}
 	if w := do(t, h, "GET", "/api/v1/machines/nonsense", lanClient, nil, nil); w.Code != 400 {

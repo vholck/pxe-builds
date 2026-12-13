@@ -13,7 +13,8 @@ nothing else carries a default of its own. This fails when:
 3. The lists of an image disagree. Each firmware image names its settings in
    two places that Docker needs anyway: the ARGs of its Dockerfile (image
    build) and the require_settings call of its build script (run time); CI
-   passes exactly those (build-info/settings.sh). Checked: the build script
+   passes exactly those (build-info/settings.sh). The coreos image does the
+   same with Dockerfile.stage and assemble.sh. Checked: the build script
    requires every setting it reads and nothing that is not in build.env; the
    compose file lists exactly the same names, by name only; a setting a
    Dockerfile RUN step uses is declared as ARG; every setting of build.env is
@@ -46,6 +47,9 @@ IMAGES = {
     "ipxe-build": ("ipxe-build/Dockerfile", "ipxe-build/build-ipxe.sh", None),
     "rpi-uboot-build": ("rpi-uboot-build/Dockerfile", "rpi-uboot-build/build.sh", "rpi-uboot-build/docker-compose.yml"),
     "rpi-uefi-build": ("rpi-uefi-build/Dockerfile", "rpi-uefi-build/build.sh", "rpi-uefi-build/docker-compose.yml"),
+    # the stage image's Dockerfile and assemble.sh, which records the settings
+    # and puts them into the image tag
+    "coreos-build": ("coreos-build/Dockerfile.stage", "coreos-build/assemble.sh", None),
 }
 
 errors = []

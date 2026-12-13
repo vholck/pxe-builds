@@ -96,13 +96,19 @@ type MachinesView struct {
 	LogState     string       `json:"log_state"`
 }
 
-func platformLabel(platform, firmware, model string) string {
+func platformLabel(platform, firmware, model, modelBy string) string {
 	s := platform
 	if s == "" {
 		return "unknown"
 	}
 	if platform == PfPi && model != "" {
 		s = "Raspberry Pi " + model
+		switch modelBy {
+		case ModelFileName:
+			s += " (model guessed from a file name)"
+		case ModelEarlier:
+			s += " (model from an earlier boot)"
+		}
 	}
 	// the firmware is named for a Pi only: the platform of a PC already says it
 	if platform == PfPi && firmware != "" {
@@ -291,7 +297,7 @@ func clip(s string, n int) string {
 }
 
 func bootView(b *Boot, withEvents bool) *BootView {
-	v := &BootView{Start: b.Start, End: b.End, IP: b.IP, Platform: platformLabel(b.Platform, b.Firmware, b.PiModel),
+	v := &BootView{Start: b.Start, End: b.End, IP: b.IP, Platform: platformLabel(b.Platform, b.Firmware, b.PiModel, b.ModelBy),
 		Stage: b.Stage, GotTo: b.gotTo(), Decided: b.decidedText(), Chain: b.Chain, Dropped: b.Dropped}
 	for _, m := range b.Markers {
 		v.Markers = append(v.Markers, markerText(m))
@@ -341,7 +347,7 @@ func (a *App) snapshot() ([]Machine, []*Address, string) {
 
 func (a *App) row(m *Machine, mb *MatchboxData, chain string) MachineRow {
 	r := MachineRow{MAC: m.MAC, Name: m.Name, Note: m.Note, Serial: m.Serial,
-		Platform: platformLabel(m.Platform, m.Firmware, m.PiModel), IP: m.IP,
+		Platform: platformLabel(m.Platform, m.Firmware, m.PiModel, m.ModelBy), IP: m.IP,
 		FirstSeen: m.FirstSeen, LastSeen: m.LastSeen, BootCount: len(m.Boots)}
 	r.Decision = a.decide(m, mb, chain)
 	if n := len(m.Boots); n > 0 {
@@ -446,10 +452,13 @@ type RootsView struct {
 
 // uses maps every root and disk named by a machine's current decision to the
 // machines.
-func (a *App) usesMap() (roots, disks map[string][]MachineRef, ipRef func(string) *MachineRef) {
+// whose names the machine of a client or connection the status files list
+// (the engine's statusMachine: the machine the boots give it to), nil when
+// it belongs to none.
+func (a *App) usesMap() (roots, disks map[string][]MachineRef, whose func(sighting) *MachineRef) {
 	v := a.machinesView()
 	roots, disks = map[string][]MachineRef{}, map[string][]MachineRef{}
-	byIP := map[string]MachineRef{}
+	names := map[string]string{}
 	for _, r := range v.Machines {
 		ref := MachineRef{MAC: r.MAC, Name: r.Name, IP: r.IP}
 		for _, x := range r.Decision.Uses.NFSRoots {
@@ -458,42 +467,29 @@ func (a *App) usesMap() (roots, disks map[string][]MachineRef, ipRef func(string
 		for _, x := range r.Decision.Uses.Disks {
 			disks[x] = append(disks[x], ref)
 		}
-		if r.IP != "" {
-			if old, ok := byIP[r.IP]; !ok || old.MAC == "" {
-				byIP[r.IP] = ref
-			}
-		}
+		names[r.MAC] = r.Name
 	}
-	// the current owner of an address, from the bindings
-	a.eng.mu.RLock()
-	cur := map[string]string{}
-	last := map[string]time.Time{}
-	for _, b := range a.eng.Bindings {
-		if !b.Last.Before(last[b.IP]) {
-			cur[b.IP], last[b.IP] = b.MAC, b.Last
+	whose = func(s sighting) *MachineRef {
+		a.eng.mu.RLock()
+		m := a.eng.statusMachine(s)
+		a.eng.mu.RUnlock()
+		if m == nil {
+			return nil
 		}
+		name, shown := names[m.MAC]
+		if !shown {
+			// a hidden machine (UI_HIDE_MACS) is named on no page
+			return nil
+		}
+		return &MachineRef{MAC: m.MAC, Name: name, IP: s.IP}
 	}
-	a.eng.mu.RUnlock()
-	ipRef = func(ip string) *MachineRef {
-		if mac, ok := cur[ip]; ok {
-			for _, r := range v.Machines {
-				if r.MAC == mac {
-					return &MachineRef{MAC: r.MAC, Name: r.Name, IP: ip}
-				}
-			}
-		}
-		if r, ok := byIP[ip]; ok {
-			return &r
-		}
-		return nil
-	}
-	return roots, disks, ipRef
+	return roots, disks, whose
 }
 
 func (a *App) rootsView() RootsView {
 	var st NFSStatus
 	v := RootsView{State: readStatus(a.cfg.Paths.NFS, &st)}
-	roots, _, ipRef := a.usesMap()
+	roots, _, whose := a.usesMap()
 	switch v.State {
 	case "missing":
 		v.Note = "No status.json in " + a.cfg.Paths.NFS + ": the nfs service is off, older than its status file, or its data directory is not mounted here."
@@ -522,7 +518,8 @@ func (a *App) rootsView() RootsView {
 		v.Roots = append(v.Roots, r)
 	}
 	for _, c := range st.Clients {
-		v.Clients = append(v.Clients, NFSClientRow{IP: c.IP, Machine: ipRef(c.IP), NFSv3: c.NFSv3, NFSv4: c.NFSv4, LastSeen: c.LastSeen})
+		v.Clients = append(v.Clients, NFSClientRow{IP: c.IP, Machine: whose(nfsSighting(c.IP, c.NFSv3, c.NFSv4, c.LastSeen)),
+			NFSv3: c.NFSv3, NFSv4: c.NFSv4, LastSeen: c.LastSeen})
 	}
 	for r, ms := range roots {
 		if !listed[r] {
@@ -570,7 +567,7 @@ type DisksView struct {
 func (a *App) disksView() DisksView {
 	var st ISCSIStatus
 	v := DisksView{State: readStatus(a.cfg.Paths.ISCSI, &st)}
-	_, disks, ipRef := a.usesMap()
+	_, disks, whose := a.usesMap()
 	switch v.State {
 	case "missing":
 		v.Note = "No status.json in " + a.cfg.Paths.ISCSI + ": the iscsi service is off, older than its status file, or its data directory is not mounted here."
@@ -590,7 +587,7 @@ func (a *App) disksView() DisksView {
 			r.Target = *d.Target
 		}
 		for _, c := range d.Connected {
-			r.Connected = append(r.Connected, ConnRow{c.Initiator, c.IP, ipRef(c.IP)})
+			r.Connected = append(r.Connected, ConnRow{c.Initiator, c.IP, whose(iscsiSighting(st.Updated, d.Name, c.Initiator, c.IP))})
 		}
 		listed[d.Name] = true
 		v.Disks = append(v.Disks, r)

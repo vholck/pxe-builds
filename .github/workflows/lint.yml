@@ -1,12 +1,21 @@
 name: Lint
 
-# Static checks only; nothing is built or deployed.
+# Static checks only; nothing is built or deployed. Every build workflow
+# calls this workflow first and builds only when it passes, so a commit that
+# fails the lint is not built, pushed or pinned.
 
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref the calling build checks out; empty = the commit of the run
+        type: string
+        required: false
+        default: ''
 
 jobs:
   lint:
@@ -16,6 +25,10 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6
+        with:
+          # a build workflow passes the ref it builds (its ref input), so the
+          # lint checks the same commit
+          ref: ${{ inputs.ref }}
 
       - name: Shell scripts (shellcheck)
         run: |
@@ -43,6 +56,11 @@ jobs:
       - name: build.env is the only source of build settings
         run: |
           python3 .github/scripts/check-settings.py
+
+      - name: MAC addresses only from the example range (README)
+        run: |
+          python3 .github/scripts/check-example-macs.py --self-test
+          python3 .github/scripts/check-example-macs.py
 
       - name: Stage scripts delete only what their manifest lists
         run: |

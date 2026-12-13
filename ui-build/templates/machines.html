@@ -20,11 +20,11 @@
 {{end}}
 {{if $d.Unknown}}
 <h2>Addresses without a known MAC</h2>
-<p class="sub">TFTP requests that could not be joined to a MAC address (no neighbour-table entry, no request that names the MAC, and no single ProxyDHCP answer close in time).</p>
+<p class="sub">TFTP requests that could not be joined to a MAC address (no neighbour-table entry, no request that names the MAC, and no single ProxyDHCP answer close in time), and NFS clients that no machine's boot at that address accounts for.</p>
 <table class="list">
 <thead><tr><th>Address</th><th>Requests</th><th>Last</th><th>Recent files</th></tr></thead>
 <tbody>
-{{range $d.Unknown}}<tr><td data-label="Address"><code>{{.IP}}</code></td><td data-label="Requests">{{.Requests}}</td><td data-label="Last">{{short .Last}} <span class="sub">{{age .Last}}</span></td><td data-label="Files" class="paths">{{join .Paths ", "}}</td></tr>{{end}}
+{{range $d.Unknown}}<tr><td data-label="Address"><code>{{.IP}}</code></td><td data-label="Requests">{{.Requests}}</td><td data-label="Last">{{short .Last}} <span class="sub">{{age .Last}}</span></td><td data-label="Files" class="paths">{{join .Paths ", "}}{{if .Root}}{{if .Paths}}; {{end}}{{.Root}}, last seen {{short .RootSeen}}{{end}}</td></tr>{{end}}
 </tbody>
 </table>
 {{end}}

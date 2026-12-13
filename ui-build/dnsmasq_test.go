@@ -104,7 +104,7 @@ func TestDHCPAssembler(t *testing.T) {
 	feed("1034946332 bootfile name: tftp://192.0.2.10/ipxe/netbootxyz.ipxe")
 	// a PC firmware's request to port 4011
 	feed("2541881635 vendor class: PXEClient:Arch:00000:UNDI:002001")
-	feed("2541881635 PXE(eth0) 192.0.2.50 52:54:00:00:00:10 ipxe/ipxe.kpxe")
+	feed("2541881635 PXE(eth0) 192.0.2.50 02:00:00:00:00:10 ipxe/ipxe.kpxe")
 	// a phone: no PXE line, no event
 	feed("887504649 available DHCP subnet: 192.0.2.1/255.255.255.0")
 	feed("887504649 vendor class: android-dhcp-17")
@@ -123,7 +123,7 @@ func TestDHCPAssembler(t *testing.T) {
 		case k.ipxe:
 			byKind["ipxe"]++
 		case e.Port4011:
-			if e.IP != "192.0.2.50" || e.MAC != "52:54:00:00:00:10" || e.Arch != 0 || k.platform != PfX86BIOS {
+			if e.IP != "192.0.2.50" || e.MAC != "02:00:00:00:00:10" || e.Arch != 0 || k.platform != PfX86BIOS {
 				t.Errorf("port 4011 event %+v", e)
 			}
 			byKind["4011"]++
