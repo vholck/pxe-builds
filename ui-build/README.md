@@ -259,7 +259,7 @@ The boot scripts of these images ask the TFTP server for a file under `ipxe/log/
 | x86 BIOS | client architecture 0 without dnsmasq's tag `pi`; `ipxe.kpxe` or `undionly.kpxe` |
 | x86-64 UEFI | client architecture 7 or 9; `snponly-x86_64.efi` |
 | arm64 UEFI | client architecture 11 without the tag `pi` |
-| Raspberry Pi | dnsmasq's tag `pi` (by MAC prefix) |
+| Raspberry Pi | dnsmasq's tag `pi` (by what the boot code sends, or by MAC prefix) |
 | Pi model | the firmware files it loads: `start4.elf`, `bcm2711`, `rpi4` = Pi 4; `bootcode.bin`, `start.elf`, `bcm2710`/`bcm2837`, `rpi3` = Pi 3; `bcm2712`, `rpi5` = Pi 5 |
 | Pi under U-Boot | `u-boot-rpi*.bin` sent, `ipxe/snponly-arm64-rpi.efi` sent (U-Boot's fixed file name), or a DHCP request with the plain vendor class `PXEClient` after the boot ROM |
 | Pi under UEFI | `RPI_EFI.fd` sent, a DHCP request with client architecture 11 from a Pi that is not iPXE, or `ipxe/snponly-arm64.efi` sent to a Pi |
