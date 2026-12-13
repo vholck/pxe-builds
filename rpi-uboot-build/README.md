@@ -32,6 +32,7 @@ docker run --rm -v /srv/tftp:/out -e PUID=1000 -e PGID=1000 ghcr.io/vholck/pxe-b
 
 In a compose deployment it is a one-shot service that the TFTP server waits for. At every start it:
 
+- logs what it publishes: each component of `build-info/rpi-uboot/build.json` (see [Records](#records)), or the older per-model files `<model>.txt` of an image from before the records.
 - copies each file under a temporary name and renames it, so a client never downloads a half-written file. `config.txt` and `tryboot.txt` go last: they point at `rpi/`, which has to be complete before a Pi reads them.
 - gives what it wrote to the owner `PUID`:`PGID` (default `500`:`500`), file by file. These are the only variables it reads.
 - writes the list of the files it published to `build-info/rpi-uboot/published-files`, and deletes only files on the list of the previous start that the new image no longer ships. Anything else in the TFTP root is left alone: a per-device `<serial>/` directory, other images' files, files you put there yourself.
