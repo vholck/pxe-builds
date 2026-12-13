@@ -44,6 +44,11 @@ jobs:
         run: |
           python3 .github/scripts/check-settings.py
 
+      - name: MAC addresses only from the example range (README)
+        run: |
+          python3 .github/scripts/check-example-macs.py --self-test
+          python3 .github/scripts/check-example-macs.py
+
       - name: Stage scripts delete only what their manifest lists
         run: |
           sh .github/scripts/test-stage-cleanup.sh

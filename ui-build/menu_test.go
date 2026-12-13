@@ -84,14 +84,14 @@ func menuDeployment(t *testing.T) (*deployment, *App) {
 	group("bad-template", `{"id": "bad-template", "profile": "by-mac", "selector": {"menu": "by-mac"}, "metadata": {"menu": {"arch": ["x86_64", "arm64"]}}}`)
 	profile("by-mac", `"ignition_id": "absent.yaml", "boot": {"kernel": "https://example.org/k", "initrd": [], "args": ["ignition.config.url=http://${next-server}:8080/ignition?mac=${mac:hexhyp}"]}`)
 	// a machine's own group is no offer
-	group("own", `{"id": "own", "profile": "live-x86", "selector": {"mac": "52:54:00:00:00:77"}}`)
+	group("own", `{"id": "own", "profile": "live-x86", "selector": {"mac": "02:00:00:00:00:77"}}`)
 
 	d.write(t, "nfs/status.json", `{"updated": "2026-12-03T20:59:50Z",
 	 "clean": [{"name": "debian-arm64", "versioned": false, "current": null, "versions": [], "mounted_below": []},
 	           {"name": "raspios", "versioned": false, "current": null, "versions": [], "mounted_below": []}],
 	 "machine": [{"name": "debian-dc-a6-32-00-00-04", "layered_on": null, "changes_bytes": null}], "clients": []}`)
 	d.write(t, "iscsi/status.json", `{"updated": "2026-12-03T20:59:50Z", "bases": [],
-	 "disks": [{"name": "debian-52-54-00-00-00-11", "size": 1, "used": 1, "target": null, "connected": []}]}`)
+	 "disks": [{"name": "debian-02-00-00-00-00-11", "size": 1, "used": 1, "target": null, "connected": []}]}`)
 	a := d.app(t, mustTime(menuNow))
 	a.cfg.Menu = true
 	return d, a
@@ -129,9 +129,9 @@ func TestMenuPerPlatform(t *testing.T) {
 		q    string // what ipxe/menu.ipxe sends beside the MAC
 		want string
 	}{
-		{"x86 BIOS", &Machine{MAC: "52:54:00:00:00:10", Platform: PfX86BIOS}, "arch=i386&platform=pcbios",
+		{"x86 BIOS", &Machine{MAC: "02:00:00:00:00:10", Platform: PfX86BIOS}, "arch=i386&platform=pcbios",
 			"install-x86 live-x86"},
-		{"x86-64 UEFI", &Machine{MAC: "52:54:00:00:00:11", Platform: PfX86UEFI}, "arch=x86_64&platform=efi",
+		{"x86-64 UEFI", &Machine{MAC: "02:00:00:00:00:11", Platform: PfX86UEFI}, "arch=x86_64&platform=efi",
 			"install-x86 live-x86 own-disk x86-uefi"},
 		{"Pi 3, U-Boot", pi("b8:27:eb:00:00:03", "3", FwUBoot), "arch=arm64&platform=efi", "debian-shared-arm raspios-4"},
 		{"Pi 3, UEFI", pi("b8:27:eb:00:00:03", "3", FwUEFI), "arch=arm64&platform=efi", "arm-uefi debian-shared-arm raspios-4"},
@@ -139,18 +139,18 @@ func TestMenuPerPlatform(t *testing.T) {
 		{"Pi 4, UEFI", pi("dc:a6:32:00:00:04", "4", FwUEFI), "arch=arm64&platform=efi", "arm-uefi debian-own debian-shared-arm raspios-4"},
 		{"Pi 5, U-Boot", pi("2c:cf:67:00:00:05", "5", FwUBoot), "arch=arm64&platform=efi", "debian-shared-arm raspios-5"},
 		{"Pi 5, UEFI", pi("2c:cf:67:00:00:05", "5", FwUEFI), "arch=arm64&platform=efi", "arm-uefi debian-shared-arm raspios-5"},
-		{"arm64 UEFI, not a Pi", &Machine{MAC: "52:54:00:00:00:12", Platform: PfARM64}, "arch=arm64&platform=efi",
+		{"arm64 UEFI, not a Pi", &Machine{MAC: "02:00:00:00:00:12", Platform: PfARM64}, "arch=arm64&platform=efi",
 			"arm-uefi debian-shared-arm"},
 		// machines the ui has not seen boot: only what iPXE says
-		{"unseen x86 BIOS", nil, "mac=52-54-00-00-00-20&arch=i386&platform=pcbios", "install-x86 live-x86"},
-		{"unseen x86 BIOS, no platform", nil, "mac=52-54-00-00-00-20&arch=i386", "install-x86 live-x86"},
-		{"unseen x86-64 UEFI", nil, "mac=52-54-00-00-00-21&arch=x86_64&platform=efi", "install-x86 live-x86 x86-uefi"},
-		{"unseen arm64, not a Pi", nil, "mac=52-54-00-00-00-22&arch=arm64&platform=efi", "arm-uefi debian-shared-arm"},
+		{"unseen x86 BIOS", nil, "mac=02-00-00-00-00-20&arch=i386&platform=pcbios", "install-x86 live-x86"},
+		{"unseen x86 BIOS, no platform", nil, "mac=02-00-00-00-00-20&arch=i386", "install-x86 live-x86"},
+		{"unseen x86-64 UEFI", nil, "mac=02-00-00-00-00-21&arch=x86_64&platform=efi", "install-x86 live-x86 x86-uefi"},
+		{"unseen arm64, not a Pi", nil, "mac=02-00-00-00-00-22&arch=arm64&platform=efi", "arm-uefi debian-shared-arm"},
 		// a Pi by its MAC prefix, model and firmware not known: only what fits every Pi
 		{"unseen Pi", nil, "mac=d8-3a-dd-00-00-06&arch=arm64&platform=efi", "debian-shared-arm"},
 		{"unseen Pi, told by hand", nil, "mac=d8-3a-dd-00-00-06&arch=arm64&model=rpi5&firmware=uefi", "arm-uefi debian-shared-arm raspios-5"},
 		// what iPXE says now wins over an older boot: the same MAC as a UEFI machine before, a BIOS one now
-		{"BIOS now, UEFI before", &Machine{MAC: "52:54:00:00:00:11", Platform: PfX86UEFI}, "arch=i386&platform=pcbios",
+		{"BIOS now, UEFI before", &Machine{MAC: "02:00:00:00:00:11", Platform: PfX86UEFI}, "arch=i386&platform=pcbios",
 			"install-x86 live-x86 own-disk"},
 		{"no arch at all", nil, "", ""},
 		{"an architecture no offer is for", nil, "arch=riscv64", ""},
@@ -205,10 +205,10 @@ func TestMenuPerPlatform(t *testing.T) {
 	}
 	// a machine with its own group on that profile: Matchbox takes the offer
 	// for a request with both labels, the machine's group for mac alone
-	if g := mb.selectGroup(map[string]string{"mac": "52:54:00:00:00:77", "menu": "live-x86"}); g == nil || g.ID != "menu-live-x86" {
+	if g := mb.selectGroup(map[string]string{"mac": "02:00:00:00:00:77", "menu": "live-x86"}); g == nil || g.ID != "menu-live-x86" {
 		t.Errorf("mac and menu: %v", g)
 	}
-	if g := mb.selectGroup(map[string]string{"mac": "52:54:00:00:00:77", "menu": ""}); g == nil || g.ID != "own" {
+	if g := mb.selectGroup(map[string]string{"mac": "02:00:00:00:00:77", "menu": ""}); g == nil || g.ID != "own" {
 		t.Errorf("mac and an empty menu: %v", g)
 	}
 	if got := reasons(v, "debian-shared-arm"); got != "" {
@@ -236,13 +236,13 @@ func TestMenuNeedsRunningServices(t *testing.T) {
 	// the nfs service stopped: its status file is old
 	d.write(t, "nfs/status.json", `{"updated": "2026-12-03T20:00:00Z", "clean": [{"name": "debian-arm64", "versioned": false, "current": null, "versions": [], "mounted_below": []}], "machine": [], "clients": []}`)
 	mb := loadMatchbox(a.cfg.Paths.Matchbox)
-	v := a.menuView(nil, "52:54:00:00:00:30", q, &mb)
+	v := a.menuView(nil, "02:00:00:00:00:30", q, &mb)
 	if got := reasons(v, "debian-shared-arm"); !strings.Contains(got, "which is not running") {
 		t.Errorf("stale nfs status: %q", got)
 	}
 	// Matchbox off: no offer can boot
 	a.cfg.Matchbox = "off"
-	v = a.menuView(nil, "52:54:00:00:00:30", q, &mb)
+	v = a.menuView(nil, "02:00:00:00:00:30", q, &mb)
 	if offered(v) != "" || !strings.Contains(reasons(v, "arm-uefi"), "Matchbox is off") {
 		t.Errorf("Matchbox off: offered %q, %q", offered(v), reasons(v, "arm-uefi"))
 	}
@@ -250,7 +250,7 @@ func TestMenuNeedsRunningServices(t *testing.T) {
 	a.cfg.Matchbox = "on"
 	d.write(t, "matchbox/groups/steals.json", `{"id": "steals", "profile": "live-x86", "selector": {"uuid": "u-1"}}`)
 	mb = loadMatchbox(a.cfg.Paths.Matchbox)
-	m := &Machine{MAC: "52:54:00:00:00:31", Platform: PfX86UEFI, Labels: map[string]string{"mac": "52:54:00:00:00:31", "uuid": "u-1", "arch": "x86_64"}}
+	m := &Machine{MAC: "02:00:00:00:00:31", Platform: PfX86UEFI, Labels: map[string]string{"mac": "02:00:00:00:00:31", "uuid": "u-1", "arch": "x86_64"}}
 	v = a.menuView(m, m.MAC, nil, &mb)
 	if got := reasons(v, "live-x86"); !strings.Contains(got, "Matchbox would answer this entry with group steals") {
 		t.Errorf("tie: %q", got)
@@ -260,13 +260,13 @@ func TestMenuNeedsRunningServices(t *testing.T) {
 func TestMenuScript(t *testing.T) {
 	_, a := menuDeployment(t)
 	h := a.handler()
-	w := do(t, h, "GET", "/menu.ipxe?mac=52-54-00-00-00-21&arch=x86_64&platform=efi", lanClient, nil, nil)
+	w := do(t, h, "GET", "/menu.ipxe?mac=02-00-00-00-00-21&arch=x86_64&platform=efi", lanClient, nil, nil)
 	s := w.Body.String()
 	if w.Code != 200 || !strings.HasPrefix(s, "#!ipxe\n") || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/plain") {
 		t.Fatalf("%d %s\n%s", w.Code, w.Header().Get("Content-Type"), s)
 	}
 	for _, want := range []string{
-		"# Boot menu of instance test-lab for 52:54:00:00:00:21 (x86_64, uefi)",
+		"# Boot menu of instance test-lab for 02:00:00:00:00:21 (x86_64, uefi)",
 		"menu test-lab: systems of boot server ${next-server}",
 		// a section key becomes its heading; no section is the plain heading, after it
 		"item --gap Live systems (run from RAM or a shared root, nothing is kept):\nitem o1 Debian live\n",
@@ -345,15 +345,15 @@ func TestMenuScript(t *testing.T) {
 // request, which decide what the machine boots by itself.
 func TestMenuBootInLog(t *testing.T) {
 	d := newDeployment(t)
-	mac := "52:54:00:00:00:40"
+	mac := "02:00:00:00:00:40"
 	d.write(t, "log/dnsmasq.log", fileLog(
 		"Dec  3 20:00:00 dnsmasq-dhcp[1]: 100 PXE(eth0) "+mac+" proxy",
 		"Dec  3 20:00:02 dnsmasq-tftp[1]: sent @ipxe/menu-probe to 192.0.2.40",
 	))
 	d.write(t, "log/matchbox.log", strings.Join([]string{
-		`time="2026-12-03T20:00:05Z" level=info msg="HTTP GET /ipxe?mac=52-54-00-00-00-40&uuid=u-40&serial=&hostname=&domain=&arch=x86_64"`,
-		`time="2026-12-03T20:00:05Z" level=info msg="No matching profile" labels="map[arch:x86_64 mac:52:54:00:00:00:40]"`,
-		`time="2026-12-03T20:00:20Z" level=info msg="HTTP GET /ipxe?menu=live-x86&hwaddr=52-54-00-00-00-40&uuid=u-40&serial=&hostname=&domain=&arch=x86_64"`,
+		`time="2026-12-03T20:00:05Z" level=info msg="HTTP GET /ipxe?mac=02-00-00-00-00-40&uuid=u-40&serial=&hostname=&domain=&arch=x86_64"`,
+		`time="2026-12-03T20:00:05Z" level=info msg="No matching profile" labels="map[arch:x86_64 mac:02:00:00:00:00:40]"`,
+		`time="2026-12-03T20:00:20Z" level=info msg="HTTP GET /ipxe?menu=live-x86&hwaddr=02-00-00-00-00-40&uuid=u-40&serial=&hostname=&domain=&arch=x86_64"`,
 		`time="2026-12-03T20:00:21Z" level=info msg="HTTP GET /assets/live/vmlinuz"`,
 	}, "\n")+"\n")
 	a := d.app(t, mustTime(menuNow))
@@ -385,14 +385,14 @@ func TestMenuBootInLog(t *testing.T) {
 // what decides its boot, with the menu on, half on and off.
 func TestMenuDecidesBoot(t *testing.T) {
 	d := newDeployment(t)
-	mac := "52:54:00:00:00:41"
+	mac := "02:00:00:00:00:41"
 	d.write(t, "tftp/ipxe/menu.ipxe", "#!ipxe\n")
 	d.write(t, "log/dnsmasq.log", fileLog(
 		"Dec  3 20:00:00 dnsmasq-dhcp[1]: 100 PXE(eth0) "+mac+" proxy",
 		"Dec  3 20:00:00 dnsmasq-dhcp[1]: 101 PXE(eth0) 192.0.2.41 "+mac+" ipxe/ipxe.kpxe",
 		"Dec  3 20:00:02 dnsmasq-tftp[1]: sent @ipxe/ipxe.kpxe to 192.0.2.41",
 		"Dec  3 20:00:04 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to 192.0.2.41",
-		"Dec  3 20:00:04 dnsmasq-tftp[1]: file @ipxe/hosts/52-54-00-00-00-41.ipxe not found for 192.0.2.41",
+		"Dec  3 20:00:04 dnsmasq-tftp[1]: file @ipxe/hosts/02-00-00-00-00-41.ipxe not found for 192.0.2.41",
 		"Dec  3 20:00:05 dnsmasq-tftp[1]: sent @ipxe/menu.ipxe to 192.0.2.41",
 	))
 	a := d.app(t, mustTime(menuNow))
@@ -446,7 +446,7 @@ func TestMenuDecidesBoot(t *testing.T) {
 // default is what runs without a key.
 func TestMenuDecidesBootWithOffers(t *testing.T) {
 	d, a := menuDeployment(t)
-	mac := "52:54:00:00:00:42"
+	mac := "02:00:00:00:00:42"
 	d.write(t, "tftp/ipxe/menu.ipxe", "#!ipxe\n")
 	d.write(t, "log/dnsmasq.log", fileLog(
 		"Dec  3 20:00:00 dnsmasq-dhcp[1]: 100 PXE(eth0) "+mac+" proxy",
