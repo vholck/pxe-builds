@@ -180,7 +180,7 @@ Every MAC address in the examples, docs, comments and tests here is made up, fro
 | Form | Use |
 |---|---|
 | `02:00:00:00:00:xx` | any machine |
-| `<Raspberry Pi OUI>:00:00:xx`, e.g. `dc:a6:32:00:00:04` | where the example needs a Pi's address: the `ui` tells a Pi by the first three bytes (Raspberry Pi's OUIs: `b8:27:eb`, `dc:a6:32`, `e4:5f:01`, `2c:cf:67`, `d8:3a:dd`, `88:a2:9e`) |
+| `<Raspberry Pi OUI>:00:00:xx`, e.g. `dc:a6:32:00:00:04` | where the example needs a Pi's address: the `ui` tells a Pi by the first three bytes (Raspberry Pi's OUIs: `b8:27:eb`, `dc:a6:32`, `e4:5f:01`, `28:cd:c1`, `d8:3a:dd`, `2c:cf:67`, `88:a2:9e`, `98:fe:54`) |
 
 `xx` numbers the machine: one machine keeps one address, two machines differ. File names take the hyphen form (`ipxe/hosts/02-00-00-00-00-01.ipxe`). Why this range: `02` sets the locally administered bit, so no network card is sold with such an address and an example cannot be a real board's; most examples here already used it. The IEEE documentation block of RFC 7042 (`00:00:5e:00:53:xx`) was not taken: it lies under IANA's own OUI, so it cannot show a Pi's address. `.github/scripts/check-example-macs.py` (run by the lint workflow) fails on any other address in a tracked file; the few that must be real (the Wi-Fi firmware's fallback address, `b8:27:eb:74:f2:6c`) are in its allow-list with the reason.
 

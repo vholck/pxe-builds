@@ -8,8 +8,8 @@ range (README, section "Example MAC addresses"):
   no network card is ever sold with such an address.
 - <Raspberry Pi OUI>:00:00:xx, where an example needs a Pi's address (code
   that tells a Pi by the first three bytes, such as the ui's classify.go).
-  Raspberry Pi's OUIs: b8:27:eb, dc:a6:32, e4:5f:01, 2c:cf:67, d8:3a:dd,
-  88:a2:9e.
+  Raspberry Pi's OUIs: b8:27:eb, dc:a6:32, e4:5f:01, 28:cd:c1, d8:3a:dd,
+  2c:cf:67, 88:a2:9e, 98:fe:54.
 
 xx numbers the machine: one machine keeps one address in a file, two
 machines differ. Not addresses of a machine, and allowed everywhere:
@@ -32,7 +32,7 @@ import re
 import subprocess
 import sys
 
-PI_OUIS = ("b8:27:eb", "dc:a6:32", "e4:5f:01", "2c:cf:67", "d8:3a:dd", "88:a2:9e")
+PI_OUIS = ("b8:27:eb", "dc:a6:32", "e4:5f:01", "28:cd:c1", "d8:3a:dd", "2c:cf:67", "88:a2:9e", "98:fe:54")
 NOT_A_MACHINE = {"00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff", "aa:bb:cc:dd:ee:ff"}
 
 # (path, address or None for the whole file): reason
@@ -43,6 +43,10 @@ ALLOW = {
     ("dts/README.md", "b8:27:eb:74:f2:6c"): "Wi-Fi firmware's nvram fallback address",
     ("UPSTREAM.md", "b8:27:eb:74:f2:6c"): "Wi-Fi firmware's nvram fallback address",
     ("README.md", "b8:27:eb:74:f2:6c"): "names the allowed address above",
+    # The test that an address outside Raspberry Pi's blocks is not a Pi's:
+    # QEMU's prefix, and the block next to one of Raspberry Pi's.
+    ("ui-build/classify_pi_test.go", "52:54:00:00:00:01"): "not a Pi: QEMU's prefix",
+    ("ui-build/classify_pi_test.go", "88:a2:9f:00:00:01"): "not a Pi: the block after 88:a2:9e",
 }
 
 HEX = "[0-9A-Fa-f]"
