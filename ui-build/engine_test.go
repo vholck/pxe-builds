@@ -12,8 +12,8 @@ import (
 // invented MACs, serials and addresses.
 
 const (
-	macBIOS  = "52:54:00:00:00:10"
-	macUEFI  = "52:54:00:00:00:11"
+	macBIOS  = "02:00:00:00:00:10"
+	macUEFI  = "02:00:00:00:00:11"
 	macPi4   = "dc:a6:32:00:00:01" // Pi 4 under U-Boot, serial 10000000abcdef01
 	macPi5   = "2c:cf:67:00:00:02" // Pi 5 under UEFI, serial 100000009abcdef0
 	serPi4   = "abcdef01"
@@ -44,7 +44,7 @@ var seqBIOS = []string{
 	"Dec  3 20:00:03 dnsmasq-dhcp[1]: 102 tags: custom, pxearch0, eth0",
 	"Dec  3 20:00:03 dnsmasq-dhcp[1]: 102 bootfile name: " + chainURI,
 	"Dec  3 20:00:04 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to " + ipBIOS,
-	"Dec  3 20:00:04 dnsmasq-tftp[1]: file @ipxe/hosts/52-54-00-00-00-10.ipxe not found for " + ipBIOS,
+	"Dec  3 20:00:04 dnsmasq-tftp[1]: file @ipxe/hosts/02-00-00-00-00-10.ipxe not found for " + ipBIOS,
 	"Dec  3 20:00:04 dnsmasq-tftp[1]: sent @ipxe/netbootxyz.ipxe to " + ipBIOS,
 	"Dec  3 20:05:04 dnsmasq-tftp[1]: file @ipxe/log/chain-ended-leaving-ipxe not found for " + ipBIOS,
 }
@@ -67,7 +67,7 @@ var seqUEFI = []string{
 	"Dec  3 20:10:03 dnsmasq-dhcp[1]: 202 tags: custom, eth0",
 	"Dec  3 20:10:03 dnsmasq-dhcp[1]: 202 bootfile name: " + chainURI,
 	"Dec  3 20:10:03 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to " + ipUEFI,
-	"Dec  3 20:10:03 dnsmasq-tftp[1]: sent @ipxe/hosts/52-54-00-00-00-11.ipxe to " + ipUEFI,
+	"Dec  3 20:10:03 dnsmasq-tftp[1]: sent @ipxe/hosts/02-00-00-00-00-11.ipxe to " + ipUEFI,
 }
 
 // Pi 4 under U-Boot: boot ROM request (delayed reply), firmware files from
@@ -155,8 +155,8 @@ const nfsStatusPi4 = `{"updated": "2026-12-03T20:21:30Z", "clean": [{"name": "de
  "clients": [{"ip": "192.0.2.71", "nfsv3": true, "nfsv4": false, "last_seen": "2026-12-03T20:21:25Z"}]}`
 
 const iscsiStatusUEFI = `{"updated": "2026-12-03T20:11:00Z", "bases": [{"name": "debian", "size": 4294967296, "used": 1000}],
- "disks": [{"name": "debian-52-54-00-00-00-11", "size": 4294967296, "used": 2000, "target": "iqn.2026-11.pxe.stack:debian-52-54-00-00-00-11",
-   "connected": [{"initiator": "iqn.2026-11.pxe.stack:client-52-54-00-00-00-11", "ip": "192.0.2.51"}]}]}`
+ "disks": [{"name": "debian-02-00-00-00-00-11", "size": 4294967296, "used": 2000, "target": "iqn.2026-11.pxe.stack:debian-02-00-00-00-00-11",
+   "connected": [{"initiator": "iqn.2026-11.pxe.stack:client-02-00-00-00-00-11", "ip": "192.0.2.51"}]}]}`
 
 const hostScriptUEFI = "#!ipxe\n# iSCSI disk of this machine\nsanboot iscsi:${next-server}:::1:iqn.2026-11.pxe.stack:debian-${mac:hexhyp} ||\n"
 
@@ -178,7 +178,7 @@ func fullDeployment(t *testing.T) (*deployment, *App) {
 	d.write(t, "log/dnsmasq.log", fileLog(all...))
 	d.write(t, "log/matchbox.log", strings.Join(append(append([]string{}, mbPi4...), mbPi5...), "\n")+"\n")
 	d.write(t, "tftp/ipxe/matchbox.ipxe", "#!ipxe\n")
-	d.write(t, "tftp/ipxe/hosts/52-54-00-00-00-11.ipxe", hostScriptUEFI)
+	d.write(t, "tftp/ipxe/hosts/02-00-00-00-00-11.ipxe", hostScriptUEFI)
 	d.write(t, "matchbox/groups/debian-nfs-pi4.json", groupPi4)
 	d.write(t, "matchbox/profiles/debian-nfs-aarch64.json", profileNFS)
 	d.write(t, "nfs/status.json", nfsStatusPi4)
@@ -232,7 +232,7 @@ func TestBootsPerPlatform(t *testing.T) {
 	if len(m.Boots) != 1 || b.Platform != PfX86UEFI || b.IP != ipUEFI || !b.HostRan {
 		t.Errorf("UEFI boot %+v", b)
 	}
-	if b.Stage != StRoot || !strings.Contains(b.Root, "debian-52-54-00-00-00-11") {
+	if b.Stage != StRoot || !strings.Contains(b.Root, "debian-02-00-00-00-00-11") {
 		t.Errorf("UEFI: iSCSI connection not seen: stage %d root %q", b.Stage, b.Root)
 	}
 	if b.decidedText() != "host script" {
@@ -332,7 +332,7 @@ func TestDecisions(t *testing.T) {
 	for _, r := range v.Machines {
 		got[r.MAC] = r.Decision
 	}
-	if d := got[macUEFI]; d.Kind != "host-script" || len(d.Uses.Disks) != 1 || d.Uses.Disks[0] != "debian-52-54-00-00-00-11" {
+	if d := got[macUEFI]; d.Kind != "host-script" || len(d.Uses.Disks) != 1 || d.Uses.Disks[0] != "debian-02-00-00-00-00-11" {
 		t.Errorf("UEFI decision %+v", d)
 	}
 	if d := got[macPi4]; d.Kind != "matchbox" || d.Group != "debian-nfs-pi4" || d.Profile != "debian-nfs-aarch64" ||
@@ -371,9 +371,9 @@ func TestDecisions(t *testing.T) {
 func TestJoinByNeighbourTable(t *testing.T) {
 	d := newDeployment(t)
 	d.write(t, "proc/net/arp", "IP address       HW type     Flags       HW address            Mask     Device\n"+
-		"192.0.2.60       0x1         0x2         52:54:00:00:00:20     *        eth0\n"+
+		"192.0.2.60       0x1         0x2         02:00:00:00:00:20     *        eth0\n"+
 		"192.0.2.61       0x1         0x0         00:00:00:00:00:00     *        eth0\n"+
-		"192.0.2.62       0x1         0x2         52:54:00:00:00:22     *        eth0\n")
+		"192.0.2.62       0x1         0x2         02:00:00:00:00:22     *        eth0\n")
 	now := mustTime("2026-12-03T21:00:00Z")
 	a := d.app(t, now)
 	p := newPoller(a)
@@ -383,13 +383,13 @@ func TestJoinByNeighbourTable(t *testing.T) {
 	// asked DHCP
 	d.write(t, "log/dnsmasq.log", fileLog(
 		"Dec  3 21:00:04 dnsmasq-dhcp[1]: 1 vendor class: PXEClient:Arch:00007:UNDI:003001",
-		"Dec  3 21:00:04 dnsmasq-dhcp[1]: 1 PXE(eth0) 52:54:00:00:00:20 proxy",
+		"Dec  3 21:00:04 dnsmasq-dhcp[1]: 1 PXE(eth0) 02:00:00:00:00:20 proxy",
 		"Dec  3 21:00:05 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to 192.0.2.60",
 		"Dec  3 21:02:00 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to 192.0.2.61",
 		"Dec  3 21:02:00 dnsmasq-tftp[1]: sent @ipxe/ipxe.kpxe to 192.0.2.62",
 		"Dec  3 21:02:00 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to 192.0.2.62"))
 	p.once(true)
-	if m := a.eng.Machines["52:54:00:00:00:20"]; m == nil || len(m.Boots) != 1 || m.Boots[0].Stage != StBoot {
+	if m := a.eng.Machines["02:00:00:00:00:20"]; m == nil || len(m.Boots) != 1 || m.Boots[0].Stage != StBoot {
 		t.Fatalf("not joined by the neighbour table: %+v", m)
 	}
 	if a.eng.Unknown["192.0.2.61"] == nil {
@@ -397,14 +397,14 @@ func TestJoinByNeighbourTable(t *testing.T) {
 	}
 	// a host that only reads files (monitoring, a test) is not a booting
 	// machine, although the neighbour table knows its MAC
-	if m := a.eng.Machines["52:54:00:00:00:22"]; m != nil {
+	if m := a.eng.Machines["02:00:00:00:00:22"]; m != nil {
 		t.Errorf("TFTP requests alone made a machine: %+v, boots %d", m, len(m.Boots))
 	}
 	if u := a.eng.Unknown["192.0.2.62"]; u == nil || u.Requests != 2 {
 		t.Errorf("requests of the reading host not listed by address: %+v", a.eng.Unknown)
 	}
 	for _, r := range a.machinesView().Machines {
-		if r.MAC == "52:54:00:00:00:22" {
+		if r.MAC == "02:00:00:00:00:22" {
 			t.Errorf("the reading host has a row on the Machines page")
 		}
 	}
@@ -417,15 +417,15 @@ func TestJoinByNeighbourTable(t *testing.T) {
 func TestNeighbourTableAndNamingPath(t *testing.T) {
 	d := newDeployment(t)
 	d.write(t, "proc/net/arp", "IP address       HW type     Flags       HW address            Mask     Device\n"+
-		"192.0.2.63       0x1         0x2         52:54:00:00:00:23     *        eth0\n")
+		"192.0.2.63       0x1         0x2         02:00:00:00:00:23     *        eth0\n")
 	a := d.app(t, mustTime("2026-12-03T21:00:00Z"))
 	p := newPoller(a)
 	p.once(true)
 	d.write(t, "log/dnsmasq.log", fileLog(
 		"Dec  3 21:00:05 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to 192.0.2.63",
-		"Dec  3 21:00:05 dnsmasq-tftp[1]: file @ipxe/hosts/52-54-00-00-00-23.ipxe not found for 192.0.2.63"))
+		"Dec  3 21:00:05 dnsmasq-tftp[1]: file @ipxe/hosts/02-00-00-00-00-23.ipxe not found for 192.0.2.63"))
 	p.once(true)
-	m := a.eng.Machines["52:54:00:00:00:23"]
+	m := a.eng.Machines["02:00:00:00:00:23"]
 	if m == nil || len(m.Boots) != 1 || m.Boots[0].Stage < StBoot || len(m.Boots[0].Events) != 2 {
 		t.Fatalf("boot.ipxe and the host script request are not one boot: %+v", m)
 	}
@@ -440,33 +440,33 @@ func TestJoinAmbiguousWindowAndAddressReuse(t *testing.T) {
 		// two machines answered in the same second: the TFTP request of an
 		// unknown address stays unjoined
 		"Dec  3 21:00:00 dnsmasq-dhcp[1]: 1 vendor class: PXEClient:Arch:00007:UNDI:003001",
-		"Dec  3 21:00:00 dnsmasq-dhcp[1]: 1 PXE(eth0) 52:54:00:00:00:30 proxy",
+		"Dec  3 21:00:00 dnsmasq-dhcp[1]: 1 PXE(eth0) 02:00:00:00:00:30 proxy",
 		"Dec  3 21:00:00 dnsmasq-dhcp[1]: 2 vendor class: PXEClient:Arch:00007:UNDI:003001",
-		"Dec  3 21:00:00 dnsmasq-dhcp[1]: 2 PXE(eth0) 52:54:00:00:00:31 proxy",
+		"Dec  3 21:00:00 dnsmasq-dhcp[1]: 2 PXE(eth0) 02:00:00:00:00:31 proxy",
 		"Dec  3 21:00:01 dnsmasq-tftp[1]: sent @ipxe/snponly-x86_64.efi to 192.0.2.90",
 		// one address, two machines one after the other (port 4011 lines)
 		"Dec  3 21:10:00 dnsmasq-dhcp[1]: 3 vendor class: PXEClient:Arch:00000:UNDI:002001",
-		"Dec  3 21:10:00 dnsmasq-dhcp[1]: 3 PXE(eth0) 192.0.2.80 52:54:00:00:00:40 ipxe/ipxe.kpxe",
+		"Dec  3 21:10:00 dnsmasq-dhcp[1]: 3 PXE(eth0) 192.0.2.80 02:00:00:00:00:40 ipxe/ipxe.kpxe",
 		"Dec  3 21:10:01 dnsmasq-tftp[1]: sent @ipxe/ipxe.kpxe to 192.0.2.80",
 		"Dec  3 21:40:00 dnsmasq-dhcp[1]: 4 vendor class: PXEClient:Arch:00000:UNDI:002001",
-		"Dec  3 21:40:00 dnsmasq-dhcp[1]: 4 PXE(eth0) 192.0.2.80 52:54:00:00:00:41 ipxe/ipxe.kpxe",
+		"Dec  3 21:40:00 dnsmasq-dhcp[1]: 4 PXE(eth0) 192.0.2.80 02:00:00:00:00:41 ipxe/ipxe.kpxe",
 		"Dec  3 21:40:01 dnsmasq-tftp[1]: sent @ipxe/ipxe.kpxe to 192.0.2.80",
 		// a request naming the MAC in its path joins the address
 		"Dec  3 21:50:00 dnsmasq-tftp[1]: sent @ipxe/boot.ipxe to 192.0.2.95",
-		"Dec  3 21:50:00 dnsmasq-tftp[1]: file @ipxe/hosts/52-54-00-00-00-50.ipxe not found for 192.0.2.95",
+		"Dec  3 21:50:00 dnsmasq-tftp[1]: file @ipxe/hosts/02-00-00-00-00-50.ipxe not found for 192.0.2.95",
 	))
 	a := d.app(t, mustTime("2026-12-03T22:00:00Z"))
 	newPoller(a).once(true)
 	if u := a.eng.Unknown["192.0.2.90"]; u == nil || u.Requests != 1 {
 		t.Errorf("ambiguous request joined: %+v", a.eng.Unknown)
 	}
-	for _, mac := range []string{"52:54:00:00:00:40", "52:54:00:00:00:41"} {
+	for _, mac := range []string{"02:00:00:00:00:40", "02:00:00:00:00:41"} {
 		m := a.eng.Machines[mac]
 		if m == nil || len(m.Boots) != 1 || m.Boots[0].Stage != StIPXE {
 			t.Errorf("%s: %+v", mac, m)
 		}
 	}
-	if m := a.eng.Machines["52:54:00:00:00:50"]; m == nil || len(m.Boots) != 1 || m.Boots[0].Stage != StBoot {
+	if m := a.eng.Machines["02:00:00:00:00:50"]; m == nil || len(m.Boots) != 1 || m.Boots[0].Stage != StBoot {
 		t.Errorf("boot.ipxe before the host script request not joined: %+v", m)
 	}
 }

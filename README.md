@@ -173,6 +173,17 @@ Measured on a Pi 5 (bootloader of 2026-10-30, boot order SD card then network, n
 
 So the line costs about 10 s at each power-on of a Pi 5 with a display and about 4 s without one. By Raspberry Pi's documentation the screen is shown after a cold boot only (a restart was not measured here). To remove the line, boot Raspberry Pi OS on the board, run `sudo rpi-eeprom-config --edit`, delete the line and restart; the same command puts it back. With the line removed the bootloader no longer shows the screen by itself; [Raspberry Pi's documentation](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#NET_INSTALL_AT_POWER_ON) describes the setting and the others next to it. Not measured: a Pi 4, whose bootloader has the same setting.
 
+### Example MAC addresses
+
+Every MAC address in the examples, docs, comments and tests here is made up, from one range:
+
+| Form | Use |
+|---|---|
+| `02:00:00:00:00:xx` | any machine |
+| `<Raspberry Pi OUI>:00:00:xx`, e.g. `dc:a6:32:00:00:04` | where the example needs a Pi's address: the `ui` tells a Pi by the first three bytes (Raspberry Pi's OUIs: `b8:27:eb`, `dc:a6:32`, `e4:5f:01`, `2c:cf:67`, `d8:3a:dd`, `88:a2:9e`) |
+
+`xx` numbers the machine: one machine keeps one address, two machines differ. File names take the hyphen form (`ipxe/hosts/02-00-00-00-00-01.ipxe`). Why this range: `02` sets the locally administered bit, so no network card is sold with such an address and an example cannot be a real board's; most examples here already used it. The IEEE documentation block of RFC 7042 (`00:00:5e:00:53:xx`) was not taken: it lies under IANA's own OUI, so it cannot show a Pi's address. `.github/scripts/check-example-macs.py` (run by the lint workflow) fails on any other address in a tracked file; the few that must be real (the Wi-Fi firmware's fallback address, `b8:27:eb:74:f2:6c`) are in its allow-list with the reason.
+
 ## Design rules
 
 The builds follow these rules for every platform they serve (x86 BIOS and UEFI, Pi 3, Pi 4, Pi 5). A platform that cannot follow one has a row in [UPSTREAM.md](UPSTREAM.md) with the hardware reason.
