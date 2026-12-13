@@ -1020,3 +1020,235 @@ func TestPi3BootcodeIsOneBoot(t *testing.T) {
 		t.Fatalf("%d boots, last %+v, serial %q", len(m.Boots), b, m.Serial)
 	}
 }
+
+// A Pi's first boot that the ui sees, with another host reading published
+// files in the seconds of the board's firmware stage, before the board's own
+// first file: nothing is known about the board's address yet, so the other
+// host's first read is joined to it by time, and with "the first file that
+// names a model decides" its model was the other host's. The model must come
+// from the board's own address, which the board names itself later in the
+// boot (its address and MAC in iPXE's DHCP line, or its MAC in the host
+// script's path); a model must not reach the machine before that settles it.
+// For a Pi 3, Pi 4 and Pi 5, the log read at once and as it is written; and
+// an x86-64 UEFI machine, whose boot keeps its own address.
+func TestForeignReadInFirstFirmwareStage(t *testing.T) {
+	const other = "192.0.2.99"
+	type board struct {
+		name, mac, ip, model string
+		log                  []string
+		foreign              []string // other model files the other host reads
+	}
+	dhcp := func(ts, xid, mac, vendor, tags string, extra ...string) []string {
+		l := []string{ts + " dnsmasq-dhcp[1]: " + xid + " available DHCP subnet: 192.0.2.1/255.255.255.0",
+			ts + " dnsmasq-dhcp[1]: " + xid + " vendor class: " + vendor}
+		l = append(l, extra...)
+		return append(l, ts+" dnsmasq-dhcp[1]: "+xid+" PXE(eth0) "+mac+" proxy",
+			ts+" dnsmasq-dhcp[1]: "+xid+" tags: "+tags)
+	}
+	tftp := func(ts, file, ip string) string {
+		return ts + " dnsmasq-tftp[1]: sent @" + file + " to " + ip
+	}
+	cat := func(parts ...[]string) []string {
+		var out []string
+		for _, p := range parts {
+			out = append(out, p...)
+		}
+		return out
+	}
+	// iPXE after U-Boot: with its address in the DHCP line (port 4011), or
+	// without (the address then only from the host script's path)
+	ipxe := func(ts, mac, ip string, port4011 bool) []string {
+		l := dhcp(ts, "9", mac, "PXEClient:Arch:00011:UNDI:003010", "custom, pi, eth0",
+			ts+" dnsmasq-dhcp[1]: 9 user class: iPXE-mod")
+		if port4011 {
+			l = append(l,
+				ts+" dnsmasq-dhcp[1]: 10 vendor class: PXEClient:Arch:00011:UNDI:003010",
+				ts+" dnsmasq-dhcp[1]: 10 user class: iPXE-mod",
+				ts+" dnsmasq-dhcp[1]: 10 PXE(eth0) "+ip+" "+mac+" "+chainURI,
+				ts+" dnsmasq-dhcp[1]: 10 tags: custom, pi, eth0")
+		}
+		return append(l, tftp(ts, "ipxe/boot.ipxe", ip),
+			ts+" dnsmasq-tftp[1]: file @ipxe/hosts/"+strings.ReplaceAll(mac, ":", "-")+".ipxe not found for "+ip)
+	}
+	boards := []board{
+		{name: "Pi 5", mac: "02:00:00:00:00:07", ip: "192.0.2.77", model: "5", foreign: []string{"rpi/u-boot-rpi3.bin", "rpi/u-boot-rpi4.bin"},
+			log: cat(
+				dhcp("Dec  4 02:18:16", "1", "02:00:00:00:00:07", "PXEClient:Arch:00000:UNDI:002001", "pxearch0, pi, eth0"),
+				[]string{
+					tftp("Dec  4 02:18:19", "1234abcd/config.txt", "192.0.2.77"),
+					tftp("Dec  4 02:18:19", "1234abcd/bcm2712-rpi-5-b.dtb", "192.0.2.77"),
+					tftp("Dec  4 02:18:20", "1234abcd/u-boot.bin", "192.0.2.77"),
+				},
+				dhcp("Dec  4 02:18:26", "2", "02:00:00:00:00:07", "PXEClient", "pi, eth0"),
+				[]string{tftp("Dec  4 02:18:26", "ipxe/snponly-arm64-rpi.efi", "192.0.2.77")},
+				ipxe("Dec  4 02:18:27", "02:00:00:00:00:07", "192.0.2.77", true))},
+		{name: "Pi 4", mac: "02:00:00:00:00:08", ip: "192.0.2.78", model: "4", foreign: []string{"rpi/u-boot-rpi3.bin", "rpi/u-boot-rpi5.bin"},
+			log: cat(
+				dhcp("Dec  4 02:18:16", "1", "02:00:00:00:00:08", "PXEClient:Arch:00000:UNDI:002001", "pxearch0, pi, eth0"),
+				[]string{
+					"Dec  4 02:18:19 dnsmasq-tftp[1]: file @1234abce/start4.elf not found for 192.0.2.78",
+					tftp("Dec  4 02:18:19", "start4.elf", "192.0.2.78"),
+					tftp("Dec  4 02:18:19", "config.txt", "192.0.2.78"),
+					tftp("Dec  4 02:18:20", "fixup4.dat", "192.0.2.78"),
+					tftp("Dec  4 02:18:20", "rpi/bcm2711-rpi-4-b.dtb", "192.0.2.78"),
+					tftp("Dec  4 02:18:21", "rpi/u-boot-rpi4.bin", "192.0.2.78"),
+				},
+				dhcp("Dec  4 02:18:26", "2", "02:00:00:00:00:08", "PXEClient", "pi, eth0"),
+				[]string{tftp("Dec  4 02:18:26", "ipxe/snponly-arm64-rpi.efi", "192.0.2.78")},
+				ipxe("Dec  4 02:18:27", "02:00:00:00:00:08", "192.0.2.78", false))},
+		{name: "Pi 3", mac: "02:00:00:00:00:09", ip: "192.0.2.79", model: "3", foreign: []string{"rpi/u-boot-rpi4.bin", "rpi/u-boot-rpi5.bin"},
+			log: cat(
+				dhcp("Dec  4 02:18:16", "1", "02:00:00:00:00:09", "PXEClient:Arch:00000:UNDI:002001", "pxearch0, pi, eth0"),
+				[]string{tftp("Dec  4 02:18:19", "bootcode.bin", "192.0.2.79")},
+				dhcp("Dec  4 02:18:20", "2", "02:00:00:00:00:09", "PXEClient:Arch:00000:UNDI:002001", "pxearch0, pi, eth0"),
+				[]string{
+					"Dec  4 02:18:21 dnsmasq-tftp[1]: file @1234abcf/start.elf not found for 192.0.2.79",
+					tftp("Dec  4 02:18:21", "start.elf", "192.0.2.79"),
+					tftp("Dec  4 02:18:22", "rpi/u-boot-rpi3.bin", "192.0.2.79"),
+				},
+				dhcp("Dec  4 02:18:26", "3", "02:00:00:00:00:09", "PXEClient", "pi, eth0"),
+				[]string{tftp("Dec  4 02:18:26", "ipxe/snponly-arm64-rpi.efi", "192.0.2.79")},
+				ipxe("Dec  4 02:18:27", "02:00:00:00:00:09", "192.0.2.79", true))},
+	}
+	// the other host reads one file before the board's first and one among
+	// the board's own (before: the case of a first boot; among: the order of
+	// a known board)
+	withForeign := func(bd board, firstAt, secondAt string) []string {
+		var out []string
+		for _, l := range bd.log {
+			if strings.HasPrefix(l, firstAt) && strings.Contains(l, "dnsmasq-tftp") && firstAt != "" {
+				out = append(out, tftp(firstAt, bd.foreign[0], other))
+				firstAt = ""
+			}
+			out = append(out, l)
+			if secondAt != "" && strings.HasPrefix(l, secondAt) && strings.Contains(l, "dnsmasq-tftp") {
+				out = append(out, tftp(secondAt, bd.foreign[1], other))
+				secondAt = ""
+			}
+		}
+		return out
+	}
+	describe := func(m *Machine) string {
+		var s []string
+		for _, b := range m.Boots {
+			for _, e := range b.Events {
+				s = append(s, e.T.Format("15:04:05")+" "+e.Text)
+			}
+		}
+		return strings.Join(s, "\n")
+	}
+	menuQuery := url.Values{"arch": {"arm64"}, "platform": {"efi"}}
+	check := func(t *testing.T, a *App, bd board) {
+		t.Helper()
+		m, b := lastBoot(t, a, bd.mac)
+		if len(m.Boots) != 1 {
+			t.Fatalf("%d boots:\n%s", len(m.Boots), describe(m))
+		}
+		if b.PiModel != bd.model || b.ModelBy != ModelFirmware || m.PiModel != bd.model || m.ModelBy != ModelFirmware {
+			t.Errorf("boot model %q from %q, machine %q from %q; want %s from firmware:\n%s",
+				b.PiModel, b.ModelBy, m.PiModel, m.ModelBy, bd.model, describe(m))
+		}
+		if b.IP != bd.ip {
+			t.Errorf("boot address %s, want %s", b.IP, bd.ip)
+		}
+		if mt := menuTarget(m, bd.mac, menuQuery); mt.Model != "rpi"+bd.model {
+			t.Errorf("boot menu for %s", mt.Describe())
+		}
+	}
+	for _, bd := range boards {
+		t.Run(bd.name+", log read at once", func(t *testing.T) {
+			d := newDeployment(t)
+			d.write(t, "log/dnsmasq.log", fileLog(withForeign(bd, "Dec  4 02:18:19", "Dec  4 02:18:20")...))
+			a := d.app(t, mustTime("2026-12-04T03:00:00Z"))
+			newPoller(a).once(true)
+			check(t, a, bd)
+		})
+		t.Run(bd.name+", log read as it is written", func(t *testing.T) {
+			d := newDeployment(t)
+			d.write(t, "log/dnsmasq.log", fileLog(withForeign(bd, "Dec  4 02:18:19", "Dec  4 02:18:20")...))
+			clock := mustTime("2026-12-04T02:18:16Z")
+			a := d.app(t, clock)
+			a.now = func() time.Time { return clock }
+			p := newPoller(a)
+			for ; clock.Before(mustTime("2026-12-04T02:19:00Z")); clock = clock.Add(time.Second) {
+				p.once(false)
+				if m := a.eng.Machines[bd.mac]; m != nil && m.PiModel != "" && m.PiModel != bd.model {
+					t.Fatalf("at %s the machine is a Pi %s (from %s):\n%s", clock.Format("15:04:05"), m.PiModel, m.ModelBy, describe(m))
+				}
+			}
+			p.once(true)
+			check(t, a, bd)
+		})
+		t.Run(bd.name+", known board's order", func(t *testing.T) {
+			// the other host's read comes after the board's first files
+			d := newDeployment(t)
+			d.write(t, "log/dnsmasq.log", fileLog(withForeign(bd, "", "Dec  4 02:18:20")...))
+			a := d.app(t, mustTime("2026-12-04T03:00:00Z"))
+			newPoller(a).once(true)
+			check(t, a, bd)
+		})
+	}
+
+	t.Run("Pi 4 starting its OS from the firmware", func(t *testing.T) {
+		// config.txt names a kernel: no U-Boot, UEFI or iPXE ends the stage.
+		// The server's neighbour table, read at the poll, names the board's
+		// address, and the model is the machine's from then on. Without it
+		// nothing tells which of the two addresses is the board: no model.
+		const mac, ip = "02:00:00:00:00:0b", "192.0.2.81"
+		d := newDeployment(t)
+		write := func() {
+			d.write(t, "log/dnsmasq.log", fileLog(cat(
+				dhcp("Dec  4 02:18:16", "1", mac, "PXEClient:Arch:00000:UNDI:002001", "pxearch0, pi, eth0"),
+				[]string{
+					tftp("Dec  4 02:18:17", "rpi/u-boot-rpi3.bin", other),
+					tftp("Dec  4 02:18:19", "start4.elf", ip),
+					tftp("Dec  4 02:18:19", "config.txt", ip),
+					tftp("Dec  4 02:18:20", "bcm2711-rpi-4-b.dtb", ip),
+					tftp("Dec  4 02:18:21", "kernel8.img", ip),
+				})...))
+		}
+		write()
+		a := d.app(t, mustTime("2026-12-04T02:18:28Z"))
+		newPoller(a).once(true)
+		m, b := lastBoot(t, a, mac)
+		if b.PiModel != "" || m.PiModel != "" {
+			t.Errorf("without the neighbour table: boot model %q from %q, machine %q from %q; want none:\n%s", b.PiModel, b.ModelBy, m.PiModel, m.ModelBy, describe(m))
+		}
+		d = newDeployment(t)
+		write()
+		d.write(t, "proc/net/arp", "IP address       HW type     Flags       HW address            Mask     Device\n"+
+			ip+"       0x1         0x2         "+mac+"     *        eth0\n")
+		a = d.app(t, mustTime("2026-12-04T02:18:28Z"))
+		newPoller(a).once(true)
+		m, b = lastBoot(t, a, mac)
+		if b.PiModel != "4" || b.ModelBy != ModelFirmware || m.PiModel != "4" || m.ModelBy != ModelFirmware {
+			t.Errorf("boot model %q from %q, machine %q from %q; want 4 from firmware:\n%s", b.PiModel, b.ModelBy, m.PiModel, m.ModelBy, describe(m))
+		}
+	})
+
+	t.Run("x86-64 UEFI", func(t *testing.T) {
+		// no address in the firmware's DHCP lines: the other host's read of
+		// the iPXE binary comes first and is joined by time; the machine
+		// names itself in the host script's path
+		const mac, ip = "02:00:00:00:00:0a", "192.0.2.80"
+		d := newDeployment(t)
+		d.write(t, "log/dnsmasq.log", fileLog(cat(
+			dhcp("Dec  4 02:18:16", "1", mac, "PXEClient:Arch:00007:UNDI:003001", "eth0"),
+			[]string{
+				tftp("Dec  4 02:18:16", "ipxe/snponly-x86_64.efi", other),
+				tftp("Dec  4 02:18:17", "ipxe/snponly-x86_64.efi", ip),
+			},
+			dhcp("Dec  4 02:18:19", "2", mac, "PXEClient:Arch:00007:UNDI:003001", "custom, eth0",
+				"Dec  4 02:18:19 dnsmasq-dhcp[1]: 2 user class: iPXE-mod"),
+			[]string{
+				tftp("Dec  4 02:18:19", "ipxe/boot.ipxe", ip),
+				tftp("Dec  4 02:18:19", "ipxe/hosts/02-00-00-00-00-0a.ipxe", ip),
+			})...))
+		a := d.app(t, mustTime("2026-12-04T03:00:00Z"))
+		newPoller(a).once(true)
+		m, b := lastBoot(t, a, mac)
+		if len(m.Boots) != 1 || b.Platform != PfX86UEFI || b.IP != ip || !b.HostRan {
+			t.Errorf("%d boots; platform %q, address %s, host script %v:\n%s", len(m.Boots), b.Platform, b.IP, b.HostRan, describe(m))
+		}
+	})
+}

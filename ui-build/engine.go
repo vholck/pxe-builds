@@ -40,12 +40,15 @@ import (
 // fetches another board's file). The model is therefore learnt from the
 // board's own firmware stage only: a file that names a model, requested
 // after the Pi boot ROM's DHCP request and before the next firmware (U-Boot,
-// UEFI) or iPXE asks or iPXE is sent. That model is the machine's, and the
-// newest such boot wins. A file that names a model at any other time is a
-// guess from a file name: it is kept, marked, only while nothing better is
-// known, and the boot menu does not use it. A boot without a firmware stage
-// of its own shows the model the machine's firmware gave, marked as from an
-// earlier boot.
+// UEFI) or iPXE asks or iPXE is sent, from the board's own address
+// (stageAddress: any host's request in those seconds can be joined to the
+// board by time, so the order of the requests cannot tell). That model is
+// the machine's once the stage has ended or the machine has named its
+// address, and the newest such boot wins. A
+// file that names a model at any other time is a guess from a file name: it
+// is kept, marked, only while nothing better is known, and the boot menu
+// does not use it. A boot without a firmware stage of its own shows the
+// model the machine's firmware gave, marked as from an earlier boot.
 
 // Where a Pi's model was learnt.
 const (
@@ -66,6 +69,101 @@ func inheritModel(m *Machine, b *Boot) {
 	if b.Platform == PfPi && b.PiModel == "" && modelFromFirmware(m.PiModel, m.ModelBy) {
 		b.PiModel, b.ModelBy = m.PiModel, ModelEarlier
 	}
+}
+
+// setROMPhase opens (a Pi boot ROM asked) or ends (a later firmware or iPXE
+// asked, or iPXE was sent) the boot's firmware stage at t.
+func (b *Boot) setROMPhase(on bool, t time.Time) {
+	switch {
+	case on && !b.ROMPhase:
+		if b.stageFrom.IsZero() {
+			b.stageFrom = t
+		}
+		b.stageTo = time.Time{}
+	case !on && b.ROMPhase:
+		b.stageTo = t
+	}
+	b.ROMPhase = on
+}
+
+// inStage: a request at t falls in the boot's firmware stage (also one
+// joined late, after a retry, once the stage has ended).
+func (b *Boot) inStage(t time.Time) bool {
+	switch {
+	case b.stageFrom.IsZero(): // a record saved during the stage
+		return b.ROMPhase
+	case t.Before(b.stageFrom):
+		return false
+	case b.stageTo.IsZero():
+		return b.ROMPhase
+	}
+	return t.Before(b.stageTo)
+}
+
+// stageModel decides the model of a boot with a firmware stage: the first
+// file that names a model among the stage's files from the boot's own
+// address (stageAddress). With no such file, or no address to tell, the
+// stage gives no model.
+func (e *Engine) stageModel(m *Machine, b *Boot) {
+	if len(b.stageFiles) == 0 {
+		return
+	}
+	ip, named := e.stageAddress(m.MAC, b)
+	b.stageNamed = named
+	var model string
+	var first time.Time
+	for _, f := range b.stageFiles {
+		if ip != "" && f.IP == ip && f.Model != "" && (model == "" || f.T.Before(first)) {
+			model, first = f.Model, f.T
+		}
+	}
+	switch {
+	case model != "":
+		b.PiModel, b.ModelBy = model, ModelFirmware
+	case b.ModelBy == ModelFirmware:
+		b.PiModel, b.ModelBy = "", ""
+	}
+}
+
+// stageAddress: the address the board read its firmware stage from. A
+// machine keeps one address through a boot, and a request is joined to it by
+// time alone when nothing else tells (any host's request in the seconds after
+// a boot ROM's DHCP request is), so the machine's own word decides: the
+// newest binding in force during the boot that does not come from time (its
+// IP and MAC in one DHCP line, its MAC in a path, its serial's folder, the
+// neighbour table). Without one, the one address that read in the stage, if
+// it is one: the stage's files and the requests refused to it there.
+// named: the machine's own word gave it.
+func (e *Engine) stageAddress(mac string, b *Boot) (ip string, named bool) {
+	var x *Binding
+	for i := range e.Bindings {
+		y := &e.Bindings[i]
+		if y.MAC != mac || y.Src == "time" || y.From.After(b.End.Add(bindAhead)) || b.Start.After(y.Last.Add(bindValid)) {
+			continue
+		}
+		if owner, _ := e.lookup(y.IP, b.End); owner != mac {
+			continue // the address went to another machine since
+		}
+		if x == nil || y.From.After(x.From) {
+			x = y
+		}
+	}
+	if x != nil {
+		return x.IP, true
+	}
+	ips := map[string]bool{}
+	for _, f := range b.stageFiles {
+		ips[f.IP] = true
+	}
+	for _, ip := range b.stageOthers {
+		ips[ip] = true
+	}
+	if len(ips) == 1 {
+		for only := range ips {
+			ip = only
+		}
+	}
+	return ip, false
 }
 
 const (
@@ -113,6 +211,24 @@ type Boot struct {
 	Root     string    `json:"root,omitempty"`
 	Events   []Event   `json:"events"`
 	Dropped  int       `json:"events_dropped,omitempty"`
+
+	// the firmware stage, while this process saw it: from the boot ROM's
+	// request to the next firmware's or iPXE's (stageTo zero while open),
+	// the requests joined in it, and the addresses whose requests in it
+	// were refused to the machine
+	stageFrom, stageTo time.Time
+	stageFiles         []stageFile
+	stageOthers        []string
+	stageNamed         bool // the machine named the stage's address itself
+}
+
+// stageFile: a request in a firmware stage, by address.
+type stageFile struct {
+	T     time.Time
+	IP    string
+	Path  string
+	Stage int
+	Model string // the model its name gives, if any
 }
 
 // Machine is one MAC this instance has heard from.
@@ -465,7 +581,7 @@ func (e *Engine) boot(m *Machine, t time.Time, sk startKind) *Boot {
 		case skROM:
 			// A Pi 3's boot ROM loads bootcode.bin, which asks DHCP again
 			// in the same way: that is still the same boot.
-			start = (logStage(cur) >= StFirmware && !onlyBootcode(cur)) || t.Sub(cur.End) > romRepeat
+			start = (logStage(cur) >= StFirmware && !e.onlyBootcode(m.MAC, cur)) || t.Sub(cur.End) > romRepeat
 		case skFirmware:
 			start = logStage(cur) >= StIPXE || t.Sub(cur.End) > firmwareGap
 		}
@@ -496,8 +612,25 @@ func logStage(b *Boot) int {
 }
 
 // onlyBootcode: the boot has fetched no firmware file but bootcode.bin (a
-// status file's sighting is no file the boot fetched).
-func onlyBootcode(b *Boot) bool {
+// status file's sighting is no file the boot fetched). In an open firmware
+// stage only the requests from the board's own address count (stageAddress;
+// none while it cannot be told): another host's read joined to the stage by
+// time is not a file the board fetched.
+func (e *Engine) onlyBootcode(mac string, b *Boot) bool {
+	if b.ROMPhase && !b.stageFrom.IsZero() {
+		ip, _ := e.stageAddress(mac, b)
+		for _, f := range b.stageFiles {
+			if f.IP == ip && f.Stage >= StFirmware && !strings.HasSuffix(f.Path, "bootcode.bin") {
+				return false
+			}
+		}
+		for _, ev := range b.Events {
+			if ev.Src != srcStatus && ev.Stage >= StFirmware && ev.T.Before(b.stageFrom) {
+				return false
+			}
+		}
+		return true
+	}
 	for _, e := range b.Events {
 		if e.Src != srcStatus && e.Stage >= StFirmware && !strings.Contains(e.Text, "bootcode.bin") {
 			return false
@@ -543,8 +676,13 @@ func (e *Engine) touch(m *Machine, b *Boot, t time.Time) {
 		}
 		e.dirtyM = true
 	}
+	e.stageModel(m, b)
 	inheritModel(m, b)
-	if b.PiModel != "" && b.ModelBy != ModelEarlier {
+	// a firmware stage's model becomes the machine's once the stage has
+	// ended or the machine has named its address: until then the stage's
+	// one address so far can be another host's, the board's own requests
+	// still to come or refused
+	if b.PiModel != "" && b.ModelBy != ModelEarlier && !(b.ModelBy == ModelFirmware && b.ROMPhase && !b.stageNamed) {
 		by := b.ModelBy
 		if by == "" {
 			by = ModelFirmware
@@ -588,8 +726,9 @@ func (e *Engine) addDHCP(d *DHCPEvent) {
 	// the files after the boot ROM's request, up to the next firmware's or
 	// iPXE's, are the board's firmware stage (a Pi 3's bootcode.bin asks
 	// like the boot ROM and keeps it open)
-	b.ROMPhase = k.rom && b.Stage < StIPXE
-	if d.IP != "" && b.IP == "" {
+	b.setROMPhase(k.rom && b.Stage < StIPXE, d.T)
+	if d.IP != "" {
+		// the machine's own word: its address and MAC in one line
 		b.IP = d.IP
 	}
 	b.add(Event{T: d.T, Stage: st, Src: "dhcp", Text: k.desc})
@@ -618,9 +757,13 @@ func (e *Engine) addTFTP(t *TFTPEvent) bool {
 		// request is then another host's (a test or monitoring host reading
 		// the published files while one machine boots; its download of
 		// rpi/u-boot-rpi3.bin made a Pi 5 a "Pi 3" until its next boot).
-		if m := e.byWindow(t.T); m != "" && !e.seenElsewhere(m, t.IP, t.T) {
-			mac = m
-			e.bind(t.IP, mac, t.T, "time")
+		if m := e.byWindow(t.T); m != "" {
+			if !e.seenElsewhere(m, t.IP, t.T) {
+				mac = m
+				e.bind(t.IP, mac, t.T, "time")
+			} else {
+				e.refusedInStage(m, t)
+			}
 		}
 	}
 	if mac == "" {
@@ -641,7 +784,8 @@ func (e *Engine) addTFTP(t *TFTPEvent) bool {
 		e.dirtyM = true
 	}
 	b := e.boot(m, t.T, skNone)
-	if b.IP == "" {
+	if b.IP == "" || in.hostsMAC == mac {
+		// the first request's address, or the one that names the machine
 		b.IP = t.IP
 	}
 	if in.platform != "" {
@@ -656,18 +800,19 @@ func (e *Engine) addTFTP(t *TFTPEvent) bool {
 		b.Firmware = FwUEFI
 	}
 	inheritModel(m, b)
+	stage := b.inStage(t.T)
+	if stage && len(b.stageFiles) < eventsPerBoot {
+		// the model is decided from the stage's files of the boot's own
+		// address (stageModel, in touch)
+		b.stageFiles = append(b.stageFiles, stageFile{T: t.T, IP: t.IP, Path: t.Path, Stage: in.stage, Model: in.piModel})
+	}
 	switch {
-	case in.piModel == "":
-	case b.ROMPhase:
-		// the board's own firmware stage: the first file that names a model
-		if b.ModelBy != ModelFirmware {
-			b.PiModel, b.ModelBy = in.piModel, ModelFirmware
-		}
+	case in.piModel == "", stage:
 	case b.PiModel == "":
 		b.PiModel, b.ModelBy = in.piModel, ModelFileName
 	}
 	if in.stage >= StIPXE {
-		b.ROMPhase = false
+		b.setROMPhase(false, t.T)
 	}
 	if in.stage == StBoot && (b.Default || b.HostRan || b.MBAsked) {
 		// boot.ipxe again in the same boot (chained by hand from the iPXE
@@ -699,6 +844,29 @@ func (e *Engine) addTFTP(t *TFTPEvent) bool {
 	b.add(Event{T: t.T, Stage: in.stage, Src: "tftp", Text: in.desc})
 	e.touch(m, b, t.T)
 	return true
+}
+
+// refusedInStage notes that a request from another address in the seconds of
+// a machine's firmware stage was not joined to it: the stage then had two
+// addresses, and which one is the board's is for its own word to tell
+// (stageAddress), not for the order of the requests.
+func (e *Engine) refusedInStage(mac string, t *TFTPEvent) {
+	m := e.Machines[mac]
+	if m == nil || len(m.Boots) == 0 {
+		return
+	}
+	b := m.Boots[len(m.Boots)-1]
+	if !b.inStage(t.T) {
+		return
+	}
+	for _, ip := range b.stageOthers {
+		if ip == t.IP {
+			return
+		}
+	}
+	b.stageOthers = append(b.stageOthers, t.IP)
+	e.stageModel(m, b)
+	e.dirtyH = true
 }
 
 // chainPath is the TFTP path of a tftp:// chain target ("" otherwise).
