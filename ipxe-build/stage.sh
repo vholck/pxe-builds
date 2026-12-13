@@ -26,7 +26,25 @@ case "${IPXE_CHAIN_URI%/}" in
     ;;
 esac
 
-echo "[stage] publishing $(cat "$SRC/build-info/ipxe/version.extra") to the TFTP root"
+# built FILTER OLDFILE: a value of the build record build-info/ipxe/build.json
+# (a jq filter on it), or, when the record is missing, is not one or lacks
+# the value, the older one-fact file build-info/ipxe/OLDFILE of an image from
+# before the records. Empty when neither has it.
+built() {
+  _bv=
+  if [ -s "$SRC/build-info/ipxe/build.json" ] && command -v jq >/dev/null 2>&1; then
+    _bv=$(jq -r "if .format == 1 then first($1 | strings | select(. != \"\")) // empty else empty end" \
+        "$SRC/build-info/ipxe/build.json" 2>/dev/null) || _bv=
+  fi
+  [ -n "$_bv" ] || _bv=$(cat "$SRC/build-info/ipxe/$2" 2>/dev/null) || _bv=
+  printf '%s' "$_bv"
+}
+# the version label compiled into the binaries, and the user class their
+# embedded script sends (the build setting IPXE_PRODUCT_NAME)
+VERSION_EXTRA=$(built '.components[] | select(.name == "iPXE") | .options[] | select(.name == "VERSION_EXTRA") | .value' version.extra)
+PRODUCT_NAME=$(built '.settings[] | select(.name == "IPXE_PRODUCT_NAME") | .value' product-name)
+
+echo "[stage] publishing ${VERSION_EXTRA:-an iPXE build without a version label} to the TFTP root"
 
 # Copy to a temporary name and rename, so a client never downloads a half-written
 # file. Files that are not part of the image (Pi firmware, hand-placed ipxe/hosts/
@@ -191,8 +209,9 @@ esac
 # Escape the characters that are special in a sed replacement.
 esc() { printf '%s' "$1" | sed 's/[&|\\]/\\&/g'; }
 
-# The user-class dnsmasq matches must be the one compiled into the binaries.
-PRODUCT_NAME=$(cat "$SRC/build-info/ipxe/product-name")
+# The user-class dnsmasq matches must be the one compiled into the binaries
+# (PRODUCT_NAME, read at the top).
+[ -n "$PRODUCT_NAME" ] || { echo "[stage] ERROR: the image names no user class (neither IPXE_PRODUCT_NAME in build-info/ipxe/build.json nor build-info/ipxe/product-name)" >&2; exit 1; }
 
 # BIOS clients: the iPXE they are given, and the machines that keep
 # undionly.kpxe. A wrong value must not stop the stage (dnsmasq waits for it):

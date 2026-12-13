@@ -103,6 +103,8 @@ The image writes the two [build and settings records](../README.md#build-and-set
 | `IPXE_BIOS_UNDI_MACS` | _(empty)_ | the valid MAC addresses, lower case with colons, and their count in `effect` (with the number of entries ignored) |
 | `PUID`, `PGID` | `500` | as given |
 
+At every start the image takes the user class it writes into `dnsmasq.conf` from the setting `IPXE_PRODUCT_NAME` of `build.json`, and the version label it logs from the option `VERSION_EXTRA` of its `iPXE` component; the files `product-name` and `version.extra` are read only when `build.json` is missing or lacks the value (an image from before the records), and the start fails when neither names a user class.
+
 `IPXE_BIOS_UNDI_MACS` is recorded with its value: the MAC addresses of your machines, your own setting on your own server. `build-info/` is in the TFTP root, so any machine that can reach the TFTP server can read them.
 
 The workflow checks `build.json` with [check.sh](../build-info/check.sh), including that it lists exactly the patches in `patches/`. To build the image by hand, from the top of the repository, with the settings of [build.env](../build.env) (the build fails, naming them, when one is not given):
