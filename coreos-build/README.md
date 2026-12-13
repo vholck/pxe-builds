@@ -96,11 +96,31 @@ By default every boot fetches Fedora's kernel, initramfs and root file system (a
 | `COREOS_MIRROR_ARCHES` | empty | Architectures to keep: `aarch64`, `x86_64` or both. Empty: nothing is kept, and copies made earlier are removed |
 | `COREOS_MIRROR_URL` | `http://${next-server}:8080/assets/fedora-coreos` | Where machines find the directory `fedora-coreos/` of the mount `/mirror`. iPXE expands it (`${next-server}` is the TFTP server); the default fits a [Matchbox](https://matchbox.psdn.io/) on the boot server with `/mirror` as its assets directory. In a compose file write `$${next-server}` |
 
-- The files keep Fedora's names, in `fedora-coreos/` (the directory Matchbox's own `get-fedora-coreos` script uses). Each is checked against the sha256 in Fedora's `meta.json` of the release.
+- The files keep Fedora's names, in `fedora-coreos/` (the directory Matchbox's own `get-fedora-coreos` script uses). Each is checked twice before it is used: against the sha256 in Fedora's `meta.json` of the release, and against Fedora's detached signature (see [Signatures](#signatures)).
 - The mode writes `ipxe/coreos/mirror.ipxe` in the TFTP root, naming the release per architecture once all three files are in place. `fcos.ipxe` loads from the boot server only when the release it boots is that one; any other release (`fcos_version`), and every release while a download is running or after it failed, comes from Fedora. If the kernel or initramfs does not load from the boot server, Fedora's are tried.
 - A new release in the image is downloaded at the next start (the image is rebuilt when Fedora publishes one), and the previous one is removed after that: allow twice the space for a short time. A release already in place needs no internet connection at start.
 - Only files named in the mode's own markers (`fedora-coreos/.mirror-<arch>`) are ever deleted.
 - Nothing should wait for this service (no `depends_on` on it): the stage mode publishes the boot files without it.
+
+#### Signatures
+
+Fedora signs every Fedora CoreOS file with the key of the release's Fedora major version and publishes the signature beside it (`<file>.sig`). The mirror mode fetches it with each file and checks it with `gpgv` against the Fedora signing keys built into the image (`/usr/share/coreos-mirror/fedora-signing-keys.gpg`): the keyring [coreos-installer](https://github.com/coreos/coreos-installer) checks the same signatures with (its `src/signing-keys.asc`, at the commit pinned in [build.env](../build.env)).
+
+- The three files of an architecture are fetched under temporary names and checked (sha256, then signature) before any of them is put in place. When one fails, the release is not kept for that architecture: what was fetched for it is deleted, `mirror.ipxe` does not name it, its machines load the release from Fedora, and the container exits with an error. The log says which check failed, for example:
+  - `aarch64: fedora-coreos-<version>-live-rootfs.aarch64.img: BAD SIGNATURE: the file does not match its signature by key <key id>`: the file (or its signature) is not what Fedora signed.
+  - `aarch64: fedora-coreos-<version>-live-kernel.aarch64: UNKNOWN KEY: signed with key <key id>, which is not among the Fedora signing keys of this image ...`: the release is signed with a key the image lacks, usually the first release of a new Fedora major version on an image whose keyring is too old.
+  - a sha256 mismatch, a missing signature file or a failed download are logged the same way.
+- An architecture whose files are in place is marked as checked (first line of `fedora-coreos/.mirror-<arch>`: `<version> signatures-checked`) and needs no internet connection at the next start. A copy made by an image from before the signature check has a marker without it: the next start fetches the three signatures once and checks the files in place; if that fails, the copy stays but `mirror.ipxe` no longer names it.
+- The image's other run-time settings are unchanged; there is no setting to turn the check off.
+
+**Updating the keys.** The keyring is a build setting: `COREOS_SIGNING_KEYS_COMMIT` (a commit of coreos-installer) and `COREOS_SIGNING_KEYS_SHA256` (the sha256 of `src/signing-keys.asc` at that commit) in [build.env](../build.env). coreos-installer adds the key of the next Fedora major version when Fedora branches it, months before Fedora CoreOS stable moves to it. To take it: pick the new commit (a release tag of coreos-installer is a good choice), check what the file changed (`git diff <old> <new> -- src/signing-keys.asc`, each key block carries a `Comment: RPM-GPG-KEY-fedora-<N>-primary` line; Fedora publishes the same keys at [fedoraproject.org/security](https://fedoraproject.org/security/)), then set both values:
+
+```sh
+c=<commit>
+curl -fsSL "https://raw.githubusercontent.com/coreos/coreos-installer/$c/src/signing-keys.asc" | sha256sum
+```
+
+The image build fails when the file does not have the sha256 given, and prints the keys it contains.
 
 ## Booting CoreOS
 
@@ -151,7 +171,14 @@ When a release's initramfs already has `rp1_pci` (the fix landed), the script wr
 
 1. [assemble.sh](assemble.sh) reads the stable release list, takes the extra initrds built earlier from the GitHub release `coreos-extra-initrds`, and builds the missing ones with this directory's [Dockerfile](Dockerfile) (a Fedora image whose entrypoint is `build-extra-initrd.sh`).
 2. New extra initrds are uploaded to that release, so each is built once.
-3. The tree is checked with [check.sh](../build-info/check.sh) and packaged with [Dockerfile.stage](Dockerfile.stage) (Alpine with `jq` and `curl`, entrypoint [stage.sh](stage.sh), which runs [mirror.sh](mirror.sh) in mirror mode). The image tag is a hash of the published files (without `build.json`, which names the CI run) and of `stage.sh`, `mirror.sh`, `Dockerfile.stage` and `record.sh`: when an image with that tag exists, nothing is pushed; otherwise the new image is pushed.
+3. The tree is checked with [check.sh](../build-info/check.sh) and packaged with [Dockerfile.stage](Dockerfile.stage) (Alpine with `jq`, `curl` and `gpgv`, the Fedora signing keys of the mirror mode, entrypoint [stage.sh](stage.sh), which runs [mirror.sh](mirror.sh) in mirror mode). The image tag is a hash of the published files (without `build.json`, which names the CI run), of `stage.sh`, `mirror.sh`, `Dockerfile.stage`, `record.sh` and `settings.sh`, and of the build settings below: when an image with that tag exists, nothing is pushed; otherwise the new image is pushed. The signing keys are fetched and checked on every run, also when nothing is pushed.
+
+Build settings, in [build.env](../build.env) (the only place that sets them; `build.json` records them):
+
+| Setting | What |
+|---|---|
+| `COREOS_SIGNING_KEYS_COMMIT` | Commit of coreos-installer whose `src/signing-keys.asc` becomes the mirror mode's keyring; `build.json` has it as the commit of the component `Fedora signing keys (mirror mode)` |
+| `COREOS_SIGNING_KEYS_SHA256` | sha256 that file must have; the build fails otherwise |
 
 GitHub stops scheduled workflows in a repository without activity for 60 days; then run the workflow by hand or push.
 
@@ -163,8 +190,14 @@ bash coreos-build/assemble.sh <store> <out>   # <out>/tftp is the tree; <store> 
 docker run --rm -v "$PWD/out:/out" coreos-build fedora-coreos 45.20261030.3.1 /out   # one release only
 ```
 
-`assemble.sh` needs Docker and `jq`, and reads `KEEP` (number of releases, default 6), `BUILD_IMAGE` (default `coreos-build`) and the `BUILT_BY_*` variables of [build-info](../build-info/README.md) from the environment. To make the stage image from the tree, put `<out>/tftp`, `stage.sh`, `mirror.sh` and `build-info/record.sh` in one directory and run `docker build -f coreos-build/Dockerfile.stage <that directory>`.
+`assemble.sh` needs Docker and `jq`, and reads `KEEP` (number of releases, default 6), `BUILD_IMAGE` (default `coreos-build`), the `BUILT_BY_*` variables of [build-info](../build-info/README.md) and the build settings (`set -a; . ./build.env; set +a` first) from the environment. To make the stage image from the tree, put `<out>/tftp`, `stage.sh`, `mirror.sh` and `build-info/record.sh` in one directory and run, from the top of the repository:
+
+```sh
+set -a; . ./build.env; set +a; . build-info/settings.sh
+docker build $(settings_args coreos-build/Dockerfile.stage | sed 's/^/--build-arg /') \
+  --build-context build-info=build-info -f coreos-build/Dockerfile.stage <that directory>
+```
 
 ## Differences from upstream
 
-Fedora's live PXE files are used unmodified (optionally from a checked copy on the boot server). Added: the extra initrd with `rp1_pci` on aarch64, the Ignition config handed over as an initrd instead of `ignition.config.url`, no `console=` argument, and the newest stable release followed daily. Reasons for each: [UPSTREAM.md, Fedora CoreOS](../UPSTREAM.md#fedora-coreos-coreos-stage).
+Fedora's live PXE files are used unmodified (optionally from a copy on the boot server, checked against Fedora's sha256 and signatures). Added: the extra initrd with `rp1_pci` on aarch64, the Ignition config handed over as an initrd instead of `ignition.config.url`, no `console=` argument, and the newest stable release followed daily. Reasons for each: [UPSTREAM.md, Fedora CoreOS](../UPSTREAM.md#fedora-coreos-coreos-stage).
