@@ -101,6 +101,9 @@
     { "id": "curl-releases", "type": "github-releases", "repo": "curl/curl", "row": "curl image pin" },
     { "id": "shellcheck-releases", "type": "github-releases", "repo": "koalaman/shellcheck", "row": "shellcheck and actionlint pins (lint)" },
     { "id": "actionlint-releases", "type": "github-releases", "repo": "rhysd/actionlint", "row": "shellcheck and actionlint pins (lint)" },
+    { "id": "binfmt-releases", "type": "github-releases", "repo": "tonistiigi/binfmt", "match": "^deploy/", "row": "binfmt image pin" },
+    { "id": "wimboot-releases", "type": "github-releases", "repo": "ipxe/wimboot", "row": "wimboot pin" },
+    { "id": "alpine-branches", "type": "web-index", "url": "https://dl-cdn.alpinelinux.org/alpine/", "match": "v3[.][0-9]+", "row": "alpine helper image pin" },
     { "id": "nix-releases", "type": "github-releases", "repo": "NixOS/nix", "row": "nixos/nix image pin" },
     { "id": "roots-releases", "type": "github-releases", "repo": "vholck/pxe-builds", "match": "^root-", "row": "Debian roots (roots-build): new builds of this repository's own roots, to test and pin (roots-build/README.md, Tested releases)" },
 
