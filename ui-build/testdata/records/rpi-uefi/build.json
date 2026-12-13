@@ -1,0 +1,47 @@
+{
+  "format": 1,
+  "image": "rpi-uefi",
+  "built_by": {
+    "repository": "https://github.com/example/pxe-builds",
+    "commit": "1111111111111111111111111111111111111111",
+    "run": "https://github.com/example/pxe-builds/actions/runs/3"
+  },
+  "components": [
+    {
+      "name": "EDK2",
+      "for": ["rpi4", "rpi5"],
+      "source": "https://github.com/tianocore/edk2",
+      "commit": "6666666666666666666666666666666666666666",
+      "patches": [],
+      "options": []
+    },
+    {
+      "name": "EDK2 platforms",
+      "for": ["rpi4"],
+      "source": "https://github.com/tianocore/edk2-platforms",
+      "commit": "7777777777777777777777777777777777777777",
+      "built": "2026-12-04T10:00:00Z",
+      "patches": [],
+      "options": []
+    },
+    {
+      "name": "EDK2 platforms",
+      "for": ["rpi5"],
+      "source": "https://github.com/tianocore/edk2-platforms",
+      "commit": "7777777777777777777777777777777777777777",
+      "built": "2026-12-04T10:20:00Z",
+      "patches": [],
+      "options": []
+    },
+    {
+      "name": "Trusted Firmware-A",
+      "for": ["rpi5"],
+      "source": "https://github.com/ARM-software/arm-trusted-firmware",
+      "version": "v2.16.0",
+      "commit": "87cc230066271910096e025cf07376dba6c361d8",
+      "built": "2026-12-04T10:25:30Z",
+      "patches": [],
+      "options": []
+    }
+  ]
+}
