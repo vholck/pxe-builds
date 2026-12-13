@@ -77,6 +77,9 @@
 
     { "id": "uboot-tags", "type": "github-tags", "repo": "u-boot/u-boot", "row": "U-Boot pin (UBOOT_TAG)" },
     { "id": "ipxe-tags", "type": "github-tags", "repo": "ipxe/ipxe", "row": "iPXE pin" },
+    { "id": "coreos-installer-signing-keys", "type": "github-file", "repo": "coreos/coreos-installer", "path": "src/signing-keys.asc", "pattern": "BEGIN PGP PUBLIC KEY BLOCK", "hash": true, "while_matching": "coreos-installer still ships its keyring in this file", "row": "Other: Fedora signing keys pin (COREOS_SIGNING_KEYS_COMMIT)" },
+    { "id": "coreos-installer-releases", "type": "github-releases", "repo": "coreos/coreos-installer", "row": "Other: Fedora signing keys pin (COREOS_SIGNING_KEYS_COMMIT)" },
+    { "id": "fcos-stable-major", "type": "web-index", "url": "https://builds.coreos.fedoraproject.org/streams/stable.json", "match": "\"release\": *\"[0-9]+[.]", "row": "Other: Fedora signing keys pin (COREOS_SIGNING_KEYS_COMMIT)" },
     { "id": "dnsmasq-image-tags", "type": "github-tags", "repo": "poseidon/dnsmasq", "row": "Other: dnsmasq 2.91 pin" },
     { "id": "matchbox-releases", "type": "github-releases", "repo": "poseidon/matchbox", "row": "Other: Matchbox main build" },
     { "id": "ganesha-nofile", "type": "github-search", "q": "repo:nfs-ganesha/nfs-ganesha repo:nfs-ganesha/ntirpc RLIMIT_NOFILE OR nofile OR \"hook failed\"", "row": "Other: nfs-ganesha open-file limit" },
