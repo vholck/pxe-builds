@@ -78,6 +78,7 @@
 
     { "id": "uboot-tags", "type": "github-tags", "repo": "u-boot/u-boot", "row": "U-Boot pin (UBOOT_TAG)" },
     { "id": "ipxe-tags", "type": "github-tags", "repo": "ipxe/ipxe", "row": "iPXE pin" },
+    { "id": "pi-address-prefixes", "type": "web-index", "url": "https://standards-oui.ieee.org/oui/oui.csv", "match": "MA-L,[0-9A-F]{6},\"?Raspberry Pi[^,\"]*", "row": "Other: Raspberry Pi address prefixes" },
     { "id": "dnsmasq-image-tags", "type": "github-tags", "repo": "poseidon/dnsmasq", "row": "Other: dnsmasq 2.91 pin" },
     { "id": "matchbox-releases", "type": "github-releases", "repo": "poseidon/matchbox", "row": "Other: Matchbox main build" },
     { "id": "ganesha-nofile", "type": "github-search", "q": "repo:nfs-ganesha/nfs-ganesha repo:nfs-ganesha/ntirpc RLIMIT_NOFILE OR nofile OR \"hook failed\"", "row": "Other: nfs-ganesha open-file limit" },

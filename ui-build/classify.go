@@ -42,8 +42,9 @@ const (
 	FwUEFI  = "UEFI"
 )
 
-// Raspberry Pi MAC prefixes, as in ipxe-build's dnsmasq.conf.
-var piOUIs = []string{"b8:27:eb:", "dc:a6:32:", "e4:5f:01:", "2c:cf:67:", "d8:3a:dd:"}
+// Raspberry Pi MAC prefixes, as in ipxe-build's dnsmasq.conf (which says
+// where the list comes from).
+var piOUIs = []string{"b8:27:eb:", "dc:a6:32:", "e4:5f:01:", "28:cd:c1:", "d8:3a:dd:", "2c:cf:67:", "88:a2:9e:", "98:fe:54:"}
 
 func isPiMAC(mac string) bool {
 	for _, p := range piOUIs {
