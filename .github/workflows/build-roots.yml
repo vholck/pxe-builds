@@ -195,7 +195,7 @@ jobs:
             echo "UNPACKED_BYTES=$(( $(sudo du -sxk root | cut -f1) * 1024 ))"
             echo "SHA256=$(cut -d' ' -f1 "$base.tar.zst.sha256")"
           } > "$base.info"
-          cat "$base.info" | tee -a "$GITHUB_STEP_SUMMARY"
+          tee -a "$GITHUB_STEP_SUMMARY" < "$base.info"
           ls -l "$base".*
 
       - name: Publish the release

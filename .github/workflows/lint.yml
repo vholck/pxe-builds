@@ -30,6 +30,24 @@ jobs:
           # lint checks the same commit
           ref: ${{ inputs.ref }}
 
+      - name: Pinned shellcheck
+        run: |
+          # The runner image's shellcheck changes with the image (0.11.0 on
+          # ubuntu-26.04 in 2026-12), and each release adds or drops checks:
+          # 0.11.0 no longer reports SC2002, 0.12.0 adds SC2336 and SC2337.
+          # So the version is pinned here, for the scripts and for the run
+          # steps actionlint hands to it. A bump is a commit that also fixes
+          # what the new version reports (UPSTREAM.md, Pinned versions).
+          set -eu
+          v=0.11.0
+          sha=8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o shellcheck.tar.xz "https://github.com/koalaman/shellcheck/releases/download/v$v/shellcheck-v$v.linux.x86_64.tar.xz"
+          echo "$sha  shellcheck.tar.xz" | sha256sum -c -
+          tar xJf shellcheck.tar.xz
+          echo "$RUNNER_TEMP/shellcheck-v$v" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/shellcheck-v$v/shellcheck" --version
+
       - name: Shell scripts (shellcheck)
         run: |
           # every .sh file, and every other tracked file whose first line is a

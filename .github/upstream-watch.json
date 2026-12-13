@@ -99,6 +99,8 @@
     { "id": "linux-arm-search-pwm-fan", "type": "patchwork-search", "server": "https://patchwork.kernel.org", "project": "linux-arm-kernel", "q": "pwm-fan", "row": "Linux device trees pin (RPI_DT_TAG)" },
     { "id": "rpi-firmware-master", "type": "github-commits", "repo": "raspberrypi/firmware", "branch": "master", "paths": "^boot/(bootcode[.]bin|start4?[.]elf|fixup4?[.]dat|bcm271[0-2][0-9a-z-]*[.]dtb|overlays/(miniuart-bt|vc4-kms-v3d(-pi[45])?|upstream-pi4|bcm2712d0)[.]dtbo)$", "path_dirs": ["boot", "boot/overlays"], "paths_from": "the blob, tree and overlay lists in rpi-uboot-build/build.sh and rpi-uefi-build/build.sh: keep in step", "row": "Raspberry Pi firmware pin" },
     { "id": "curl-releases", "type": "github-releases", "repo": "curl/curl", "row": "curl image pin" },
+    { "id": "shellcheck-releases", "type": "github-releases", "repo": "koalaman/shellcheck", "row": "shellcheck and actionlint pins (lint)" },
+    { "id": "actionlint-releases", "type": "github-releases", "repo": "rhysd/actionlint", "row": "shellcheck and actionlint pins (lint)" },
     { "id": "nix-releases", "type": "github-releases", "repo": "NixOS/nix", "row": "nixos/nix image pin" },
     { "id": "roots-releases", "type": "github-releases", "repo": "vholck/pxe-builds", "match": "^root-", "row": "Debian roots (roots-build): new builds of this repository's own roots, to test and pin (roots-build/README.md, Tested releases)" },
 
