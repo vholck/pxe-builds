@@ -12,7 +12,7 @@ func TestMatchboxGroupSelection(t *testing.T) {
 	d := newDeployment(t)
 	d.write(t, "matchbox/groups/default.json", `{"id": "default", "profile": "menu"}`)
 	d.write(t, "matchbox/groups/arm.json", `{"id": "arm", "profile": "arm-live", "selector": {"arch": "arm64"}}`)
-	d.write(t, "matchbox/groups/one.json", `{"id": "one", "profile": "one-nfs", "selector": {"mac": "52-54-00-00-00-10", "arch": "x86_64"}}`)
+	d.write(t, "matchbox/groups/one.json", `{"id": "one", "profile": "one-nfs", "selector": {"mac": "02-00-00-00-00-10", "arch": "x86_64"}}`)
 	// same number of selectors: the greater "key=value" string comes first
 	d.write(t, "matchbox/groups/tie-a.json", `{"id": "tie-a", "profile": "a", "selector": {"domain": "lab", "arch": "arm64"}}`)
 	d.write(t, "matchbox/groups/tie-b.json", `{"id": "tie-b", "profile": "b", "selector": {"serial": "10000000abcdef01", "arch": "arm64"}}`)
@@ -29,8 +29,8 @@ func TestMatchboxGroupSelection(t *testing.T) {
 		labels map[string]string
 		want   string
 	}{
-		{map[string]string{"mac": "52:54:00:00:00:10", "arch": "x86_64"}, "one"},
-		{map[string]string{"mac": "52:54:00:00:00:10", "arch": "i386"}, "default"},
+		{map[string]string{"mac": "02:00:00:00:00:10", "arch": "x86_64"}, "one"},
+		{map[string]string{"mac": "02:00:00:00:00:10", "arch": "i386"}, "default"},
 		{map[string]string{"mac": "dc:a6:32:00:00:01", "arch": "arm64"}, "arm"},
 		{map[string]string{"arch": "arm64", "domain": "lab", "serial": "10000000abcdef01"}, "tie-b"},
 		{map[string]string{"arch": "arm64", "domain": "lab"}, "tie-a"},

@@ -1,7 +1,9 @@
 # Stage 1 compiles iPXE (in CI). Stage 2 is the small image that runs on the boot
 # host and only copies the prebuilt files into place.
-# By hand, from the top of the repository:
-#   docker build --build-context build-info=build-info -t local/ipxe-build ipxe-build
+# By hand, from the top of the repository (the settings come from build.env):
+#   set -a; . ./build.env; set +a; . build-info/settings.sh
+#   docker build $(settings_args ipxe-build/Dockerfile | sed 's/^/--build-arg /') \
+#     --build-context build-info=build-info -t local/ipxe-build ipxe-build
 
 FROM debian:bookworm-slim AS build
 
@@ -12,27 +14,30 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     genisoimage isolinux syslinux-common cpio jq \
     && rm -rf /var/lib/apt/lists/*
 
-# Build settings. CI passes the values from build.env
-# (see .github/workflows/build-ipxe.yml); the defaults allow a plain `docker build`.
-ARG IPXE_REF=b847e5f0734f6130c6ee1a4cacdcff508e7aaa3e
-ARG IPXE_PRODUCT_NAME=iPXE-mod
-ARG IPXE_KEYBOARD_MAP=us
-ARG IPXE_ON_FAILURE=reboot
-ARG IPXE_IPV6=0
-ARG IPXE_SERIAL_CONSOLE=bios
-ARG IPXE_TRUST_NETBOOTXYZ=1
-ARG IPXE_TLS_MAX=1.3
-ARG IPXE_DEBUG=
-ARG IPXE_BUILD_TAG=
-ARG BUILD_EXTRA_IPXE_ARTIFACTS=0
-ARG BUILD_OPTIONAL_IPXE_MEDIA=0
+# Build settings, without defaults: their values are in build.env, which CI
+# passes (.github/workflows/build-ipxe.yml). This list is the one list of
+# iPXE's settings: the workflow passes, and fingerprints, every build.env
+# setting declared here as ARG. build-ipxe.sh fails when one is not given.
+ARG IPXE_REF
+ARG IPXE_PRODUCT_NAME
+ARG IPXE_KEYBOARD_MAP
+ARG IPXE_ON_FAILURE
+ARG IPXE_IPV6
+ARG IPXE_SERIAL_CONSOLE
+ARG IPXE_TRUST_NETBOOTXYZ
+ARG IPXE_TLS_MAX
+ARG IPXE_DEBUG
+ARG IPXE_BUILD_TAG
+ARG BUILD_EXTRA_IPXE_ARTIFACTS
+ARG BUILD_OPTIONAL_IPXE_MEDIA
 # built_by of build-info/ipxe/build.json; the CI workflow passes them
 ARG BUILT_BY_REPOSITORY=unknown
 ARG BUILT_BY_COMMIT=unknown
 ARG BUILT_BY_RUN="by hand"
 
-# record.sh from build-info/ at the top of the repository (named build context)
-COPY --from=build-info record.sh /record.sh
+# record.sh and settings.sh from build-info/ at the top of the repository
+# (named build context)
+COPY --from=build-info record.sh settings.sh /
 COPY build-ipxe.sh autoexec.ipxe /build/
 COPY certs/ /build/certs/
 COPY patches/ /build/patches/

@@ -1,19 +1,25 @@
 # Source patches
 
+Patch files for EDK2 itself, applied by `build.sh` to the EDK2 checkout of every model (the Pi 3 and Pi 4 share one, the Pi 5 port has its own):
+
+- `edk2/*.patch`
+
 Patch files for `edk2-platforms`, applied by `build.sh` before each build:
 
 - `common/*.patch` for every model
 - `rpi3/*.patch`, `rpi4/*.patch`, `rpi5/*.patch` for one model
 
-Patch files for Trusted Firmware-A, the first stage of the Pi 5 firmware image (`/build5/arm-trusted-firmware`, pinned by `RPI5_TFA_TAG` and `RPI5_TFA_COMMIT`; the submodule of `RPI5_UEFI_REF` when `RPI5_TFA_TAG` is empty), applied by `build.sh` before it builds that stage:
+Patch files for Trusted Firmware-A, the first stage of the firmware image of every model (`/build/arm-trusted-firmware` for the Pi 3 and Pi 4, `/build5/arm-trusted-firmware` for the Pi 5, pinned by `RPI5_TFA_TAG` and `RPI5_TFA_COMMIT`), applied by `build.sh` before it builds that stage: first [tfa/patches](../../tfa/) at the repository root for every model (shared with rpi-uboot-build), then for one model:
 
-- `rpi5-tfa/*.patch`
+- `rpi5-tfa/*.patch` (the Pi 5)
+
+With `RPI5_TFA_TAG` empty the Pi 5 builds the submodule of `RPI5_UEFI_REF`, with these patches, and the Pi 3 and Pi 4 keep the port's prebuilt files, without them.
 
 Pi 3 and Pi 4 are built from the `edk2-platforms` of pftf/RPi4 (`/build` in the build image, pinned by `PFTF_REF`), the Pi 5 from the `edk2-platforms` of the Pi 5 port (`/build5`, pinned by `RPI5_UEFI_REF`). A `common` patch has to apply to both.
 
 Patch files for iPXE, applied by the `Dockerfile` before it builds the Pi 3 and Pi 5 Ethernet drivers:
 
-- `ipxe/*.patch`, made with `git diff` at the iPXE commit pinned by `UEFI_IPXE_REF`
+- `ipxe/*.patch`, made with `git diff` at the iPXE commit pinned by `IPXE_REF` (the one ipxe-build builds)
 
 Create a patch with `git diff` inside `/build/edk2-platforms` (Pi 5: `/build5/edk2-platforms`) of the build image, at the pinned commit. `build.sh` uses `git apply --check`: a patch that no longer applies fails the build instead of being skipped silently.
 
@@ -55,7 +61,7 @@ Sets `PcdFdtSize` to 128 KB (0x3e0000 to 0x400000) in `RPi4.dsc`, as the Pi 5 po
 
 Makes the Pi 3 firmware able to network boot from its onboard Ethernet. Two additions to `RPi3.dsc` / `RPi3.fdf`:
 
-- **Onboard Ethernet driver.** EDK2 has no driver for the Pi 3's USB Ethernet chip (LAN9514 on the 3B, LAN7515 on the 3B+). The patch embeds `/build/ipxe-usbnic.efi` in the firmware image. That file is iPXE built as a UEFI driver with only the `smsc95xx` and `lan78xx` drivers, talking to the chip through the firmware's USB stack (`USB_HCD_USBIO`, as in iPXE's own `rpi` configuration). The `Dockerfile` builds it from the commit in `UEFI_IPXE_REF`.
+- **Onboard Ethernet driver.** EDK2 has no driver for the Pi 3's USB Ethernet chip (LAN9514 on the 3B, LAN7515 on the 3B+). The patch embeds `/build/ipxe-usbnic.efi` in the firmware image. That file is iPXE built as a UEFI driver with only the `smsc95xx` and `lan78xx` drivers, talking to the chip through the firmware's USB stack (`USB_HCD_USBIO`, as in iPXE's own `rpi` configuration). The `Dockerfile` builds it from the commit in `IPXE_REF`.
 - **Boot manager policy driver** (`BootManagerPolicyDxe`). The Pi platform code asks this driver to connect the network devices before it lists boot options. The Pi 4 platform includes it, the Pi 3 platform does not; without it the firmware prints `Failed to locate gEfiBootManagerPolicyProtocolGuid`, finds nothing to boot, and resets in a loop.
 
 Seen on a Pi 3B before the patch: `BdsDxe: No bootable option or device was found` (also with the April 2026 build from pftf/RPi3). With both additions the firmware gets a DHCP lease, answers ping from the UEFI Shell, and boots through iPXE to the netboot.xyz menu. With only the Ethernet driver the Shell has working network but the firmware still does not boot from it.
@@ -64,7 +70,7 @@ Seen on a Pi 3B before the patch: `BdsDxe: No bootable option or device was foun
 
 Makes the Pi 5 firmware able to network boot from its onboard Ethernet. The EDK2 port for the Pi 5 has no Ethernet driver (its README lists "RP1 Ethernet" as not working), so the unpatched firmware ends at `No bootable option or device was found` on a Pi without a disk. Two additions:
 
-- **Onboard Ethernet driver** (`RPi5.fdf`). Embeds `/build5/ipxe-rp1gem.efi` in the firmware image: iPXE built as a UEFI driver with the RP1 Ethernet driver that `ipxe/0002` adds. The `Dockerfile` builds it from the commit in `UEFI_IPXE_REF`.
+- **Onboard Ethernet driver** (`RPi5.fdf`). Embeds `/build5/ipxe-rp1gem.efi` in the firmware image: iPXE built as a UEFI driver with the RP1 Ethernet driver that `ipxe/0002` adds. The `Dockerfile` builds it from the commit in `IPXE_REF`.
 - **MAC address** (`RpiPlatformDxe`). The Raspberry Pi bootloader leaves the Ethernet controller's address registers empty. When the firmware's RP1 bus driver has found the chip, the platform driver asks the VideoCore firmware for the board's MAC address and writes it into the controller, where a network driver expects to find it. Seen on a Pi 5 before this was added: the driver came up as `00:00:00:00:00:00`, received packets, and DHCP got no answer.
 
 Seen on a Pi 5 (8 GB, revision `d04170`) with both additions: DHCP lease with the board's own MAC, the iPXE of [ipxe-build](../../ipxe-build/) over TFTP, `boot.ipxe`, the netboot.xyz menu. The firmware's own `PXE over IPv4` boot option works through the same driver.
@@ -112,11 +118,11 @@ Ours. Makes the firmware drive the fan of a Pi 5 or CM5, with the same behaviour
 
 The patch adds a driver, `Platform/RaspberryPi/RPi5/Drivers/Rp1FanDxe`, that waits for the RP1 bus driver. `RPI5_FAN` (`build.env`) becomes its mode; `build.sh` writes it and the two temperatures into the `DEFINE` lines of the driver's `.inf`:
 
-- `ramp` (default, mode 2): channel 3 of the RP1's PWM1 block drives the pin, set up as Raspberry Pi's kernel does (50 MHz clock, 24 kHz, inverted), and a timer sets the duty from the SoC's temperature sensor every two seconds: off below `RPI5_FAN_START_TEMP` (50), 30 % there, rising in a straight line to full speed at `RPI5_FAN_MAX_TEMP` (75), off again 5 degrees below the start. Without a valid reading, or without a timer, the fan runs at full speed.
+- `ramp` (default, mode 2): channel 3 of the RP1's PWM1 block drives the pin, set up as Raspberry Pi's kernel does (50 MHz clock, 24 kHz, inverted), and a timer sets the duty from the SoC's temperature sensor every two seconds: off below `RPI5_FAN_START_TEMP`, 30 % there, rising in a straight line to full speed at `RPI5_FAN_MAX_TEMP`, off again 5 degrees below the start. Without a valid reading, or without a timer, the fan runs at full speed.
 - `on` (mode 1): the pin is an output driven low, full speed from then on.
 - `firmware` (mode 0): the driver does nothing.
 
-At ExitBootServices nothing adjusts the fan any more, so in `ramp` mode it is left at `RPI5_FAN_OS_PERCENT` (default 40) for the operating system: the PWM keeps that duty, or, for 100, the pin is driven low. A fan driver takes the fan over; a system without one keeps the fan at that speed instead of none (a kernel without a driver for the PWM leaves it running: see the U-Boot patch `rpi5/0022`, where this was measured). The Pi 500 has no fan connector and is left alone (board revision type `0x19`). The driver prints at information level only, so the default `warn` build shows nothing.
+At ExitBootServices nothing adjusts the fan any more, so in `ramp` mode it is left at `RPI5_FAN_OS_PERCENT` (build.sh writes all four `DEFINE` lines of the driver from [build.env](../../build.env); CI checks that the patch's defaults equal build.env) for the operating system: the PWM keeps that duty, or, for 100, the pin is driven low. A fan driver takes the fan over; a system without one keeps the fan at that speed instead of none (a kernel without a driver for the PWM leaves it running: see the U-Boot patch `rpi5/0022`, where this was measured). The Pi 500 has no fan connector and is left alone (board revision type `0x19`). The driver prints at information level only, so the default `warn` build shows nothing.
 
 The fork's `experimental-dwc2` branch (unreleased) goes another way: a fixed duty while the firmware runs and an ACPI thermal zone through which the operating system sets the fan ([UPSTREAM-TRACKING.md](../../UPSTREAM-TRACKING.md)).
 

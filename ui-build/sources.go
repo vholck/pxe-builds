@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -159,13 +160,46 @@ func hostScript(tftp, mac string) (string, bool) {
 	return string(b), true
 }
 
-// productName: the user class this deployment's iPXE sends.
+// productName: the user class this deployment's iPXE sends: the build
+// setting IPXE_PRODUCT_NAME in build-info/ipxe/build.json, which fills the
+// user class of the embedded script. An image from before the records has no
+// build.json: then the older file build-info/ipxe/product-name.
 func productName(tftp string) string {
-	b, err := readSmall(filepath.Join(tftp, "build-info", "ipxe", "product-name"))
+	dir := filepath.Join(tftp, "build-info", "ipxe")
+	var rec BuildRecord
+	if readRecord(filepath.Join(dir, buildFile), &rec) == "ok" {
+		for _, s := range rec.Settings {
+			if s.Name == "IPXE_PRODUCT_NAME" && !s.Secret && s.Value != nil {
+				if v := strings.TrimSpace(*s.Value); v != "" {
+					return v
+				}
+			}
+		}
+	}
+	b, err := readSmall(filepath.Join(dir, "product-name"))
 	if err != nil {
 		return ""
 	}
 	return strings.TrimSpace(string(b))
+}
+
+// uefiBuilt: when the rpi-uefi image built the firmware of a model (rpi5):
+// the latest "built" of the components build-info/rpi-uefi/build.json lists
+// for it. "" when the record is missing or has no time for the model.
+func uefiBuilt(rec *BuildRecord, model string) string {
+	if rec == nil {
+		return ""
+	}
+	var last time.Time
+	for _, c := range rec.Components {
+		if slices.Contains(c.For, model) && c.Built.After(last) {
+			last = c.Built
+		}
+	}
+	if last.IsZero() {
+		return ""
+	}
+	return last.UTC().Format(time.RFC3339)
 }
 
 // SerialDir is a <serial>/ directory in the TFTP root: firmware for one Pi.
@@ -184,6 +218,13 @@ func serialDirs(tftp string) []SerialDir {
 	if err != nil {
 		return nil
 	}
+	// The rpi-uefi stage copies each <serial>/ from the image whose build.json
+	// it publishes beside them.
+	var uefi *BuildRecord
+	var rec BuildRecord
+	if readRecord(filepath.Join(tftp, "build-info", "rpi-uefi", buildFile), &rec) == "ok" {
+		uefi = &rec
+	}
 	var out []SerialDir
 	for _, e := range ents {
 		if !e.IsDir() || !serial8RE.MatchString(e.Name()) {
@@ -196,7 +237,10 @@ func serialDirs(tftp string) []SerialDir {
 			s.Firmware = FwUEFI
 			model := strings.TrimSpace(string(b))
 			s.Model = strings.TrimPrefix(model, "rpi")
-			if info, err := readSmall(filepath.Join(d, model+"-uefi.txt")); err == nil {
+			// the build time: from the record, else from the build's own
+			// <model>-uefi.txt (an image from before the records)
+			s.Built = uefiBuilt(uefi, model)
+			if info, err := readSmall(filepath.Join(d, model+"-uefi.txt")); s.Built == "" && err == nil {
 				for _, l := range strings.Split(string(info), "\n") {
 					if v, ok := strings.CutPrefix(l, "built="); ok {
 						s.Built = strings.TrimSpace(v)

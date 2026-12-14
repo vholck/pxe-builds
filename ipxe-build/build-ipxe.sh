@@ -1,16 +1,22 @@
 #!/bin/sh
 # Compiles the iPXE binaries. Runs inside the Dockerfile's build stage (in CI),
 # never where the files are served. Output goes to /artifacts, which becomes the image's
-# /assets/tftp tree. Settings arrive as Docker build args.
+# /assets/tftp tree. Settings arrive as Docker build args, with the values of
+# build.env; none has a default here.
 set -eux
 
-: "${IPXE_REF:?IPXE_REF (iPXE commit to build) is required}"
+# shellcheck source=build-info/settings.sh
+. /settings.sh
+require_settings IPXE_REF IPXE_PRODUCT_NAME IPXE_KEYBOARD_MAP IPXE_ON_FAILURE IPXE_IPV6 \
+  IPXE_SERIAL_CONSOLE IPXE_TRUST_NETBOOTXYZ IPXE_TLS_MAX IPXE_DEBUG IPXE_BUILD_TAG \
+  BUILD_EXTRA_IPXE_ARTIFACTS BUILD_OPTIONAL_IPXE_MEDIA
+: "${IPXE_REF:?IPXE_REF (iPXE commit to build) is empty}"
 : "${IPXE_PRODUCT_NAME:?}" "${IPXE_KEYBOARD_MAP:?}"
-ON_FAILURE="${IPXE_ON_FAILURE:-reboot}"
+ON_FAILURE="${IPXE_ON_FAILURE}"
 # How the embedded script configures the network. "dhcp" runs every
 # configurator (DHCPv4 and IPv6 autoconfiguration) and returns when all are
 # done; with no IPv6 router on the LAN that is the router-solicitation timeout.
-case "${IPXE_IPV6:-0}" in
+case "${IPXE_IPV6}" in
   0) NET_CONFIG="ifconf --configurator dhcp" ;;
   1) NET_CONFIG="dhcp" ;;
   *) echo "ERROR: IPXE_IPV6 must be 0 or 1, not '${IPXE_IPV6}'" >&2; exit 1 ;;
@@ -20,12 +26,12 @@ esac
 # redirects its console to the same port (VMs, servers with serial-over-LAN)
 # then shows every character twice, and both drivers read the same UART.
 # Firmware that redirects (BIOS or UEFI) carries iPXE's output by itself.
-# bios (default): BIOS builds only; UEFI builds rely on the firmware's redirection.
+# bios: BIOS builds only; UEFI builds rely on the firmware's redirection.
 # efi: UEFI builds only (BIOS machines that redirect, UEFI ones that do not).
 # all: every build (a UEFI PC with a serial cable but no redirection). off: none.
 # EFI builds find the port in the ACPI SPCR table and drive only 16550-type
 # UARTs; the Pis' consoles (PL011, mini UART) are not, so the Pis are unaffected.
-case "${IPXE_SERIAL_CONSOLE:-bios}" in
+case "${IPXE_SERIAL_CONSOLE}" in
   all)  SERIAL_CONSOLE='#define CONSOLE_SERIAL CONSOLE_USAGE_ALL\n' ;;
   bios) SERIAL_CONSOLE='#if defined ( PLATFORM_pcbios )\n#define CONSOLE_SERIAL CONSOLE_USAGE_ALL\n#endif\n' ;;
   efi)  SERIAL_CONSOLE='#if defined ( PLATFORM_efi )\n#define CONSOLE_SERIAL CONSOLE_USAGE_ALL\n#endif\n' ;;
@@ -33,7 +39,7 @@ case "${IPXE_SERIAL_CONSOLE:-bios}" in
   *) echo "ERROR: IPXE_SERIAL_CONSOLE must be bios, efi, all or off, not '${IPXE_SERIAL_CONSOLE}'" >&2; exit 1 ;;
 esac
 # Root certificates iPXE trusts. iPXE has one list for HTTPS and for imgverify.
-# 1 (default): iPXE's root CA (upstream's default root) plus the netboot.xyz CA,
+# 1: iPXE's root CA (upstream's default root) plus the netboot.xyz CA,
 #   which signs netboot.xyz's menu scripts; without it every netboot.xyz submenu
 #   fails with "Could not verify" while its signature checks are on. netboot.xyz's
 #   own iPXE trusts the same two. A CA in this list is also trusted for HTTPS.
@@ -50,7 +56,7 @@ check_fingerprint() {
   fp=$(openssl x509 -in "$1" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d : | tr 'A-F' 'a-f')
   [ "$fp" = "$2" ] || { echo "ERROR: $1 has fingerprint $fp, expected $2" >&2; exit 1; }
 }
-case "${IPXE_TRUST_NETBOOTXYZ:-1}" in
+case "${IPXE_TRUST_NETBOOTXYZ}" in
   1) check_fingerprint "$CERTS/ca-ipxe-org.crt" "$FP_IPXE_ORG"
      check_fingerprint "$CERTS/ca-netboot-xyz.crt" "$FP_NETBOOT_XYZ"
      TRUST_ARG="TRUST=$CERTS/ca-ipxe-org.crt,$CERTS/ca-netboot-xyz.crt"
@@ -60,8 +66,8 @@ $FP_NETBOOT_XYZ ca-netboot-xyz.crt" ;;
      TRUSTED_FPS="$FP_IPXE_ORG iPXE root CA (built-in default)" ;;
   *) echo "ERROR: IPXE_TRUST_NETBOOTXYZ must be 0 or 1, not '${IPXE_TRUST_NETBOOTXYZ}'" >&2; exit 1 ;;
 esac
-BUILD_EXTRAS="${BUILD_EXTRA_IPXE_ARTIFACTS:-0}"
-BUILD_OPTIONAL="${BUILD_OPTIONAL_IPXE_MEDIA:-0}"
+BUILD_EXTRAS="${BUILD_EXTRA_IPXE_ARTIFACTS}"
+BUILD_OPTIONAL="${BUILD_OPTIONAL_IPXE_MEDIA}"
 
 OUT=/artifacts
 # ipxe/ holds what clients fetch; build-info/ipxe/ records how it was built.
@@ -107,7 +113,7 @@ for d in $GENERAL_DEFINES; do echo "#define $d"; done > config/local/general.h
 # Alpine's, Debian's and NixOS's servers (connection closed after the
 # handshake); iPXE's TLS 1.3 transcript fixes of 2026-11 (1fa3091, 5e6ea50)
 # repaired them (tested 2026-11-25, b847e5f). 1.2 stays as a fallback.
-case "${IPXE_TLS_MAX:-1.3}" in
+case "${IPXE_TLS_MAX}" in
   1.2) TLS_MAX='#undef TLS_VERSION_MAX\n#define TLS_VERSION_MAX TLS_VERSION_TLS_1_2\n' ;;
   1.3) TLS_MAX='' ;;
   *) echo "ERROR: IPXE_TLS_MAX must be 1.2 or 1.3, not '${IPXE_TLS_MAX}'" >&2; exit 1 ;;
@@ -131,7 +137,7 @@ cat autoexec.ipxe
 
 # ── version label ────────────────────────────────────────────────────────────
 BUILD_TS="$(date -u +%y%m%d%H%M)"
-if [ -n "${IPXE_BUILD_TAG:-}" ]; then
+if [ -n "${IPXE_BUILD_TAG}" ]; then
   BUILD_LABEL="${IPXE_PRODUCT_NAME}-${IPXE_BUILD_TAG}-${BUILD_TS}"
 else
   BUILD_LABEL="${IPXE_PRODUCT_NAME}-${BUILD_TS}"
@@ -150,7 +156,7 @@ echo "$TRUSTED_FPS" > "$INFO/trusted-roots"
 CPUS=$(nproc)
 run_make() {
   debug_arg=""
-  [ -n "${IPXE_DEBUG:-}" ] && debug_arg="DEBUG=${IPXE_DEBUG}"
+  [ -n "${IPXE_DEBUG}" ] && debug_arg="DEBUG=${IPXE_DEBUG}"
   # shellcheck disable=SC2086  # debug_arg and TRUST_ARG are empty or one word
   make -j"$CPUS" "EXTRAVERSION=-$BUILD_LABEL" EMBED=autoexec.ipxe $TRUST_ARG $debug_arg "$@"
 }
@@ -228,9 +234,9 @@ fi
 # above change from upstream's defaults.
 for d in $GENERAL_DEFINES; do record_option "$d" defined; done
 record_option OCSP_CHECK undefined
-[ "${IPXE_TLS_MAX:-1.3}" = 1.3 ] || record_option TLS_VERSION_MAX TLS_VERSION_TLS_1_2
+[ "${IPXE_TLS_MAX}" = 1.3 ] || record_option TLS_VERSION_MAX TLS_VERSION_TLS_1_2
 [ "$IPXE_KEYBOARD_MAP" = us ] || record_option KEYBOARD_MAP "$IPXE_KEYBOARD_MAP"
-case "${IPXE_SERIAL_CONSOLE:-bios}" in
+case "${IPXE_SERIAL_CONSOLE}" in
   all)  record_option CONSOLE_SERIAL "CONSOLE_USAGE_ALL in every build" ;;
   bios) record_option CONSOLE_SERIAL "CONSOLE_USAGE_ALL in the BIOS builds" ;;
   efi)  record_option CONSOLE_SERIAL "CONSOLE_USAGE_ALL in the UEFI builds" ;;
@@ -240,19 +246,21 @@ record_option VERSION_EXTRA "$BUILD_LABEL"
 record_option BUILD_ID "$BUILD_LABEL"
 record_option EMBED "autoexec.ipxe (build-info/ipxe/autoexec.ipxe.embedded)"
 [ -z "$TRUST_ARG" ] || record_option TRUST "ca-ipxe-org.crt, ca-netboot-xyz.crt"
-[ -z "${IPXE_DEBUG:-}" ] || record_option DEBUG "$IPXE_DEBUG"
-# The build settings (build.env); IPXE_REF is the component's commit.
-record_setting IPXE_PRODUCT_NAME "$IPXE_PRODUCT_NAME" iPXE-mod
-record_setting IPXE_KEYBOARD_MAP "$IPXE_KEYBOARD_MAP" us
-record_setting IPXE_ON_FAILURE "$ON_FAILURE" reboot
-record_setting IPXE_IPV6 "${IPXE_IPV6:-0}" 0 "the embedded script runs: $NET_CONFIG"
-record_setting IPXE_SERIAL_CONSOLE "${IPXE_SERIAL_CONSOLE:-bios}" bios
-record_setting IPXE_TRUST_NETBOOTXYZ "${IPXE_TRUST_NETBOOTXYZ:-1}" 1
-record_setting IPXE_TLS_MAX "${IPXE_TLS_MAX:-1.3}" 1.3
-record_setting IPXE_DEBUG "${IPXE_DEBUG:-}" ""
-record_setting IPXE_BUILD_TAG "${IPXE_BUILD_TAG:-}" ""
-record_setting BUILD_EXTRA_IPXE_ARTIFACTS "$BUILD_EXTRAS" 0
-record_setting BUILD_OPTIONAL_IPXE_MEDIA "$BUILD_OPTIONAL" 0
+[ -z "${IPXE_DEBUG}" ] || record_option DEBUG "$IPXE_DEBUG"
+# The build settings (build.env); IPXE_REF is the component's commit. The
+# image has no default of its own for them (build.env is the only source), so
+# the record's default is the value it was built with.
+record_setting IPXE_PRODUCT_NAME "$IPXE_PRODUCT_NAME" "$IPXE_PRODUCT_NAME"
+record_setting IPXE_KEYBOARD_MAP "$IPXE_KEYBOARD_MAP" "$IPXE_KEYBOARD_MAP"
+record_setting IPXE_ON_FAILURE "$ON_FAILURE" "$ON_FAILURE"
+record_setting IPXE_IPV6 "${IPXE_IPV6}" "${IPXE_IPV6}" "the embedded script runs: $NET_CONFIG"
+record_setting IPXE_SERIAL_CONSOLE "${IPXE_SERIAL_CONSOLE}" "${IPXE_SERIAL_CONSOLE}"
+record_setting IPXE_TRUST_NETBOOTXYZ "${IPXE_TRUST_NETBOOTXYZ}" "${IPXE_TRUST_NETBOOTXYZ}"
+record_setting IPXE_TLS_MAX "${IPXE_TLS_MAX}" "${IPXE_TLS_MAX}"
+record_setting IPXE_DEBUG "${IPXE_DEBUG}" "${IPXE_DEBUG}"
+record_setting IPXE_BUILD_TAG "${IPXE_BUILD_TAG}" "${IPXE_BUILD_TAG}"
+record_setting BUILD_EXTRA_IPXE_ARTIFACTS "$BUILD_EXTRAS" "$BUILD_EXTRAS"
+record_setting BUILD_OPTIONAL_IPXE_MEDIA "$BUILD_OPTIONAL" "$BUILD_OPTIONAL"
 record_write_build "$INFO"
 
 rm -rf /tmp/ipxe

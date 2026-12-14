@@ -14,8 +14,12 @@
 #   docker compose --env-file ../build.env run --rm rpi-uefi-build                       # all models
 #   MODEL=rpi4 SERIAL=1234abcd docker compose --env-file ../build.env run --rm rpi-uefi-build
 #
-# Build settings come from ../build.env (the file CI builds with). Local only:
-# MODEL, SERIAL, FORCE_UEFI_REBUILD=1, OUT_DIR (default ./out), PUID/PGID.
+# Build settings come from ../build.env (the file CI builds with), and only
+# from there: they are listed below by name, without a value, so compose takes
+# them from --env-file ../build.env (a variable of the same name in the shell
+# wins, for a test build). Without --env-file the build stops and names what
+# is missing. Local only: MODEL, SERIAL, FORCE_UEFI_REBUILD=1, OUT_DIR
+# (default ./out), PUID/PGID.
 
 x-paths:
   out_dir: &out_dir ${OUT_DIR:-./out}
@@ -25,15 +29,15 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      # the build.env settings the Dockerfile takes as ARG (source pins)
       args:
-        PFTF_REF: ${PFTF_REF:-3db317e8428bc43211ba5dbc0cad01143a565ef7}
-        RPI5_UEFI_REF: ${RPI5_UEFI_REF:-ad501cf3aeb7060b1ce0324b9d8972a4daf19b38}
-        RPI5_TFA_TAG: ${RPI5_TFA_TAG-v2.16.0}
-        RPI5_TFA_COMMIT: ${RPI5_TFA_COMMIT:-87cc230066271910096e025cf07376dba6c361d8}
-        UEFI_IPXE_REF: ${UEFI_IPXE_REF:-b847e5f0734f6130c6ee1a4cacdcff508e7aaa3e}
-        # device tree sources (../build.env); the build fails without them
-        RPI_DT_TAG: ${RPI_DT_TAG}
-        RPI_DT_COMMIT: ${RPI_DT_COMMIT}
+        - PFTF_REF
+        - RPI5_UEFI_REF
+        - RPI5_TFA_TAG
+        - RPI5_TFA_COMMIT
+        - IPXE_REF
+        - RPI_DT_TAG
+        - RPI_DT_COMMIT
       # shared device tree sources (Dockerfile: COPY --from=dts)
       additional_contexts:
         dts: ../dts
@@ -47,23 +51,22 @@ services:
         source: *out_dir
         target: /out
     environment:
-      MODEL: ${MODEL:-}
-      SERIAL: ${SERIAL:-}
-      UEFI_BUILD_TYPE: ${UEFI_BUILD_TYPE:-}
-      UEFI_BOOT_TIMEOUT: ${UEFI_BOOT_TIMEOUT:-}
-      UEFI_SYSTEM_TABLE: ${UEFI_SYSTEM_TABLE:-}
-      UEFI_RPI5_DT: ${UEFI_RPI5_DT:-}
-      UEFI_RAM_LIMIT_3GB: ${UEFI_RAM_LIMIT_3GB:-}
-      UEFI_IPV6: ${UEFI_IPV6:-}
-      UEFI_HDMI_MODE: ${UEFI_HDMI_MODE:-}
-      CONSOLE_MAIN: ${CONSOLE_MAIN:-}
-      RPI5_FAN: ${RPI5_FAN:-}
-      RPI5_FAN_START_TEMP: ${RPI5_FAN_START_TEMP:-}
-      RPI5_FAN_MAX_TEMP: ${RPI5_FAN_MAX_TEMP:-}
-      RPI5_FAN_OS_PERCENT: ${RPI5_FAN_OS_PERCENT:-}
-      START_ELF_VERSION: ${START_ELF_VERSION:-}
-      DTB_VERSION: ${DTB_VERSION:-}
-      DTBO_VERSION: ${DTBO_VERSION:-}
-      FORCE_UEFI_REBUILD: ${FORCE_UEFI_REBUILD:-0}
-      PUID: ${PUID:-1000}
-      PGID: ${PGID:-1000}
+      - MODEL=${MODEL:-}
+      - SERIAL=${SERIAL:-}
+      - FORCE_UEFI_REBUILD=${FORCE_UEFI_REBUILD:-0}
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      # build settings: the require_settings list of build.sh
+      - RPI_FIRMWARE_REF
+      - UEFI_BUILD_TYPE
+      - UEFI_BOOT_TIMEOUT
+      - UEFI_SYSTEM_TABLE
+      - UEFI_RPI5_DT
+      - RPI5_FAN
+      - RPI5_FAN_START_TEMP
+      - RPI5_FAN_MAX_TEMP
+      - RPI5_FAN_OS_PERCENT
+      - UEFI_RAM_LIMIT_3GB
+      - UEFI_IPV6
+      - UEFI_HDMI_MODE
+      - CONSOLE_MAIN

@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "image": "ipxe",
+  "built_by": {
+    "repository": "https://github.com/example/pxe-builds",
+    "commit": "1111111111111111111111111111111111111111",
+    "run": "https://github.com/example/pxe-builds/actions/runs/2"
+  },
+  "components": [
+    {
+      "name": "iPXE",
+      "source": "https://github.com/ipxe/ipxe",
+      "version": "v2.0.0-171-g5555555",
+      "commit": "5555555555555555555555555555555555555555",
+      "built": "2026-12-03T07:55:12Z",
+      "patches": [
+        "0001-first-example.patch",
+        "0002-second-example.patch"
+      ],
+      "options": [
+        { "name": "DOWNLOAD_PROTO_HTTPS", "value": "defined" },
+        { "name": "OCSP_CHECK", "value": "undefined" },
+        { "name": "PRODUCT_SHORT_NAME", "value": "iPXE-rec" },
+        { "name": "VERSION_EXTRA", "value": "iPXE-rec-2612030755" },
+        { "name": "BUILD_ID", "value": "iPXE-rec-2612030755" }
+      ]
+    }
+  ],
+  "settings": [
+    { "name": "IPXE_PRODUCT_NAME", "value": "iPXE-rec", "default": "iPXE-rec" },
+    { "name": "IPXE_BUILD_TAG", "value": "", "default": "" }
+  ]
+}

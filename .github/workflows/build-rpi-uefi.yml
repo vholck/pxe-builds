@@ -13,12 +13,14 @@ on:
       - tfa/**
       - build.env
       - build-info/record.sh
+      - build-info/settings.sh
+      - .github/workflows/build-rpi-uefi.yml
       # documentation only: no rebuild, no pin, no redeploy
       - '!**.md'
   workflow_dispatch:
     inputs:
       ref:
-        description: 'Git ref to build (branch, tag, or full commit SHA). Defaults to the branch selected above.'
+        description: 'Git ref to build (branch, tag, or full commit SHA). Defaults to the branch selected above. Only a run on main with this left empty tags latest and pins; any other run pushes the commit tag only.'
         required: false
         default: ''
 
@@ -26,8 +28,24 @@ env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ghcr.io/vholck/pxe-builds/rpi-uefi
 
+# One run at a time: the pin of a run that started later must not be
+# overwritten by an earlier run that happens to finish after it.
+concurrency:
+  group: build-rpi-uefi
+  cancel-in-progress: false
+
 jobs:
+  # the whole lint first: nothing is built, pushed or pinned from a commit
+  # that fails it
+  lint:
+    uses: ./.github/workflows/lint.yml
+    permissions:
+      contents: read
+    with:
+      ref: ${{ inputs.ref || '' }}
+
   build-and-push:
+    needs: lint
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -58,15 +76,20 @@ jobs:
       - name: Build UEFI firmware for Pi 3, Pi 4 and Pi 5
         run: |
           set -eu
-          # Settings are read from build.env, never from workflow inputs.
+          # Settings are read from build.env, never from workflow inputs, and
+          # passed by name (docker takes the value from the environment): to
+          # the image build every build.env setting the Dockerfile declares as
+          # ARG, to each container the settings build.sh requires
           set -a
           . ./build.env
           set +a
+          . build-info/settings.sh
+          build_args=()
+          for name in $(settings_args rpi-uefi-build/Dockerfile); do build_args+=(--build-arg "$name"); done
+          run_env=()
+          for name in $(settings_required rpi-uefi-build/build.sh); do run_env+=(-e "$name"); done
           mkdir -p output
-          docker build --build-arg "PFTF_REF=${PFTF_REF}" --build-arg "RPI5_UEFI_REF=${RPI5_UEFI_REF}" \
-            --build-arg "RPI5_TFA_TAG=${RPI5_TFA_TAG}" --build-arg "RPI5_TFA_COMMIT=${RPI5_TFA_COMMIT}" \
-            --build-arg "UEFI_IPXE_REF=${UEFI_IPXE_REF}" \
-            --build-arg "RPI_DT_TAG=${RPI_DT_TAG}" --build-arg "RPI_DT_COMMIT=${RPI_DT_COMMIT}" \
+          docker build "${build_args[@]}" \
             --build-context dts=dts --build-context tfa=tfa --build-context build-info=build-info \
             -t rpi-uefi-build rpi-uefi-build
           # One container per model: each starts from pristine sources.
@@ -74,21 +97,7 @@ jobs:
             docker run --rm \
               -e MODEL="$model" \
               -e SERIAL= \
-              -e UEFI_BUILD_TYPE="${UEFI_BUILD_TYPE}" \
-              -e UEFI_BOOT_TIMEOUT="${UEFI_BOOT_TIMEOUT}" \
-              -e UEFI_SYSTEM_TABLE="${UEFI_SYSTEM_TABLE}" \
-              -e UEFI_RPI5_DT="${UEFI_RPI5_DT}" \
-              -e UEFI_RAM_LIMIT_3GB="${UEFI_RAM_LIMIT_3GB}" \
-              -e UEFI_IPV6="${UEFI_IPV6}" \
-              -e UEFI_HDMI_MODE="${UEFI_HDMI_MODE}" \
-              -e CONSOLE_MAIN="${CONSOLE_MAIN}" \
-              -e RPI5_FAN="${RPI5_FAN}" \
-              -e RPI5_FAN_START_TEMP="${RPI5_FAN_START_TEMP}" \
-              -e RPI5_FAN_MAX_TEMP="${RPI5_FAN_MAX_TEMP}" \
-              -e RPI5_FAN_OS_PERCENT="${RPI5_FAN_OS_PERCENT}" \
-              -e START_ELF_VERSION="${START_ELF_VERSION}" \
-              -e DTB_VERSION="${DTB_VERSION}" \
-              -e DTBO_VERSION="${DTBO_VERSION}" \
+              "${run_env[@]}" \
               -e BUILT_BY_REPOSITORY="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
               -e BUILT_BY_COMMIT="$(git rev-parse HEAD)" \
               -e BUILT_BY_RUN="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
@@ -132,7 +141,7 @@ jobs:
       - name: Build and push stage image
         env:
           SHA: ${{ steps.sha.outputs.sha }}
-          TAG_LATEST: ${{ github.event_name == 'push' || inputs.ref == '' }}
+          TAG_LATEST: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.ref == '') }}
         run: |
           set -eu
           mkdir -p stage-context/uefi
@@ -157,7 +166,7 @@ jobs:
           retention-days: 30
 
       - name: Pin the image in the stacks repository
-        if: github.event_name == 'push' || inputs.ref == ''
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.ref == '')
         uses: ./.github/actions/pin-in-stacks
         with:
           key: RPI_UEFI_IMAGE_TAG

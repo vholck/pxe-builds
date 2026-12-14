@@ -16,6 +16,10 @@ on:
       - coreos-build/**
       - .github/workflows/build-coreos.yml
       - build-info/record.sh
+      - build-info/settings.sh
+      # the keyring pin; a change to another image's setting leaves the
+      # content tag as it is, so nothing is pushed or pinned
+      - build.env
       # documentation only: no rebuild, no pin, no redeploy
       - '!**.md'
   schedule:
@@ -32,7 +36,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # the whole lint first: nothing is built, pushed or pinned from a commit
+  # that fails it
+  lint:
+    uses: ./.github/workflows/lint.yml
+    permissions:
+      contents: read
+
   build-and-push:
+    needs: lint
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -75,6 +87,11 @@ jobs:
           set -o pipefail
           BUILT_BY_COMMIT=$(git rev-parse HEAD)
           export BUILT_BY_COMMIT
+          # build settings (the keyring pin): assemble.sh records them and
+          # puts them into the content tag
+          set -a
+          . ./build.env
+          set +a
           docker build -t coreos-build coreos-build
           bash coreos-build/assemble.sh store output | tee assemble.log
           grep -E '^(content|newest)=' assemble.log >> "$GITHUB_OUTPUT"
@@ -82,7 +99,23 @@ jobs:
           sh build-info/check.sh output/tftp/build-info/coreos/build.json
           ls -lR output/tftp
 
+      - name: Fetch and check the signing keys of the mirror mode
+        # on every run, so that a wrong pin fails a branch run too, not only
+        # the push on main
+        run: |
+          set -eu
+          set -a
+          . ./build.env
+          set +a
+          . build-info/settings.sh
+          settings=()
+          for name in $(settings_args coreos-build/Dockerfile.stage); do settings+=(--build-arg "$name"); done
+          docker build -f coreos-build/Dockerfile.stage --target keys "${settings[@]}" \
+            --build-context build-info=build-info coreos-build
+
       - name: Save new extra initrds
+        # the store is shared with main: a branch's initrds must not end up in it
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -99,8 +132,14 @@ jobs:
           CONTENT: ${{ steps.assemble.outputs.content }}
         run: |
           set -eu
+          # A manual run on another branch builds and checks, but pushes and
+          # pins nothing: only main deploys. (A pushed content tag would also
+          # make a later run on main skip the same content and leave it unpinned.)
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "Run on $GITHUB_REF, not main: TFTP tree assembled and checked; no image pushed or pinned." >> "$GITHUB_STEP_SUMMARY"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
           # The tag is the content hash: an existing tag means nothing changed
-          if docker manifest inspect "${IMAGE_NAME}:${CONTENT}" >/dev/null 2>&1; then
+          elif docker manifest inspect "${IMAGE_NAME}:${CONTENT}" >/dev/null 2>&1; then
             echo "Image ${IMAGE_NAME}:${CONTENT} exists; nothing to push or pin." >> "$GITHUB_STEP_SUMMARY"
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
@@ -118,7 +157,17 @@ jobs:
           cp coreos-build/stage.sh stage-context/stage.sh
           cp coreos-build/mirror.sh stage-context/mirror.sh
           cp build-info/record.sh stage-context/record.sh
-          docker build -f coreos-build/Dockerfile.stage \
+          # Settings are read from build.env: every build.env setting the
+          # Dockerfile declares as ARG, passed by name (docker takes the value
+          # from the environment)
+          set -a
+          . ./build.env
+          set +a
+          . build-info/settings.sh
+          settings=()
+          for name in $(settings_args coreos-build/Dockerfile.stage); do settings+=(--build-arg "$name"); done
+          docker build -f coreos-build/Dockerfile.stage "${settings[@]}" \
+            --build-context build-info=build-info \
             --label org.opencontainers.image.revision="$(git rev-parse HEAD)" \
             -t "${IMAGE_NAME}:${CONTENT}" stage-context
           docker push "${IMAGE_NAME}:${CONTENT}"

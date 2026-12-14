@@ -144,7 +144,9 @@ func menuTarget(m *Machine, mac string, q url.Values) MenuTarget {
 			rec.Arch, rec.Firmware = "arm64", "uefi"
 		case PfPi:
 			rec.Arch, rec.Pi = "arm64", true
-			if m.PiModel != "" {
+			// a model only guessed from a file name is not used: an entry for
+			// another model would be offered and the right ones left out
+			if modelFromFirmware(m.PiModel, m.ModelBy) {
 				rec.Model = "rpi" + m.PiModel
 			}
 			switch m.Firmware {

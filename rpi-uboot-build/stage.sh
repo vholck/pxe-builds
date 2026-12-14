@@ -8,7 +8,20 @@ SRC=/assets/tftp
 OUT=/out
 
 echo "[rpi-uboot-stage] publishing to the TFTP root:"
-cat "$SRC"/build-info/rpi-uboot/*.txt 2>/dev/null || true
+# what was built, from the build record; from the older per-model files
+# build-info/rpi-uboot/<model>.txt when the record is missing or is not one
+# (an image from before the records)
+built=
+if [ -s "$SRC/build-info/rpi-uboot/build.json" ] && command -v jq >/dev/null 2>&1; then
+  built=$(jq -r 'if .format == 1 then .components[]
+      | "\(.name) for \((.for // ["every model"]) | join(" ")): \([.version, ((.commit // "")[0:12])] | map(select(. != null and . != "")) | join(" "))\(if .built then ", built \(.built)" else "" end)\(if (.patches | length) > 0 then ", \(.patches | length) patches" else "" end)"
+    else empty end' "$SRC/build-info/rpi-uboot/build.json" 2>/dev/null) || built=
+fi
+if [ -n "$built" ]; then
+  printf '%s\n' "$built"
+else
+  cat "$SRC"/build-info/rpi-uboot/*.txt 2>/dev/null || true
+fi
 
 # Copy to a temporary name and rename, so a client never downloads a half-written
 # file. Anything else in the TFTP root, including per-device {serial}/ override
@@ -50,30 +63,22 @@ find . -type d | while read -r d; do own "$OUT/$d"; done
 
 # Remove files an earlier version of this image published and this one no longer
 # ships. Only names from the manifest the previous run left behind are touched,
-# so hand-placed files and other images' files are safe. Before the first
-# manifest existed the files below were published to the TFTP root; they moved
-# to rpi/ and build-info/rpi-uboot/.
+# so hand-placed files and other images' files are safe. Without a manifest
+# (the first start) nothing is removed.
 MANIFEST=$OUT/build-info/rpi-uboot/published-files
-LEGACY="u-boot-rpi3.bin u-boot-rpi4.bin u-boot-rpi5.bin rpi3.txt rpi4.txt rpi5.txt
-bcm2710-rpi-3-b.dtb bcm2710-rpi-3-b-plus.dtb bcm2710-rpi-cm3.dtb
-bcm2711-rpi-4-b.dtb bcm2711-rpi-400.dtb bcm2711-rpi-cm4.dtb bcm2712-rpi-5-b.dtb
-overlays/miniuart-bt.dtbo"
 find . -type f | sed 's|^\./||' | sort > /tmp/published-files
 if [ -f "$MANIFEST" ]; then
-  cat "$MANIFEST"
-else
-  # shellcheck disable=SC2086  # word splitting is intended: one name per line
-  printf '%s\n' $LEGACY
-fi | while read -r f; do
-  case "$f" in ''|/*|*..*) continue ;; esac
-  grep -qxF "$f" /tmp/published-files && continue
-  [ -f "$OUT/$f" ] || continue
-  rm -f "$OUT/$f"
-  echo "[rpi-uboot-stage] removed $f (no longer published)"
-  # drop directories this left empty
-  d=$(dirname "$f")
-  while [ "$d" != . ] && rmdir "$OUT/$d" 2>/dev/null; do d=$(dirname "$d"); done
-done
+  while read -r f; do
+    case "$f" in ''|/*|*..*) continue ;; esac
+    grep -qxF "$f" /tmp/published-files && continue
+    [ -f "$OUT/$f" ] || continue
+    rm -f "$OUT/$f"
+    echo "[rpi-uboot-stage] removed $f (no longer published)"
+    # drop directories this left empty
+    d=$(dirname "$f")
+    while [ "$d" != . ] && rmdir "$OUT/$d" 2>/dev/null; do d=$(dirname "$d"); done
+  done < "$MANIFEST"
+fi
 cp /tmp/published-files "$MANIFEST.stage-tmp"
 own "$MANIFEST.stage-tmp"
 mv -f "$MANIFEST.stage-tmp" "$MANIFEST"

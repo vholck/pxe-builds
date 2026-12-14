@@ -11,6 +11,8 @@
 #              Pi 5 macb and rp1_pci when the kernel has them
 #       amd64: e1000, e1000e, r8169, igb, virtio_net
 #     A driver built into the kernel (modules.builtin) counts as present.
+#   - the initramfs holds scripts/nfs-top/bootif-final-name (waits for the
+#     boot interface's final name before initramfs-tools looks it up)
 #   - /etc/machine-id is empty, /var/lib/dbus/machine-id and /etc/hostname
 #     do not exist, and there is no /root/.ssh/authorized_keys
 # The initramfs is listed with lsinitramfs: the host's when it has one,
@@ -83,6 +85,8 @@ for m in $required; do
   elif has "$m" "$tmp/builtin"; then ok "$m built into the kernel"
   else fail "initramfs lacks $m"; fi
 done
+if grep -q '\(^\|/\)scripts/nfs-top/bootif-final-name$' "$tmp/list" 2>/dev/null; then ok "initramfs has scripts/nfs-top/bootif-final-name"
+else fail "initramfs lacks scripts/nfs-top/bootif-final-name (boot interface renamed after the lookup)"; fi
 for m in $optional; do
   if has "$m" "$tmp/initramfs"; then ok "initramfs has $m"
   elif has "$m" "$tmp/builtin"; then ok "$m built into the kernel"

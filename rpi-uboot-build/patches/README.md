@@ -2,7 +2,7 @@
 
 Patch files for U-Boot, applied by `build.sh` before the build: `*.patch` in this directory for every model, then `<model>/*.patch` (for example `rpi5/`) for that model only, each in file name order. `build.sh` uses `git apply --check`: a patch that no longer applies fails the build instead of being skipped silently.
 
-Create a patch with `git diff` inside `/build/u-boot` of the build image, at the U-Boot version pinned in the Dockerfile. `.gitattributes` marks `*.patch` as `-text` so git never converts their line endings.
+Create a patch with `git diff` inside `/build/u-boot` of the build image, at the U-Boot release pinned by `UBOOT_TAG` and `UBOOT_COMMIT` in [build.env](../../build.env). `.gitattributes` marks `*.patch` as `-text` so git never converts their line endings.
 
 ## Current patches
 
@@ -201,11 +201,11 @@ Ours. Makes U-Boot drive the fan of a Pi 5 or CM5. The fan connector takes its s
 
 `RPI5_FAN` (`build.env`) selects what U-Boot does when it has found the RP1:
 
-- `ramp` (default, Kconfig `RPI5_FAN` and `RPI5_FAN_RAMP`): channel 3 of the RP1's PWM1 block drives the pin, set up as Raspberry Pi's kernel does (50 MHz clock, 24 kHz, inverted), and a cyclic function sets the duty from the SoC's temperature sensor (the BCM2712's AVS monitor) every two seconds: off below `RPI5_FAN_START_TEMP` (50), 30 % there, rising in a straight line to full speed at `RPI5_FAN_MAX_TEMP` (75), off again 5 degrees below the start. Without a valid reading the fan runs at full speed. The cyclic function runs while U-Boot waits and while an EFI program calls boot services.
+- `ramp` (default, Kconfig `RPI5_FAN` and `RPI5_FAN_RAMP`): channel 3 of the RP1's PWM1 block drives the pin, set up as Raspberry Pi's kernel does (50 MHz clock, 24 kHz, inverted), and a cyclic function sets the duty from the SoC's temperature sensor (the BCM2712's AVS monitor) every two seconds: off below `RPI5_FAN_START_TEMP`, 30 % there, rising in a straight line to full speed at `RPI5_FAN_MAX_TEMP`, off again 5 degrees below the start. Without a valid reading the fan runs at full speed. The cyclic function runs while U-Boot waits and while an EFI program calls boot services.
 - `on` (`RPI5_FAN` without `RPI5_FAN_RAMP`): the pin is an output driven low, full speed from then on.
 - `firmware` (neither option): the pin is left as the bootloader set it.
 
-When an operating system is started (`board_quiesce_devices()`: `bootm` and ExitBootServices) nothing adjusts the fan any more, so in `ramp` mode it is left at `RPI5_FAN_OS_PERCENT` (Kconfig of the same name, default 40): the PWM keeps that duty, or, for 100, the pin is driven low, which needs no clock. A test build that left 40 % was booted into Fedora CoreOS 45 (Linux 7.3.4) and Debian 13 (7.3.4 from backports): minutes later the pin still had its PWM function and read low in 22 of 60 samples, and the PWM clock was still enabled, so a kernel without a driver for the PWM leaves it running. A fan driver takes the fan over, as Raspberry Pi's kernel does; a system without one keeps a fan at that speed instead of none. The Pi 500 has no fan connector and is left alone.
+When an operating system is started (`board_quiesce_devices()`: `bootm` and ExitBootServices) nothing adjusts the fan any more, so in `ramp` mode it is left at `RPI5_FAN_OS_PERCENT` (Kconfig of the same name; build.sh sets all four from [build.env](../../build.env), and CI checks that the patch's Kconfig defaults equal build.env): the PWM keeps that duty, or, for 100, the pin is driven low, which needs no clock. A test build that left 40 % was booted into Fedora CoreOS 45 (Linux 7.3.4) and Debian 13 (7.3.4 from backports): minutes later the pin still had its PWM function and read low in 22 of 60 samples, and the PWM clock was still enabled, so a kernel without a driver for the PWM leaves it running. A fan driver takes the fan over, as Raspberry Pi's kernel does; a system without one keeps a fan at that speed instead of none. The Pi 500 has no fan connector and is left alone.
 
 It prints one line: `RPI: fan follows the SoC temperature (off below 50 C, full speed at 75 C; now 41 C)` or `RPI: fan at full speed (RP1 GPIO 45 low)`.
 
