@@ -13,6 +13,8 @@
 #     A driver built into the kernel (modules.builtin) counts as present.
 #   - the initramfs holds scripts/nfs-top/bootif-final-name (waits for the
 #     boot interface's final name before initramfs-tools looks it up)
+#   - systemd-timesyncd is installed and enabled (the clock of a machine
+#     without a battery-backed one)
 #   - /etc/machine-id is empty, /var/lib/dbus/machine-id and /etc/hostname
 #     do not exist, and there is no /root/.ssh/authorized_keys
 # The initramfs is listed with lsinitramfs: the host's when it has one,
@@ -99,6 +101,12 @@ for f in usr/sbin/iw usr/sbin/wpa_supplicant; do
 done
 if ls "$ROOT"/usr/lib/firmware/regulatory.db* >/dev/null 2>&1 || ls "$ROOT"/lib/firmware/regulatory.db* >/dev/null 2>&1; then ok "regulatory.db present"
 else fail "regulatory.db missing (wireless-regdb)"; fi
+
+# Time service: the program, and the link "systemctl enable" makes
+if [ -x "$ROOT/usr/lib/systemd/systemd-timesyncd" ]; then ok "systemd-timesyncd present"
+else fail "systemd-timesyncd missing (no time service: the clock of a machine without a battery stays wrong)"; fi
+if [ -L "$ROOT/etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service" ]; then ok "systemd-timesyncd enabled"
+else fail "systemd-timesyncd not enabled (no etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service)"; fi
 
 if [ -f "$ROOT/etc/machine-id" ] && [ ! -s "$ROOT/etc/machine-id" ]; then ok "/etc/machine-id empty"
 else fail "/etc/machine-id missing or not empty"; fi

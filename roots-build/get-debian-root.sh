@@ -54,6 +54,11 @@
 #     and renews that lease by DHCP (NetworkManager cannot: it leaves the
 #     interface alone and the lease runs out, or drops the address when told
 #     to manage it, and the root with it)
+#   - systemd-timesyncd, on: sets the clock from the NTP servers the DHCP
+#     lease names (through networkd), otherwise from Debian's pool. Many of
+#     the machines a root is for have no battery-backed clock (a Raspberry
+#     Pi 3 or 4, a Pi 5 without the battery) and start hours or years off;
+#     apt then refuses the archive ("Not live until ...") and TLS fails
 #   - the package overlayroot, for the read-only shared mode: with
 #     "overlayroot=tmpfs" on the kernel command line the initramfs lays a RAM
 #     layer over the root; without it nothing changes
@@ -137,7 +142,7 @@ apt-get -q -y --no-install-recommends install debootstrap >/dev/null
 
 echo "installing Debian $SUITE ($ARCH) into $dst ..."
 debootstrap --arch="$ARCH" \
-  --include=systemd-sysv,dbus,openssh-server,systemd-resolved,libnss-myhostname,ca-certificates,initramfs-tools,busybox,zstd,less,nano \
+  --include=systemd-sysv,dbus,openssh-server,systemd-resolved,systemd-timesyncd,libnss-myhostname,ca-certificates,initramfs-tools,busybox,zstd,less,nano \
   "$SUITE" "$r" http://deb.debian.org/debian >/dev/null
 
 trap 'umount "$r/proc" "$r/sys" "$r/dev/pts" "$r/dev" 2>/dev/null || true' EXIT
@@ -308,7 +313,7 @@ apt-get -q -y --no-install-recommends install iw wpasupplicant wireless-regdb >/
 # brcmfmac stops at the firmware load and there is no wlan0
 [ "$ARCH" != arm64 ] || apt-get -q -y --no-install-recommends install firmware-brcm80211 >/dev/null
 /etc/kernel/postinst.d/zz-netboot
-systemctl enable systemd-networkd.service systemd-resolved.service >/dev/null 2>&1
+systemctl enable systemd-networkd.service systemd-resolved.service systemd-timesyncd.service >/dev/null 2>&1
 apt-get clean
 CHROOT
 rm -f "$r/usr/sbin/policy-rc.d"
