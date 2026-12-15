@@ -71,7 +71,7 @@ index e40088fd..3d4af5ae 100644
 +	int "Raspberry Pi 5: fan speed left for the operating system (percent)"
 +	depends on RPI5_FAN_RAMP
 +	range 0 100
-+	default 40
++	default 50
 +	help
 +	  The speed the fan is left at when an operating system is started.
 +	  Nothing adjusts it from then on unless the system has a fan driver,
