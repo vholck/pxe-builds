@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: (GPL-2.0 OR MIT)
+/*
+ * The Raspberry Pi 5's SoC temperature sensor, its thermal zone and the RP1's
+ * PWM1 block on the fan pin (GPIO 45), for upstream trees before Linux 7.4.
+ * The nodes, labels and properties are those of Linux 7.4 (bcm2712.dtsi,
+ * rp1-common.dtsi, bcm2712-rpi-5-b.dts), and Fedora's 7.3 kernel carries the
+ * same nodes in its own Pi 5 tree. rpi5-fan.dtsi needs them.
+ *
+ * Included by build-rpi-upstream.sh only when the pinned tree has none of
+ * them; with Linux 7.4 or later it is not included, and it can be deleted
+ * once RPI_DT_TAG is at v7.4-dts or later. See README.md.
+ *
+ * - The sensor (brcm,bcm2711-thermal) reads the AVS monitor's registers
+ *   through the syscon parent, as on the Pi 4.
+ * - The zone has the critical trip only and empty cooling maps, as upstream:
+ *   rpi5-fan.dtsi adds the fan's trips and maps.
+ * - The PWM node needs a kernel with the RP1 PWM driver (pwm-rp1, in review
+ *   upstream, carried by Fedora). Its pin state is applied when that driver
+ *   binds; a kernel without it leaves the pin as the firmware handed it over.
+ */
+
+#include <dt-bindings/clock/raspberrypi,rp1-clocks.h>
+
+&soc {
+	avs_monitor: avs-monitor@7d542000 {
+		compatible = "brcm,bcm2711-avs-monitor",
+					"syscon", "simple-mfd";
+		reg = <0x7d542000 0xf00>;
+		status = "okay";
+
+		thermal: thermal {
+			compatible = "brcm,bcm2711-thermal";
+			#thermal-sensor-cells = <0>;
+		};
+	};
+};
+
+/ {
+	thermal-zones {
+		cpu_thermal: cpu-thermal {
+			polling-delay-passive = <1000>;
+			polling-delay = <1000>;
+			coefficients = <(-550) 450000>;
+			thermal-sensors = <&thermal>;
+
+			thermal_trips: trips {
+				cpu_crit: cpu-crit {
+					temperature	= <110000>;
+					hysteresis	= <0>;
+					type		= "critical";
+				};
+			};
+
+			cooling_maps: cooling-maps {
+			};
+		};
+	};
+};
+
+&pci_ep_bus {
+	rp1_pwm1: pwm@4009c000 {
+		compatible = "raspberrypi,rp1-pwm";
+		reg = <0x00 0x4009c000  0x0 0x100>;
+		clocks = <&rp1_clocks RP1_CLK_PWM1>;
+		assigned-clocks = <&rp1_clocks RP1_CLK_PWM1>;
+		assigned-clock-rates = <50000000>;
+		#pwm-cells = <3>;
+		status = "disabled";
+	};
+};
+
+&rp1_gpio {
+	fan_pwm_default_state: fan-pwm-default-state {
+		function = "pwm1";
+		pins = "gpio45";
+		bias-pull-down;
+	};
+};
+
+&rp1_pwm1 {
+	pinctrl-0 = <&fan_pwm_default_state>;
+	pinctrl-names = "default";
+	status = "okay";
+};
