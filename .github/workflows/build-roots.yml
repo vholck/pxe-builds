@@ -168,7 +168,11 @@ jobs:
         run: |
           set -eu
           # lsinitramfs on the runner (Debian's initramfs is zstd-compressed)
-          sudo apt-get -q update >/dev/null
+          # The runner image lists package sources that are not needed here
+          # (Microsoft's answered 403 on 2026-12-16 and stopped the build):
+          # a failed update is a warning, and the install below fails by
+          # itself when the lists it needs are missing
+          sudo apt-get -q update >/dev/null || echo "::warning::apt-get update failed for a package source of the runner; going on"
           sudo apt-get -q -y --no-install-recommends install initramfs-tools-core zstd >/dev/null
           sudo sh roots-build/check-root.sh "$RUNNER_TEMP/root" "$ARCH" | tee -a "$GITHUB_STEP_SUMMARY"
 
