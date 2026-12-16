@@ -307,7 +307,11 @@ function diff(e, old, now) {
     case 'github-file':
       if (old.missing !== v.missing) lines.push(v.missing ? 'file is gone' : 'file exists again');
       else if (old.matches !== v.matches)
-        lines.push(v.matches ? `pattern matches again (${e.while_matching})` : `**pattern no longer matches**: no longer true that ${e.while_matching}`);
+        lines.push(
+          e.while_matching
+            ? v.matches ? `pattern matches again (${e.while_matching})` : `**pattern no longer matches**: no longer true that ${e.while_matching}`
+            : v.matches ? `**file now matches** \`${e.pattern}\`` : `file no longer matches \`${e.pattern}\``
+        );
       else if (e.hash && old.hash !== v.hash) lines.push('file content changed');
       break;
   }
