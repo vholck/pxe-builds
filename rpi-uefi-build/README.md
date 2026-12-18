@@ -153,6 +153,10 @@ See [patches/README.md](patches/README.md).
 - Pi 3: adds the onboard Ethernet driver and the boot manager policy driver to the firmware image (see "What is built").
 - Pi 5: adds the onboard Ethernet driver to the firmware image and makes the firmware program the board's MAC address into the Ethernet controller. The driver itself is a patch to iPXE.
 
+## Known faults
+
+- **Pi 5: reading the firmware's clock from Linux can stall.** The firmware answers the EFI clock (`rtc-efi` in Linux) through the firmware mailbox that Linux uses at the same time, and each side can take the other's reply ([rpi5-uefi issue 37](https://github.com/NumberOneGit/rpi5-uefi/issues/37), open). Measured on a Pi 5 with Debian (Linux 7.3) and Fedora CoreOS: when the clock is read without pause, about one read in a few hundred fails or takes almost 7 seconds, and the kernel logs `rtc-efi rtc-efi.0: can't read time`; eight idle boots showed nothing, and no firmware request of Linux was lost. Raspberry Pi OS's kernel has no `rtc-efi` driver and is not affected; neither are the Pi 3 and Pi 4 firmwares, which use a different clock. To avoid it, start Linux with `initcall_blacklist=efi_rtc_driver_init`; the system then has no clock device from the firmware and takes its time from the network.
+
 ## Not verified
 
 - Pi 3B+ (LAN7515). The driver includes it, but only a Pi 3B (LAN9514) has been booted.
