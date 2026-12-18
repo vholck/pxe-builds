@@ -16,11 +16,14 @@ trap 'rm -rf "$tmp"' EXIT
 failed=0
 fail() { echo "FAIL: $*" >&2; failed=$((failed + 1)); }
 
-# run_stage SCRIPT DIR: runs SCRIPT with /assets, /out and /config under DIR.
+# run_stage SCRIPT DIR: runs SCRIPT with /assets, /out, /config and /tmp under
+# DIR, so a run leaves nothing on the machine and two runs do not share a file.
 # Owner: the current user (chown to oneself needs no root).
 run_stage() {
-    sed -e "s|/assets/|$2/assets/|g" -e "s|^OUT=/out\$|OUT=$2/out|" \
-        -e "s|^CONF=/config\$|CONF=$2/config|" "$1" > "$2/stage.sh"
+    # /tmp first and through a placeholder: DIR is itself below /tmp
+    sed -e "s|/tmp/|@TMP@/|g" -e "s|/assets/|$2/assets/|g" -e "s|^OUT=/out\$|OUT=$2/out|" \
+        -e "s|^CONF=/config\$|CONF=$2/config|" -e "s|@TMP@/|$2/tmp/|g" "$1" > "$2/stage.sh"
+    mkdir -p "$2/tmp"
     PUID=$(id -u) PGID=$(id -g) LAN_GATEWAY=192.168.1.1 LAN_NETMASK=255.255.255.0 \
         PXE_LAN_IP=192.168.1.10 IPXE_CHAIN_URI=http://example.invalid/menu.ipxe \
         sh "$2/stage.sh" > "$2/log" 2>&1 || { cat "$2/log" >&2; fail "$1 failed"; }
