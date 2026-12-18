@@ -213,7 +213,7 @@ Tested on a Pi 5 B with the active cooler, no serial or HDMI cable (2026-12-10, 
 
 ### Test set `rpi5-rp1-v2`: Torsten Duwe's RP1 drivers (v2)
 
-Not used by default. With `UBOOT_RPI5_PATCH_SET=rpi5-rp1-v2` in `build.env` the Pi 5 build applies `rpi5-rp1-v2/` instead of `rpi5/`, to build and boot-test the RP1 drivers that are on their way upstream: Torsten Duwe's "Almost complete Raspberry Pi 5 support" v2 ([Patchwork series 539803](https://patchwork.ozlabs.org/project/uboot/list/?series=539803), 2026-12-11). Built and booted: not yet. Every file applies in order on v2026.10 after the patches of this directory (checked with `git apply --check` as `build.sh` applies them, 2026-12-12).
+Not used by default. With `UBOOT_RPI5_PATCH_SET=rpi5-rp1-v2` in `build.env` the Pi 5 build applies `rpi5-rp1-v2/` instead of `rpi5/`, to build and boot-test the RP1 drivers that are on their way upstream: Torsten Duwe's "Almost complete Raspberry Pi 5 support" v2 ([Patchwork series 539803](https://patchwork.ozlabs.org/project/uboot/list/?series=539803), 2026-12-11). Booted on a Pi 5 B (8 GB, C1 chip) with every other patch of this repository at that date, 2026-12-18: network boot through iPXE into Fedora CoreOS, Debian and Raspberry Pi OS, the console on GPIO 14/15 with its replay, the fan, both USB controllers started. The results were the same as with `rpi5/`. Not tested: a USB stick or keyboard plugged in, an NVMe drive. Every file applies in order on v2026.10 after the patches of this directory (as `build.sh` applies them).
 
 | File | Origin and format |
 | --- | --- |
@@ -228,7 +228,7 @@ Not used by default. With `UBOOT_RPI5_PATCH_SET=rpi5-rp1-v2` in `build.env` the 
 
 Compared with `rpi5/0006` to `0008`: the clock driver handles the same single clock (the Ethernet timestamp clock from the 50 MHz crystal) and now returns the rate it set; the GPIO driver is the same apart from `get_function()` (`GPIOF_FUNC` for a pin in another function instead of an error); the MFD sets BAR1 to bus address 0 (the device tree's view, the same result as `rpi5/0006`'s swap), checks the chip ID as before and no longer carries the address map header, its own device name or dummy PCI operations. It binds the RP1 as a PCI bus (`UCLASS_PCI`), so the device tree children are bound by the PCI uclass, not by the driver, and U-Boot's PCI auto-configuration also walks them. None of the later patches calls into these drivers: the GPIO console (`0017`, `0019`, `0021`) and the fan (`0022`) write the RP1's registers through its BAR, and the MACB uses the clock and GPIO uclasses.
 
-To test, on a Pi 5: the `RPI: RP1 initialized successfully` line, `Net:` with `ethernet@...`, DHCP and the iPXE download, `usb start` with a stick or keyboard, the console on GPIO 14/15 with its replay, the fan line and a fan that turns. Then report the results on the list (the clock `enable()` result and the need for the PCI fix are worth his attention).
+Still to test, on a Pi 5: `usb start` with a stick and a keyboard, and an NVMe drive. With the firmware's device tree the RP1's devices (clock, GPIO, Ethernet, USB) are bound below the tree's `rp1` node under the PCIe controller, as with `rpi5/`; his MFD binds the scanned PCI device beside it (`dm tree`). Then report the results on the list (the clock `enable()` result and the need for the PCI fix are worth his attention).
 
 ## Tried and not kept
 
