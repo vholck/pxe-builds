@@ -10,14 +10,22 @@
 # the build fails when a key file holds another key or misses one.
 FROM debian:trixie-slim AS keys
 RUN apt-get -q update \
- && apt-get -q -y install --no-install-recommends ca-certificates curl gpg gpg-agent \
+ && apt-get -q -y install --no-install-recommends ca-certificates curl gpg gpg-agent ubuntu-keyring \
  && rm -rf /var/lib/apt/lists/*
 # fingerprints FILE: the primary key fingerprints in a key file, sorted
 RUN printf '%s\n' '#!/bin/sh' \
       'gpg --show-keys --with-colons "$1" | awk -F: '"'"'$1 == "pub" { p = 1; next } $1 == "fpr" && p { print $10; p = 0 }'"'"' | sort | tr "\n" " "' \
       > /usr/local/bin/fingerprints \
  && chmod 755 /usr/local/bin/fingerprints
-RUN mkdir /keys
+# Ubuntu CD Image Automatic Signing Key (2012): signs SHA256SUMS of Ubuntu's
+# images (ubuntu-rpi). Taken from Debian's ubuntu-keyring package, which
+# apt checked against Debian's archive key.
+RUN mkdir /keys \
+ && export GNUPGHOME="$(mktemp -d)" \
+ && gpg -q --no-default-keyring --keyring /usr/share/keyrings/ubuntu-archive-keyring.gpg \
+      --export 843938DF228D22F7B3742BC0D94AA3F0EFE21092 > /keys/ubuntu-cdimage.gpg \
+ && [ "$(fingerprints /keys/ubuntu-cdimage.gpg)" = "843938DF228D22F7B3742BC0D94AA3F0EFE21092 " ] \
+ && rm -rf "$GNUPGHOME"
 # Raspberry Pi Downloads Signing Key: F4AADD86... (made 2025-11-24, signs the
 # images since 2025-11-24) and 54C3DD61... (2017, the images before). Not in
 # any distribution's package: fetched from keyserver.ubuntu.com by
@@ -84,6 +92,9 @@ RUN . /record.sh \
  && record_component "QEMU user emulation (Debian package qemu-user)" \
       source=https://packages.debian.org/trixie/qemu-user \
       version="$(dpkg-query -W -f '${Version}' qemu-user)" \
+ && record_component "Ubuntu CD Image key (from Debian package ubuntu-keyring)" \
+      source=https://packages.debian.org/trixie/ubuntu-keyring \
+      version=843938DF228D22F7B3742BC0D94AA3F0EFE21092 \
  && record_component "Raspberry Pi Downloads Signing Keys" \
       source="https://keyserver.ubuntu.com/pks/lookup?op=index&search=0xF4AADD86C4687D69AE04543E796C114AD12B2292" \
       version="F4AADD86C4687D69AE04543E796C114AD12B2292 54C3DD610D9D1B4AF82A37758738CD6B956F460C" \

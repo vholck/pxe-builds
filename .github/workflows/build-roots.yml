@@ -387,7 +387,7 @@ jobs:
           img="${LOCAL_IMAGE}:${SHA}-${ARCH}"
           case "$ARCH" in
             amd64) set -- ;;  # no recipe for amd64 roots yet
-            arm64) set -- "raspios ROOT_RASPIOS_VERSION=2026-12-18" ;;
+            arm64) set -- "raspios ROOT_RASPIOS_VERSION=2026-12-18" "ubuntu-rpi ROOT_UBUNTU_RPI_VERSION=26.04.1" ;;
           esac
           out="$RUNNER_TEMP/out"
           for test in "$@"; do

@@ -136,23 +136,24 @@ Clients always mount `ro/<name>`. The NFS server mounts the target of `<name>@cu
 
 Some distributions allow changes to their images for your own use but not passing changed images on. Roots of those are not published here. Instead, `ghcr.io/vholck/pxe-builds/roots-local` (tags: the commit SHA and `latest`; `linux/amd64` and `linux/arm64`) builds such a root **on your own host**, from the distributor's own download, into the NFS server's `ro/` directory, with the same layout as the stage image (version directory, marker, `<name>@current`; [lib.sh](lib.sh) is shared by both). Nothing it builds leaves your host, and this repository does not redistribute it.
 
-Raspberry Pi is a trademark of Raspberry Pi Ltd. This repository is not affiliated with it. The image holds no part of their systems: only the steps (recipes) that download the distributor's image or packages and change them for a root on NFS, on your host, for your own use.
+Raspberry Pi and Ubuntu are trademarks of their owners (Raspberry Pi Ltd, Canonical Ltd). This repository is not affiliated with either. The image holds no part of their systems: only the steps (recipes) that download the distributor's image or packages and change them for a root on NFS, on your host, for your own use.
 
 | Recipe (`ROOTS_LOCAL`) | Architecture | Built from | Version setting | For |
 |---|---|---|---|---|
 | `raspios` ([local/raspios.sh](local/raspios.sh)) | arm64 | Raspberry Pi OS Lite (64-bit): the image of `downloads.raspberrypi.com`, checked against Raspberry Pi's signature (`.sig`) and its SHA-256 | `ROOT_RASPIOS_VERSION`: the date of an image directory, e.g. `2026-12-18` (the one `raspios_lite_arm64_latest` redirects to is the newest) | Raspberry Pi 3, 4 and 5 with Raspberry Pi's kernel |
+| `ubuntu-rpi` ([local/ubuntu-rpi.sh](local/ubuntu-rpi.sh)) | arm64 | Ubuntu Server for Raspberry Pi: the preinstalled image of `cdimage.ubuntu.com` (or `old-releases.ubuntu.com` once Ubuntu has moved it there), checked against Ubuntu's signed `SHA256SUMS` | `ROOT_UBUNTU_RPI_VERSION`: a point release, e.g. `26.04.1` | Raspberry Pi 3, 4 and 5 with Ubuntu's Pi kernel |
 
 Every root, whatever the recipe:
 
-- Every package upgraded to the newest in the distributor's archive on the day of the build (`apt-get full-upgrade`); the build fails when anything is left to upgrade. A newer kernel reaches the files the boot script loads, through the system's own hooks as on a machine with a disk: `boot/firmware/kernel8.img` and `initramfs8` (Pi 3 and Pi 4) and `kernel_2712.img` and `initramfs_2712` (Pi 5) in `raspios`. The build checks that they are the newest kernel and its initramfs.
-- An initramfs that mounts an NFS root on any machine of the root's kind: initramfs-tools with all drivers (`MODULES=most`) and the script `bootif-final-name` ([above](#what-is-in-a-root)). `overlayroot` for the shared read-only mode (`overlayroot=tmpfs`).
-- The wired network keeps the address the initramfs set and renews that lease by DHCP with the MAC address as client identity: systemd-networkd (NetworkManager keeps Wi-Fi only).
+- Every package upgraded to the newest in the distributor's archive on the day of the build (`apt-get full-upgrade`, Ubuntu's phased updates included); the build fails when anything is left to upgrade. A newer kernel reaches the files the boot script loads, through the system's own hooks as on a machine with a disk: `boot/firmware/kernel8.img` and `initramfs8` (Pi 3 and Pi 4) and `kernel_2712.img` and `initramfs_2712` (Pi 5) in `raspios`; `boot/firmware/current/vmlinuz` and `initrd.img` in `ubuntu-rpi`. The build checks that they are the newest kernel and its initramfs.
+- An initramfs that mounts an NFS root on any machine of the root's kind: initramfs-tools with all drivers (`MODULES=most`) and the script `bootif-final-name` ([above](#what-is-in-a-root)) in `raspios`; dracut with its NFS and network modules (`hostonly="no"`) in `ubuntu-rpi`. `overlayroot` for the shared read-only mode (`overlayroot=tmpfs`).
+- The wired network keeps the address the initramfs set and renews that lease by DHCP with the MAC address as client identity: systemd-networkd in `raspios` (NetworkManager keeps Wi-Fi only), netplan with `critical: true` in `ubuntu-rpi`.
 - SSH on, host keys made at the build (machines on one shared root share them, as on the published roots). **No SSH key and no password**: the build fails when an account has a password or an empty password field; the key comes at boot ([Personal settings at boot](#personal-settings-at-boot)). An empty `/etc/machine-id`, no D-Bus machine ID, no `/etc/hostname`. No SD card or disk lines in `fstab`; first-boot dialogs, partition resizing and cloud-init off.
 - `/etc/pxe-root-build`: recipe, upstream version, the image's URL and SHA-256, kernel version, recipe id, the commit of the image that built it, build date.
 
 The changes per recipe and the reason for each are in [UPSTREAM.md](../UPSTREAM.md#local-build-image-roots-local) and in each recipe's header.
 
-From [Dockerfile.local](Dockerfile.local) and [local-run.sh](local-run.sh): Debian 13 (trixie) with Debian's QEMU user emulation (`qemu-user`, only `aarch64` and `x86_64`), jq, curl, gpgv, xz-utils and rsync, the recipes in [local/](local/), and the keys the recipe checks downloads with: the Raspberry Pi Downloads Signing Keys from `keyserver.ubuntu.com`; the image build fails unless each key file holds exactly the keys with the fingerprints named in the Dockerfile. To build it yourself, from the top of the repository:
+From [Dockerfile.local](Dockerfile.local) and [local-run.sh](local-run.sh): Debian 13 (trixie) with Debian's QEMU user emulation (`qemu-user`, only `aarch64` and `x86_64`), jq, curl, gpgv, xz-utils and rsync, the recipes in [local/](local/), and the keys the recipes check downloads with: Ubuntu's CD image key (from Debian's `ubuntu-keyring` package), the Raspberry Pi Downloads Signing Keys from `keyserver.ubuntu.com`; the image build fails unless each key file holds exactly the keys with the fingerprints named in the Dockerfile. To build it yourself, from the top of the repository:
 
 ```sh
 docker build --build-context build-info=build-info -f roots-build/Dockerfile.local -t local/roots-local roots-build
@@ -165,7 +166,10 @@ docker build --build-context build-info=build-info -f roots-build/Dockerfile.loc
 | `ROOTS_LOCAL_MEMORY` | empty | Memory limit of the build, in bytes or with `k`, `m`, `g` (1024-based), e.g. `3g`. Empty: half of the host's memory |
 | `ROOT_ACTIVATE` | `1` | `1`: point `<name>@current` at each version built or found. `0`: build only and leave `<name>@current` as it is, to test the new version on `ro/<name>@<version>` first ([Moving to a new version](#moving-to-a-new-version)) |
 | `ROOT_RASPIOS_VERSION` | empty | Version of `raspios`: the date of an image directory, `YYYY-MM-DD`. Required when `ROOTS_LOCAL` lists `raspios` |
+| `ROOT_UBUNTU_RPI_VERSION` | empty | Version of `ubuntu-rpi`: a point release such as `26.04.1` (`26.04` for the first image of a release). Required when listed |
 | `ROOTS_LOCAL_RASPIOS_URL` | empty | Where the Raspberry Pi OS Lite (64-bit) image directories are (a mirror with the same layout). Empty: `https://downloads.raspberrypi.com/raspios_lite_arm64/images` |
+| `ROOTS_LOCAL_UBUNTU_CDIMAGE` | empty | Where Ubuntu's current images are. Empty: `https://cdimage.ubuntu.com/releases` |
+| `ROOTS_LOCAL_UBUNTU_OLD_RELEASES` | empty | Where Ubuntu's retired point releases are. Empty: `https://old-releases.ubuntu.com/releases` |
 | `PUID`, `PGID` | `500` | Owner of what it creates outside a root (`ro/`, links, markers, records) |
 
 | Mount | What |
@@ -190,7 +194,7 @@ A root's version directory is `ro/<name>@<upstream version>-<recipe id>`, e.g. `
 - a start with the same version and the same image finds the root in place and does nothing but move `@current` (seconds);
 - a new upstream version, or an image whose recipe changed, builds a new version directory next to the old one; machines keep using the old one until `@current` moves, and old versions are removed with the NFS server's tool (`nfs-root prune <name>`), never by this image.
 
-A build runs in `ro/<name>@<...>.partial`, with its downloads in `/out/.roots-local/work/`; the free-space check before it wants the root's expected size (the largest earlier build of that root, else the recipe's own figure) plus the downloads and other work files, plus 10 %. On a failure the partial root and the work files are removed; a killed run's are removed at the next start (a loop device it left attached is detached first). The old versions of Raspberry Pi OS stay downloadable (Raspberry Pi keeps every image directory since 2020), so a pinned version can be built again on a new host.
+A build runs in `ro/<name>@<...>.partial`, with its downloads in `/out/.roots-local/work/`; the free-space check before it wants the root's expected size (the largest earlier build of that root, else the recipe's own figure) plus the downloads and other work files, plus 10 %. On a failure the partial root and the work files are removed; a killed run's are removed at the next start (a loop device it left attached is detached first). The old versions of Raspberry Pi OS and of Ubuntu's point releases stay downloadable (Raspberry Pi keeps every image directory since 2020; Ubuntu moves retired point releases to `old-releases.ubuntu.com`, where the recipe looks too), so a pinned version can be built again on a new host.
 
 Measured on an x86-64 PC (WSL 2, 8 CPUs and 16 GiB given to the build, a fast connection), 2026-12-20:
 
@@ -198,8 +202,9 @@ Measured on an x86-64 PC (WSL 2, 8 CPUs and 16 GiB given to the build, a fast co
 |---|---|---|---|---|---|
 | `raspios` (emulated) | `2026-12-18` | 531 MiB | 3 min 25 s to 4 min 15 s | 1963 MiB | 3.7 GiB |
 | `raspios` (emulated), from an older image | `2025-10-02` (the upgrade brings kernel 6.12 to 6.18 and 14 months of updates) | 475 MiB | 18 min | 2153 MiB | 3.3 GiB |
+| `ubuntu-rpi` (emulated) | `26.04.1` | 1457 MiB | 20 to 21 min | 3149 MiB | 5.0 to 6.1 GiB |
 
-The build's processes used at most 2.7 GiB of memory (outside the page cache), while `xz` unpacked the Raspberry Pi OS image with 8 threads; xz holds its threads to a share of the host's memory, and the rest of a build needed less than 300 MiB. A host with fewer CPUs, or a version further behind the archive, takes longer.
+The build's processes used at most 2.7 GiB of memory (outside the page cache), while `xz` unpacked the Raspberry Pi OS image with 8 threads; xz holds its threads to a share of the host's memory, and the rest of a build needed less than 300 MiB. Most of the `ubuntu-rpi` time is the upgrade of a four-month-old image and dracut, both emulated. A host with fewer CPUs, or a version further behind the archive, takes longer.
 
 ### CPU emulation
 
@@ -238,8 +243,9 @@ Example service (Docker Compose):
     privileged: true
     cpu_shares: 128
     environment:
-      ROOTS_LOCAL: "raspios"
+      ROOTS_LOCAL: "raspios ubuntu-rpi"
       ROOT_RASPIOS_VERSION: "2026-12-18"
+      ROOT_UBUNTU_RPI_VERSION: "26.04.1"
       ROOT_ACTIVATE: "1"
       PUID: "500"
       PGID: "500"
