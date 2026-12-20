@@ -23,7 +23,7 @@ The CPU start method was tested on a Raspberry Pi 4 (2026-11-29), Fedora CoreOS 
 - UEFI (Trusted Firmware-A inside the image, firmware tree with `/psci`): without the copy Linux started one CPU of four; with it four, `enable-method = "psci"` on each, `/psci` with `arm,psci-1.0` and `smc`, `psci: PSCIv1.1 detected in firmware`. MAC, console, Ethernet and HDMI as before.
 - U-Boot behind the Pi firmware's built-in stub (firmware tree without `/psci`): nothing copied, `spin-table` kept, four CPUs, as before.
 
-Under U-Boot, rpi-uboot-build's patch `0013` makes U-Boot carry the same start method (and Trusted Firmware-A's reserved memory) into every tree it fixes up, which includes a tree loaded with `fdt` through patch `0002`; the copy here is still what serves UEFI firmware, which has no fixup protocol.
+This copy leaves the rest of a spin-table tree as it was: `cpu-release-addr` in the CPU nodes, the 4 KiB `/memreserve/` at 0, and no reservation of Trusted Firmware-A's memory. Under U-Boot, rpi-uboot-build's patch `0013` completes it: a tree loaded with `fdt` reaches U-Boot through patch `0002` after this copy, and U-Boot, seeing the `cpu-release-addr` left behind, adds the firmware tree's `atf@0` reservation and removes the `/memreserve/` (it would also copy `/psci` and `enable-method`, which are already there). The copy here is still what serves UEFI firmware, which has no fixup protocol.
 
 ## `0002-efi-fdt-apply-firmware-dt-fixup-protocol.patch`
 

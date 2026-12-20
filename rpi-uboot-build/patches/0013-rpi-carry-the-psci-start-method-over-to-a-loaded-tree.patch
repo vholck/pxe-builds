@@ -7,17 +7,21 @@ Pi firmware hands on (/psci, enable-method = "psci", its memory reserved
 no-map, the spin table's /memreserve/ removed), but a tree U-Boot loads
 has none of it, so Linux ran on one CPU and could overwrite BL31.
 
-When the firmware's tree starts a CPU by PSCI and the loaded tree does
-not, copy /psci and the enable-method, add the firmware's no-map
-reserved memory that the loaded tree lacks, and drop the 4 KiB
-/memreserve/ at 0 when the firmware's tree has none. Trees that already
-use PSCI (Pi 5) and firmware trees without it are not touched.
+When the firmware's tree starts a CPU by PSCI and the loaded tree starts
+it otherwise or still gives it a cpu-release-addr (a loader that copied
+only /psci and the enable-method leaves that), copy /psci, the
+enable-method, the firmware's no-map reserved memory without a compatible
+(the nodes EL3 firmware adds) that the loaded tree lacks, and drop the
+4 KiB /memreserve/ at 0 when the firmware's tree has none. Every step
+keeps what is there, so a second pass changes nothing; the message is
+printed only on a change. Trees that already use PSCI (Pi 5) and firmware
+trees without it are not touched.
 ---
 diff --git a/board/raspberrypi/rpi/rpi.c b/board/raspberrypi/rpi/rpi.c
-index b1d564bb..2d29401b 100644
+index b1d564bb..c7ac40b9 100644
 --- a/board/raspberrypi/rpi/rpi.c
 +++ b/board/raspberrypi/rpi/rpi.c
-@@ -626,6 +626,165 @@ int copy_property(void *dst, void *src, char *path, char *property)
+@@ -626,6 +626,226 @@ int copy_property(void *dst, void *src, char *path, char *property)
  	return fdt_setprop(dst, dst_offset, property, prop, len);
  }
  
@@ -65,40 +69,105 @@ index b1d564bb..2d29401b 100644
 + * The Linux trees of the Pi 3 and Pi 4 name "spin-table": the secondary
 + * CPUs wait in the firmware's built-in armstub for a write to their
 + * cpu-release-addr. When the armstub is EL3 firmware with PSCI instead
-+ * (Trusted Firmware-A's BL31 on a Pi 4, plat/rpi/rpi4), the CPUs wait in
-+ * that firmware for a PSCI CPU_ON call and nothing reads the release
-+ * addresses. The EL3 firmware says so in the tree the Pi firmware hands on:
-+ * it adds a /psci node, sets enable-method = "psci" in each CPU node,
-+ * reserves its own memory (no-map) and removes the 4 KiB /memreserve/ of
-+ * the spin table at address 0. A tree loaded from elsewhere has none of
-+ * that: Linux then starts one CPU, and nothing keeps it out of the memory
-+ * of the resident EL3 firmware.
++ * (Trusted Firmware-A's BL31 on a Pi 4, rpi4_prepare_dtb() in
++ * plat/rpi/rpi4), the CPUs wait in that firmware for a PSCI CPU_ON call and
++ * nothing reads the release addresses. The EL3 firmware says so in the tree
++ * the Pi firmware hands on: it adds a /psci node, sets enable-method =
++ * "psci" in each CPU node (and leaves cpu-release-addr, which only
++ * spin-table uses), reserves its own memory (atf@0, no-map, no compatible)
++ * and removes the 4 KiB /memreserve/ of the spin table at address 0. A tree
++ * loaded from elsewhere has none of that: Linux then starts one CPU, and
++ * nothing keeps it out of the memory of the resident EL3 firmware.
 + *
-+ * So when a CPU that the firmware's tree starts by PSCI is started by
-+ * another method in the loaded tree, copy the /psci node and those CPUs'
-+ * enable-method, add the firmware's no-map reserved memory that the loaded
-+ * tree lacks, and remove the spin table's /memreserve/ at address 0 when
-+ * the firmware's tree has none there. A loaded tree that already uses PSCI
-+ * (Pi 5) and a firmware tree without PSCI (the built-in spin-table stubs)
-+ * are left alone.
++ * A loaded tree is a spin-table tree when a CPU that the firmware's tree
++ * starts by PSCI has another enable-method there, or still has a
++ * cpu-release-addr: a loader that copied only /psci and the enable-method
++ * (iPXE's fdt command) leaves that. For such a tree: copy /psci (keeping
++ * the loaded tree's phandle), switch those CPUs' enable-method, add the
++ * reserved-memory nodes of the firmware's tree that are no-map and have no
++ * compatible (the ones EL3 firmware adds; the Pi firmware's own nodes, such
++ * as linux,cma and the nvram ones, all carry a compatible), and remove the
++ * /memreserve/ at address 0 when the firmware's tree has none there. Every
++ * step leaves what is already there, so a second pass changes nothing; the
++ * message is printed only when something was changed. A loaded tree that
++ * already uses PSCI without release addresses (Pi 5) and a firmware tree
++ * without /psci (the built-in spin-table stubs) are left alone.
 + */
 +static void copy_psci_from_fw(void *fdt, void *fw_fdt)
 +{
-+	int fw_cpus, fw_rmem, fw_node, cpus, rmem, node, i, ret;
++	static const char *const ph_names[] = { "phandle", "linux,phandle" };
++	int fw_cpus, fw_rmem, fw_psci, fw_node, cpus, rmem, node, prop;
++	int i, len, ret;
 +	const char *name, *method;
++	const void *value, *old;
 +	struct fdt_memory carveout;
 +	u64 rsv_addr, rsv_size;
-+	bool switched = false;
-+	bool had_psci;
++	bool spin_table = false, changed = false, differs;
++	bool had_ph[ARRAY_SIZE(ph_names)];
++	fdt32_t ph[ARRAY_SIZE(ph_names)];
 +	char basename[32];
 +	fdt_addr_t addr;
 +	fdt_size_t size;
++	int struct_size;
 +
-+	if (fdt_path_offset(fw_fdt, "/psci") < 0)
-+		return;
++	fw_psci = fdt_path_offset(fw_fdt, "/psci");
 +	fw_cpus = fdt_path_offset(fw_fdt, "/cpus");
-+	if (fw_cpus < 0)
++	cpus = fdt_path_offset(fdt, "/cpus");
++	if (fw_psci < 0 || fw_cpus < 0 || cpus < 0)
 +		return;
++
++	fdt_for_each_subnode(fw_node, fw_fdt, fw_cpus) {
++		method = fdt_getprop(fw_fdt, fw_node, "enable-method", NULL);
++		if (!method || strcmp(method, "psci"))
++			continue;
++		name = fdt_get_name(fw_fdt, fw_node, NULL);
++		node = fdt_subnode_offset(fdt, cpus, name);
++		if (node < 0)
++			continue;
++		method = fdt_getprop(fdt, node, "enable-method", NULL);
++		if (!method || strcmp(method, "psci") ||
++		    fdt_getprop(fdt, node, "cpu-release-addr", NULL))
++			spin_table = true;
++	}
++	if (!spin_table)
++		return;
++
++	/* /psci first: no CPU is switched to PSCI without it */
++	node = fdt_path_offset(fdt, "/psci");
++	differs = node < 0;
++	fdt_for_each_property_offset(prop, fw_fdt, fw_psci) {
++		if (differs)
++			break;
++		value = fdt_getprop_by_offset(fw_fdt, prop, &name, &len);
++		if (!value || !strcmp(name, ph_names[0]) ||
++		    !strcmp(name, ph_names[1]))
++			continue;
++		old = fdt_getprop(fdt, node, name, &ret);
++		differs = !old || ret != len || memcmp(old, value, len);
++	}
++	if (differs) {
++		/* A phandle of the firmware's tree is not the loaded tree's */
++		for (i = 0; i < ARRAY_SIZE(ph_names); i++) {
++			old = node < 0 ? NULL :
++			      fdt_getprop(fdt, node, ph_names[i], &len);
++			had_ph[i] = old && len == sizeof(ph[i]);
++			if (had_ph[i])
++				memcpy(&ph[i], old, sizeof(ph[i]));
++		}
++		if (copy_node_all_properties(fdt, fw_fdt, "/", "psci")) {
++			printf("RPI: cannot copy /psci\n");
++			return;
++		}
++		node = fdt_path_offset(fdt, "/psci");
++		for (i = 0; node >= 0 && i < ARRAY_SIZE(ph_names); i++) {
++			if (had_ph[i])
++				fdt_setprop(fdt, node, ph_names[i], &ph[i],
++					    sizeof(ph[i]));
++			else
++				fdt_delprop(fdt, node, ph_names[i]);
++		}
++		changed = true;
++	}
 +
 +	fdt_for_each_subnode(fw_node, fw_fdt, fw_cpus) {
 +		method = fdt_getprop(fw_fdt, fw_node, "enable-method", NULL);
@@ -120,24 +189,14 @@ index b1d564bb..2d29401b 100644
 +			       name, fdt_strerror(ret));
 +			continue;
 +		}
-+		switched = true;
-+	}
-+	if (!switched)
-+		return;
-+
-+	/* The node as the firmware's tree has it; a phandle there is not ours */
-+	had_psci = fdt_path_offset(fdt, "/psci") >= 0;
-+	copy_node_all_properties(fdt, fw_fdt, "/", "psci");
-+	node = fdt_path_offset(fdt, "/psci");
-+	if (!had_psci && node >= 0) {
-+		fdt_delprop(fdt, node, "phandle");
-+		fdt_delprop(fdt, node, "linux,phandle");
++		changed = true;
 +	}
 +
 +	fw_rmem = fdt_path_offset(fw_fdt, "/reserved-memory");
 +	if (fw_rmem >= 0) {
 +		fdt_for_each_subnode(fw_node, fw_fdt, fw_rmem) {
 +			if (!fdtdec_get_bool(fw_fdt, fw_node, "no-map") ||
++			    fdt_getprop(fw_fdt, fw_node, "compatible", NULL) ||
 +			    !fdtdec_get_is_enabled(fw_fdt, fw_node))
 +				continue;
 +			name = fdt_get_name(fw_fdt, fw_node, NULL);
@@ -153,12 +212,16 @@ index b1d564bb..2d29401b 100644
 +			basename[strcspn(basename, "@")] = '\0';
 +			carveout.start = addr;
 +			carveout.end = addr + size - 1;
++			/* returns 0 without a change when the region exists */
++			struct_size = fdt_size_dt_struct(fdt);
 +			ret = fdtdec_add_reserved_memory(fdt, basename, &carveout,
 +							 NULL, 0, NULL,
 +							 FDTDEC_RESERVED_MEMORY_NO_MAP);
 +			if (ret)
 +				printf("RPI: cannot reserve %s: %s\n", name,
 +				       fdt_strerror(ret));
++			else if (fdt_size_dt_struct(fdt) != struct_size)
++				changed = true;
 +		}
 +	}
 +
@@ -171,19 +234,21 @@ index b1d564bb..2d29401b 100644
 +		for (i = 0; i < fdt_num_mem_rsv(fdt); i++) {
 +			if (!fdt_get_mem_rsv(fdt, i, &rsv_addr, &rsv_size) &&
 +			    !rsv_addr && rsv_size == SZ_4K) {
-+				fdt_del_mem_rsv(fdt, i);
++				if (!fdt_del_mem_rsv(fdt, i))
++					changed = true;
 +				break;
 +			}
 +		}
 +	}
 +
-+	printf("RPI: secondary CPUs started by PSCI, as in the firmware's tree\n");
++	if (changed)
++		printf("RPI: secondary CPUs started by PSCI, as in the firmware's tree\n");
 +}
 +
  /* Copy tweaks from the firmware dtb to the loaded dtb */
  void  update_fdt_from_fw(void *fdt, void *fw_fdt)
  {
-@@ -633,6 +792,9 @@ void  update_fdt_from_fw(void *fdt, void *fw_fdt)
+@@ -633,6 +853,9 @@ void  update_fdt_from_fw(void *fdt, void *fw_fdt)
  	if (fdt == fw_fdt)
  		return;
  
