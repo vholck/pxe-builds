@@ -77,7 +77,7 @@ services:
       - UBOOT_RPI5_ARMSTUB
       - UBOOT_PRE_DHCP_SLEEP
       - UBOOT_LOCAL_BOOT_ORDER
-      - UBOOT_RPI5_EFI_FDT
+      - UBOOT_EFI_FDT
       - RPI5_FAN
       - RPI5_FAN_START_TEMP
       - RPI5_FAN_MAX_TEMP

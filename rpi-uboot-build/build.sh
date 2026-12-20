@@ -15,7 +15,7 @@ set -eux
 # shellcheck source=build-info/settings.sh
 . /settings.sh
 require_settings RPI_FIRMWARE_REF EFI_ARM64_RPI_FILE CONSOLE_MAIN UBOOT_RPI4_ARMSTUB UBOOT_RPI5_ARMSTUB \
-  UBOOT_PRE_DHCP_SLEEP UBOOT_LOCAL_BOOT_ORDER UBOOT_RPI5_EFI_FDT \
+  UBOOT_PRE_DHCP_SLEEP UBOOT_LOCAL_BOOT_ORDER UBOOT_EFI_FDT \
   RPI5_FAN RPI5_FAN_START_TEMP RPI5_FAN_MAX_TEMP RPI5_FAN_OS_PERCENT
 
 # Main console of the operating system (build.env; the same setting as under
@@ -50,6 +50,18 @@ check_armstub() {
 check_armstub UBOOT_RPI4_ARMSTUB "${UBOOT_RPI4_ARMSTUB}"
 check_armstub UBOOT_RPI5_ARMSTUB "${UBOOT_RPI5_ARMSTUB}"
 
+# Device tree U-Boot hands to iPXE (build.env, every Pi; see "boot
+# environment" below). The Pi 5-only setting it replaced stops the build, so
+# an old value is not dropped silently.
+if [ -n "${UBOOT_RPI5_EFI_FDT:-}" ]; then
+  echo "[rpi-uboot-build] ERROR: UBOOT_RPI5_EFI_FDT was replaced by UBOOT_EFI_FDT, which applies to every Pi (same values and default)" >&2
+  exit 1
+fi
+case "${UBOOT_EFI_FDT}" in
+  firmware|upstream) ;;
+  *) echo "[rpi-uboot-build] ERROR: UBOOT_EFI_FDT must be firmware or upstream (got '${UBOOT_EFI_FDT}')" >&2; exit 1 ;;
+esac
+
 # Ready-to-serve tree: copy its contents to the TFTP root.
 TFTP=/out/tftp
 
@@ -81,8 +93,6 @@ firmware_ref() {
 
 build_model() {
   local MODEL=$1
-  # Only the Pi 5 sets it (below): no upstream tree is handed over on the others.
-  local UPSTREAM_DT=0
   local LOCAL_ORDER=""
 
 # ── model config ──────────────────────────────────────────────────────────────
@@ -160,13 +170,6 @@ EOF
     # overlay_map.dtb; the explicit name needs no map. It does not change
     # U-Boot's output or a tree loaded with fdt.
     DTBO_FILES="bcm2712d0.dtbo vc4-kms-v3d-pi5.dtbo"
-    # Upstream Linux device trees (devicetree-rebasing) for the boards that
-    # have one (bcm2712-rpi-5-b, bcm2712-d-rpi-5-b), with the RP1's UART0 added
-    # (dts/ at the repository root). They describe RP1 as upstream Linux
-    # expects (a PCI device under pcie2); the firmware's trees describe it as
-    # Raspberry Pi's kernel expects, and a distribution kernel finds no
-    # Ethernet with those. See UBOOT_RPI5_EFI_FDT below.
-    UPSTREAM_DT=1
     # Pi 5 Ethernet and USB sit behind the RP1 chip, which upstream U-Boot has no
     # driver for: patches/rpi5 adds them.
     # No wait before DHCP (see rpi4). Measured on a Pi 5: 16 s from U-Boot's
@@ -212,10 +215,11 @@ uboot_fingerprint=$( {
     "RPI_FIRMWARE_URL=${RPI_FIRMWARE_URL}" "RPI_FIRMWARE_REF=${RPI_FIRMWARE_REF}" \
     "CONSOLE_MAIN=${CONSOLE_MAIN}" "EFI_ARM64_RPI_FILE=${EFI_ARM64_RPI_FILE}" \
     "UBOOT_PRE_DHCP_SLEEP=${UBOOT_PRE_DHCP_SLEEP}" "UBOOT_LOCAL_BOOT_ORDER=${UBOOT_LOCAL_BOOT_ORDER}" \
+    "UBOOT_EFI_FDT=${UBOOT_EFI_FDT}" \
     "UBOOT_VERSION_SUFFIX=${UBOOT_VERSION_SUFFIX:--pxe}" "UBOOT_DEBUG_ARTIFACTS=${UBOOT_DEBUG_ARTIFACTS:-0}"
   # settings only the Pi 5's build reads
   if [ "${MODEL}" = rpi5 ]; then
-    printf '%s\n' "UBOOT_RPI5_EFI_FDT=${UBOOT_RPI5_EFI_FDT}" "RPI5_FAN=${RPI5_FAN}" \
+    printf '%s\n' "RPI5_FAN=${RPI5_FAN}" \
       "RPI5_FAN_START_TEMP=${RPI5_FAN_START_TEMP}" "RPI5_FAN_MAX_TEMP=${RPI5_FAN_MAX_TEMP}" \
       "RPI5_FAN_OS_PERCENT=${RPI5_FAN_OS_PERCENT}"
   fi
@@ -414,27 +418,28 @@ else
   # own tree. rpi-uefi-build publishes the same variable.
   FDTFILE_VAR_GUID=eedf58fc-1b9b-4ab0-8b6b-954d79d6b052
   # Device tree handed to iPXE and from there to the kernel it starts
-  # (UBOOT_RPI5_EFI_FDT, Pi 5 only):
+  # (UBOOT_EFI_FDT, every Pi):
   #   firmware            the firmware's tree, U-Boot's own (${fdt_addr}), as on
   #                       every Pi (design rule R3, README.md): an OS that needs the upstream tree
   #                       loads it itself (`fdt` by the FdtFile variable)
-  #   upstream            rpi/upstream/${fdtfile} from the TFTP server, an
-  #                       upstream Linux tree built below; a board without one
-  #                       (CM5, Pi 500) gets the firmware's tree instead
+  #   upstream            rpi/upstream/${fdtfile} from the TFTP server, the
+  #                       upstream Linux tree of the board built below (the
+  #                       same file the FdtFile variable names); a board
+  #                       without one (CM3, CM4, CM5, Pi 500: no file of that
+  #                       name) gets the firmware's tree instead. U-Boot applies
+  #                       its own fixups to either tree at bootefi (memory,
+  #                       MAC address by the ethernet0 alias, patches 0007 and
+  #                       rpi5/0021). The overlays of config.txt reach only the
+  #                       firmware's tree, which U-Boot itself keeps using.
   # It is fetched before iPXE because bootefi starts only the image loaded last.
   EFI_FDT_STEP=""
   EFI_FDT_ADDR='${fdt_addr}'
   EFI_FDT_ENV=""
-  case "${UBOOT_RPI5_EFI_FDT}" in
-    upstream)
-      if [ "${UPSTREAM_DT}" = 1 ]; then
-        EFI_FDT_STEP='run efifdt && '
-        EFI_FDT_ADDR='${efi_fdt_addr}'
-        EFI_FDT_ENV='"efifdt=setenv efi_fdt_addr ${fdt_addr}; if tftpboot ${fdt_addr_r} ${serverip}:rpi/upstream/${fdtfile}; then setenv efi_fdt_addr ${fdt_addr_r}; else echo No upstream device tree for this board, using the firmware one; fi\\0" '
-      fi ;;
-    firmware) UPSTREAM_DT=0 ;;
-    *) echo "[rpi-uboot-build] ERROR: UBOOT_RPI5_EFI_FDT must be upstream or firmware (got '${UBOOT_RPI5_EFI_FDT}')" >&2; exit 1 ;;
-  esac
+  if [ "${UBOOT_EFI_FDT}" = upstream ]; then
+    EFI_FDT_STEP='run efifdt && '
+    EFI_FDT_ADDR='${efi_fdt_addr}'
+    EFI_FDT_ENV='"efifdt=setenv efi_fdt_addr ${fdt_addr}; if tftpboot ${fdt_addr_r} ${serverip}:rpi/upstream/${fdtfile}; then setenv efi_fdt_addr ${fdt_addr_r}; else echo No upstream device tree for this board, using the firmware one; fi\\0" '
+  fi
   sed -i '$i #define CFG_EXTRA_ENV_SETTINGS "bootp_vci=PXEClient\\0" "console_main='"${CONSOLE_MAIN}"'\\0" '"${EFI_FDT_ENV}"'"netboot=setenv autoload no && sleep '"${PRE_DHCP_SLEEP}"' && dhcp && '"${EFI_FDT_STEP}"'tftpboot ${kernel_addr_r} ${serverip}:'"${EFI_ARM64_RPI_FILE}"' && bootefi ${kernel_addr_r} '"${EFI_FDT_ADDR}"'\\0" "localboot=setenv all_targets ${boot_targets}; '"${LOCAL_TARGETS}"'; echo Trying local devices: ${boot_targets}; bootflow scan; setenv boot_targets ${all_targets}\\0" "fdtvar=env set -e -bs -guid '"${FDTFILE_VAR_GUID}"' FdtFile ${fdtfile} || echo Could not publish FdtFile\\0" "bootcmd=run fdtvar; run netboot; run localboot; echo Nothing booted, resetting in 10 seconds; sleep 10; reset\\0"' include/configs/rpi.h
   # ── version string ──────────────────────────────────────────────────────────
   # Shown in the U-Boot banner. Without this file U-Boot appends "-dirty",
@@ -448,8 +453,8 @@ else
   if [ -n "${UBOOT_LOCAL_BOOT_ORDER}" ]; then
     record_option UBOOT_LOCAL_BOOT_ORDER "${LOCAL_ORDER}"
   fi
+  record_option UBOOT_EFI_FDT "${UBOOT_EFI_FDT}"
   if [ "${MODEL}" = rpi5 ]; then
-    record_option UBOOT_RPI5_EFI_FDT "${UBOOT_RPI5_EFI_FDT}"
     record_option RPI5_FAN "${RPI5_FAN}"
     if [ "${RPI5_FAN}" = ramp ]; then
       record_option RPI5_FAN_START_TEMP "${fan_start}"
@@ -487,9 +492,9 @@ else
   # plus the RP1's UART0, the Wi-Fi MAC slot and the fan), with U-Boot's own dtc, served as
   # rpi/upstream/broadcom/<board>.dtb. A boot script loads the one an OS needs
   # by the FdtFile variable (`fdt .../rpi/upstream/${efi/FdtFile:string}`, rule
-  # R3); on the Pi 5 with UBOOT_RPI5_EFI_FDT=upstream U-Boot also hands it over
-  # itself. The script (dts/ at the repository root, copied to /dts) is shared
-  # with rpi-uefi-build. A tree that does not build fails the build.
+  # R3); with UBOOT_EFI_FDT=upstream U-Boot also hands it over itself. The
+  # script (dts/ at the repository root, copied to /dts) is shared with
+  # rpi-uefi-build. A tree that does not build fails the build.
   # patches/rpi5/0021 enables the Pi 5's UART and picks the console.
   rm -rf "$GENERIC/upstream"
   bash /dts/build-rpi-upstream.sh /rpi-dts "$GENERIC/upstream" ./scripts/dtc/dtc "${CROSS_COMPILE}gcc" "${MODEL}"
@@ -702,8 +707,8 @@ assemble_tftp() {
       cp "$f" "$os/overlays/$(basename "$f")"
     done
     # upstream Linux trees of every family (rpi/upstream/broadcom/<board>.dtb):
-    # loaded by boot scripts through the FdtFile variable, and on the Pi 5 by
-    # U-Boot itself (UBOOT_RPI5_EFI_FDT); never by the Pi firmware
+    # loaded by boot scripts through the FdtFile variable, and by U-Boot
+    # itself with UBOOT_EFI_FDT=upstream; never by the Pi firmware
     if [ -d "$generic/upstream" ]; then
       mkdir -p "$os/upstream"
       cp -r "$generic/upstream/." "$os/upstream/"

@@ -36,9 +36,12 @@ MODELS="${MODEL:-rpi3 rpi4 rpi5}"
 #                        keeps each model's default: Pi 3 both, Pi 4 and Pi 5
 #                        acpi). One setting for all families (design rule R4,
 #                        README.md; it replaced UEFI_RPI5_SYSTEM_TABLE)
-#   UEFI_RPI5_DT         Pi 5 B device tree: firmware | upstream (the upstream
-#                        Linux trees with the RP1's UART0, dts/; CM5 and Pi 500
-#                        always get Raspberry Pi's)
+#   UEFI_DT              every Pi: the device tree the Pi firmware loads and
+#                        EDK2 hands to the OS: firmware | upstream (the upstream
+#                        Linux trees of dts/ under the names the firmware asks
+#                        for; boards without one, the Compute Modules and the
+#                        Pi 500, always get Raspberry Pi's). It replaced
+#                        UEFI_RPI5_DT, Pi 5 only (design rule R4, README.md)
 #   RPI5_FAN, RPI5_FAN_START_TEMP, RPI5_FAN_MAX_TEMP, RPI5_FAN_OS_PERCENT
 #                        the Pi 5's fan: ramp | on | firmware, degrees C, percent
 #   UEFI_RAM_LIMIT_3GB   Pi 4 only: 1 limits RAM to 3 GB (upstream), 0 uses all
@@ -54,7 +57,7 @@ MODELS="${MODEL:-rpi3 rpi4 rpi5}"
 # shellcheck source=build-info/settings.sh
 . /settings.sh
 require_settings RPI_FIRMWARE_REF UEFI_BUILD_TYPE UEFI_BOOT_TIMEOUT \
-  UEFI_SYSTEM_TABLE UEFI_RPI5_DT RPI5_FAN RPI5_FAN_START_TEMP RPI5_FAN_MAX_TEMP RPI5_FAN_OS_PERCENT \
+  UEFI_SYSTEM_TABLE UEFI_DT RPI5_FAN RPI5_FAN_START_TEMP RPI5_FAN_MAX_TEMP RPI5_FAN_OS_PERCENT \
   UEFI_RAM_LIMIT_3GB UEFI_IPV6 UEFI_HDMI_MODE CONSOLE_MAIN
 
 # Source tree of the model being built; set by build_model.
@@ -126,7 +129,8 @@ system_table_mode() {
 }
 system_table_mode UEFI_SYSTEM_TABLE "$UEFI_SYSTEM_TABLE" >/dev/null
 [ -z "${UEFI_RPI5_SYSTEM_TABLE:-}" ] || die "UEFI_RPI5_SYSTEM_TABLE was replaced by UEFI_SYSTEM_TABLE, which applies to every Pi"
-case "$UEFI_RPI5_DT" in upstream|firmware) ;; *) die "UEFI_RPI5_DT must be upstream or firmware (got '$UEFI_RPI5_DT')" ;; esac
+[ -z "${UEFI_RPI5_DT:-}" ] || die "UEFI_RPI5_DT was replaced by UEFI_DT, which applies to every Pi (same values and default)"
+case "$UEFI_DT" in upstream|firmware) ;; *) die "UEFI_DT must be upstream or firmware (got '$UEFI_DT')" ;; esac
 # The Pi 5's fan (patches/rpi5/0006): the driver's mode number
 case "$RPI5_FAN" in firmware) FAN_MODE=0 ;; on) FAN_MODE=1 ;; ramp) FAN_MODE=2 ;; *) die "RPI5_FAN must be ramp, on or firmware (got '$RPI5_FAN')" ;; esac
 printf '%s\n%s\n' "$RPI5_FAN_START_TEMP" "$RPI5_FAN_MAX_TEMP" | grep -Evq '^[0-9]+$' && die "RPI5_FAN_START_TEMP and RPI5_FAN_MAX_TEMP must be whole degrees C (got '$RPI5_FAN_START_TEMP' and '$RPI5_FAN_MAX_TEMP')"
@@ -275,6 +279,12 @@ build_model() {
   local model=$1 dsc_dir blobs dtbs dtbos config src_commit ipxe_driver="" ipxe_target="" port
   # system table setting of this model; upstream_dt=1: build the upstream trees
   local table=$UEFI_SYSTEM_TABLE table_mode upstream_dt=0
+  [ "$UEFI_DT" != upstream ] || upstream_dt=1
+  # With UEFI_DT=upstream: upstream_dtbs = <file the Pi firmware asks
+  # for>=<upstream board tree built from dts/> for each board that has one;
+  # rpi_overlays = the overlays of config.txt written for Raspberry Pi's trees
+  # (their targets are labels upstream's trees do not have), left out then.
+  local upstream_dtbs rpi_overlays
   SRC=/build
   src_commit=$PFTF_COMMIT
   # name of the port repository's component in the record
@@ -298,6 +308,8 @@ build_model() {
       # (Pi 3B under this firmware, Raspberry Pi OS 6.18, 2026-11-29). The
       # Pi 4 gets its KMS driver from the port's upstream-pi4 overlay.
       dtbos="miniuart-bt.dtbo vc4-kms-v3d.dtbo"
+      upstream_dtbs="bcm2710-rpi-3-b.dtb=bcm2837-rpi-3-b bcm2710-rpi-3-b-plus.dtb=bcm2837-rpi-3-b-plus"
+      rpi_overlays="miniuart-bt vc4-kms-v3d"
       # Written here: the pinned source (pftf/RPi4) ships no Pi 3 config.txt.
       # pftf/RPi3's file (not pinned) differs: disable_commandline_tags=2 and no
       # miniuart-bt; ours keeps the PL011 on the GPIO header as on the Pi 4.
@@ -315,6 +327,8 @@ dtoverlay=vc4-kms-v3d'
       blobs="start4.elf fixup4.dat"
       dtbs="bcm2711-rpi-4-b.dtb bcm2711-rpi-cm4.dtb bcm2711-rpi-400.dtb"
       dtbos="miniuart-bt.dtbo upstream-pi4.dtbo"
+      upstream_dtbs="bcm2711-rpi-4-b.dtb=bcm2711-rpi-4-b bcm2711-rpi-400.dtb=bcm2711-rpi-400"
+      rpi_overlays="miniuart-bt upstream-pi4"
       # pftf/RPi4's own config.txt of the pinned source, unchanged apart from
       # the lines upstream_config replaces.
       config=$(upstream_config "$SRC/config.txt")
@@ -326,7 +340,6 @@ dtoverlay=vc4-kms-v3d'
       dsc_dir=RPi5
       ipxe_driver=$SRC/ipxe-rp1gem.efi
       ipxe_target=rp1gem.efidrv
-      [ "$UEFI_RPI5_DT" != upstream ] || upstream_dt=1
       # The Pi 5 has no start.elf: its bootloader loads config.txt, the device
       # tree and the firmware by itself.
       blobs=""
@@ -334,6 +347,9 @@ dtoverlay=vc4-kms-v3d'
       # of its own board; a D0 board asks for the bcm2712d0 one first.
       dtbs="bcm2712-rpi-5-b.dtb bcm2712d0-rpi-5-b.dtb bcm2712-d-rpi-5-b.dtb bcm2712-rpi-500.dtb bcm2712-rpi-cm5-cm5io.dtb bcm2712-rpi-cm5-cm4io.dtb bcm2712-rpi-cm5l-cm5io.dtb bcm2712-rpi-cm5l-cm4io.dtb"
       dtbos="bcm2712d0.dtbo"
+      # A D0 board asks for bcm2712d0-rpi-5-b.dtb first: the D0 tree too.
+      upstream_dtbs="bcm2712-rpi-5-b.dtb=bcm2712-rpi-5-b bcm2712-d-rpi-5-b.dtb=bcm2712-d-rpi-5-b bcm2712d0-rpi-5-b.dtb=bcm2712-d-rpi-5-b"
+      rpi_overlays="vc4-kms-v3d-pi5"
       # The EDK2 port's own config.txt of the pinned source, plus enable_uart=1:
       # it makes the Pi firmware name the UART on GPIO 14/15 "serial0" in the
       # device tree; patches/rpi5/0002 puts a console there only then. Without
@@ -344,14 +360,31 @@ dtoverlay=vc4-kms-v3d'
       # Raspberry Pi's kernel has no KMS display on Raspberry Pi's tree, only
       # the firmware's framebuffer (BCM2708 FB, no DRM device; Raspberry Pi OS
       # 6.18 under this firmware, 2026-12-01). Not with the upstream trees
-      # (UEFI_RPI5_DT=upstream): the overlay is written for Raspberry Pi's.
-      if [ "$upstream_dt" = 0 ]; then
-        dtbos="$dtbos vc4-kms-v3d-pi5.dtbo"
-        config=$(printf '%s\ndtoverlay=vc4-kms-v3d-pi5' "$config")
-      fi
+      # (UEFI_DT=upstream, below): the overlay is written for Raspberry Pi's.
+      dtbos="$dtbos vc4-kms-v3d-pi5.dtbo"
+      config=$(printf '%s\ndtoverlay=vc4-kms-v3d-pi5' "$config")
       ;;
     *) die "MODEL must be rpi3, rpi4 and/or rpi5 (got '${model}')" ;;
   esac
+  # UEFI_DT=upstream: the overlays written for Raspberry Pi's trees are left
+  # out (files and config.txt lines), on every board of the model: the Pi
+  # firmware cannot apply them to an upstream tree, which has the KMS display
+  # nodes already and expects the UART on GPIO 14 and 15 that the firmware
+  # sets up without miniuart-bt (Pi 3, Pi 4: the mini UART, which EDK2 finds
+  # by the pin function). A board that keeps Raspberry Pi's tree (Compute
+  # Module, Pi 500) then runs without them too.
+  if [ "$upstream_dt" = 1 ]; then
+    local o kept=""
+    for o in $dtbos; do
+      case " $rpi_overlays " in *" ${o%.dtbo} "*) ;; *) kept="${kept:+$kept }$o" ;; esac
+    done
+    dtbos=$kept
+    for o in $rpi_overlays; do
+      printf '%s\n' "$config" | grep -qx "dtoverlay=$o" || die "${model}: config.txt has no dtoverlay=$o line; upstream changed"
+      config=$(printf '%s\n' "$config" | grep -vx "dtoverlay=$o")
+    done
+    log "${model}: overlays for Raspberry Pi's trees left out (UEFI_DT=upstream): ${rpi_overlays}"
+  fi
 
   local generic="/out/generic-${model}" info fingerprint
   info="${generic}/${model}-uefi.txt"
@@ -572,17 +605,22 @@ dtoverlay=vc4-kms-v3d'
   for f in $blobs; do fetch "${RPI_FIRMWARE_URL}/raw/${RPI_FIRMWARE_REF}/boot/${f}" "$generic/${f}"; done
   for f in $dtbs;  do fetch "${RPI_FIRMWARE_URL}/raw/${RPI_FIRMWARE_REF}/boot/${f}" "$generic/${f}"; done
   for f in $dtbos; do fetch "${RPI_FIRMWARE_URL}/raw/${RPI_FIRMWARE_REF}/boot/overlays/${f}" "$generic/overlays/${f}"; done
-  # Pi 5 B: the upstream trees in place of Raspberry Pi's, under the names the
-  # Pi firmware asks for. A D0 board asks for bcm2712d0-rpi-5-b.dtb first,
-  # which gets the D0 tree too. The firmware applies config.txt to them
-  # (enable_uart=1 enables the UART0 node) and EDK2 hands them to the OS.
+  # UEFI_DT=upstream: the upstream trees (the same rpi-uboot-build serves as
+  # rpi/upstream/) in place of Raspberry Pi's, under the names the Pi firmware
+  # asks for (upstream_dtbs above). The firmware applies its own fixups and
+  # what of config.txt fits them (memory, the MAC address by the ethernet0
+  # alias; Pi 5: enable_uart=1 enables the RP1's UART0 node), and EDK2's
+  # FdtDxe its own (MAC address, PSCI, the Pi 4's PCIe ranges) before it
+  # hands them to the OS.
   if [ "$upstream_dt" = 1 ]; then
+    local pair
     rm -rf /tmp/upstream-dt
-    bash /dts/build-rpi-upstream.sh /rpi-dts /tmp/upstream-dt dtc "${GCC_AARCH64_PREFIX}gcc" rpi5
-    cp /tmp/upstream-dt/broadcom/bcm2712-rpi-5-b.dtb "$generic/bcm2712-rpi-5-b.dtb"
-    cp /tmp/upstream-dt/broadcom/bcm2712-d-rpi-5-b.dtb "$generic/bcm2712-d-rpi-5-b.dtb"
-    cp /tmp/upstream-dt/broadcom/bcm2712-d-rpi-5-b.dtb "$generic/bcm2712d0-rpi-5-b.dtb"
-    log "${model}: Pi 5 B device trees replaced by the upstream ones"
+    bash /dts/build-rpi-upstream.sh /rpi-dts /tmp/upstream-dt dtc "${GCC_AARCH64_PREFIX}gcc" "$model"
+    for pair in $upstream_dtbs; do
+      case " $dtbs " in *" ${pair%%=*} "*) ;; *) die "${model}: ${pair%%=*} is not one of the trees fetched for this model" ;; esac
+      cp "/tmp/upstream-dt/broadcom/${pair#*=}.dtb" "$generic/${pair%%=*}"
+    done
+    log "${model}: device trees replaced by the upstream ones: ${upstream_dtbs}"
   fi
   printf '%s\n' "$config" > "$generic/config.txt"
   [ -z "$HDMI_LINES" ] || printf '%s\n' "$HDMI_LINES" >> "$generic/config.txt"
@@ -609,6 +647,8 @@ dtoverlay=vc4-kms-v3d'
   record_component "Raspberry Pi firmware" for="$model" source="$RPI_FIRMWARE_URL" "$(firmware_ref "$RPI_FIRMWARE_REF")"
   if [ "$upstream_dt" = 1 ]; then
     git_component "Linux device trees" "$model" /rpi-dts
+  fi
+  if [ "$upstream_dt" = 1 ] && [ "$model" = rpi5 ]; then
     record_option rp1-uart0.dtsi "included (dts/)"
     record_option rpi5-wifi-mac.dtsi "included (dts/)"
     record_option rpi5-fan.dtsi "included (dts/)"
@@ -632,7 +672,7 @@ esac )
 build_type=${UEFI_BUILD_TYPE}
 boot_timeout=${UEFI_BOOT_TIMEOUT}
 system_table=${table}
-device_tree=$( [ "$upstream_dt" = 1 ] && echo "upstream (devicetree-rebasing ${UPSTREAM_DTS} + RP1 UART0)" || echo firmware )
+device_tree=$( [ "$upstream_dt" = 0 ] && echo firmware || echo "upstream (devicetree-rebasing ${UPSTREAM_DTS}$( [ "$model" != rpi5 ] || echo " + RP1 UART0, Wi-Fi MAC slot, fan" ))" )
 hdmi_mode=$( [ -n "$UEFI_HDMI_MODE" ] && echo "$UEFI_HDMI_MODE" || echo auto )
 ipv6=${UEFI_IPV6}
 start_elf_version=${RPI_FIRMWARE_REF}

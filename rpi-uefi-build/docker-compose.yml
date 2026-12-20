@@ -63,7 +63,7 @@ services:
       - UEFI_BUILD_TYPE
       - UEFI_BOOT_TIMEOUT
       - UEFI_SYSTEM_TABLE
-      - UEFI_RPI5_DT
+      - UEFI_DT
       - RPI5_FAN
       - RPI5_FAN_START_TEMP
       - RPI5_FAN_MAX_TEMP

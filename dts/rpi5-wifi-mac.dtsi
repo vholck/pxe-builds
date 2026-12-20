@@ -11,7 +11,7 @@
  * Included after the board tree by build-rpi-upstream.sh. See README.md.
  *
  * - The alias lets the Pi firmware fill the address when it loads this tree
- *   itself (UEFI with UEFI_RPI5_DT=upstream), and lets iPXE copy it from the
+ *   itself (UEFI with UEFI_DT=upstream), and lets iPXE copy it from the
  *   firmware's tree into this one when this tree is loaded with `fdt`
  *   (ipxe-build patch 0001).
  * - The all-zero placeholder is what Raspberry Pi's tree carries. A loader

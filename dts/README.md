@@ -18,7 +18,7 @@ The trees are built from [devicetree-rebasing](https://git.kernel.org/pub/scm/li
 | `rpi4` | `bcm2711-rpi-4-b`, `bcm2711-rpi-400` | nothing: the console UART is in upstream's tree |
 | `rpi5` | `bcm2712-rpi-5-b`, `bcm2712-d-rpi-5-b` | `rp1-uart0.dtsi`, `rpi5-wifi-mac.dtsi`, `rpi5-fan.dtsi`; before Linux 7.4 also `rpi5-thermal-pwm.dtsi` |
 
-rpi-uboot-build builds every family and serves them as `rpi/upstream/broadcom/<board>.dtb`; boot scripts load the one an OS needs through the firmware's `FdtFile` variable (`fdt tftp://${next-server}/rpi/upstream/${efi/FdtFile:string}`, [rule R3](../README.md#design-rules)). rpi-uefi-build builds the Pi 5 trees as its board trees (`UEFI_RPI5_DT=upstream`). The Compute Modules are left out: U-Boot's `fdtfile` names (`bcm2837-rpi-cm3.dtb`, `bcm2711-rpi-cm4.dtb`) are not upstream's (`-cm3-io3`, `-cm4-io`), so a CM keeps the firmware's tree.
+rpi-uboot-build builds every family and serves them as `rpi/upstream/broadcom/<board>.dtb`; boot scripts load the one an OS needs through the firmware's `FdtFile` variable (`fdt tftp://${next-server}/rpi/upstream/${efi/FdtFile:string}`, [rule R3](../README.md#design-rules)). With `UBOOT_EFI_FDT=upstream` U-Boot hands the board's tree to iPXE itself, and with `UEFI_DT=upstream` rpi-uefi-build builds the trees of each family as its board trees, under the names the Pi firmware asks for. The Compute Modules are left out: U-Boot's `fdtfile` names (`bcm2837-rpi-cm3.dtb`, `bcm2711-rpi-cm4.dtb`) are not upstream's (`-cm3-io3`, `-cm4-io`), so a CM keeps the firmware's tree.
 
 Upstream trees are needed because Raspberry Pi's own trees describe the RP1 chip the way Raspberry Pi's kernel expects; a distribution kernel (Fedora CoreOS, Debian) finds no Ethernet or USB with them.
 
@@ -35,8 +35,8 @@ Who enables the node and decides the console:
 
 | Who loads the tree | `enable_uart=1` (in every config.txt both firmware builds write) | Display present |
 | --- | --- | --- |
-| UEFI: the Pi firmware, as the board tree (only with `UEFI_RPI5_DT=upstream`) | the firmware applies `uart0_console` (node already enabled) and adds alias `console` | EDK2 (ConsolePrefDxe) removes `stdout-path` unless `CONSOLE_MAIN=serial`: Linux uses the display |
-| U-Boot, from `rpi/upstream/` over TFTP (only with `UBOOT_RPI5_EFI_FDT=upstream`); the Pi firmware never sees it | patch `rpi5/0021` adds alias `console` | patch `0007` (all Pis) removes `stdout-path` unless `CONSOLE_MAIN=serial` |
+| UEFI: the Pi firmware, as the board tree (only with `UEFI_DT=upstream`) | the firmware applies `uart0_console` (node already enabled) and adds alias `console` | EDK2 (ConsolePrefDxe) removes `stdout-path` unless `CONSOLE_MAIN=serial`: Linux uses the display |
+| U-Boot, from `rpi/upstream/` over TFTP (only with `UBOOT_EFI_FDT=upstream`); the Pi firmware never sees it | patch `rpi5/0021` adds alias `console` | patch `0007` (all Pis) removes `stdout-path` unless `CONSOLE_MAIN=serial` |
 | iPXE `fdt` from `rpi/upstream/` by the `FdtFile` variable, under either firmware | node enabled in the tree; under U-Boot also `0021` through the EFI Device Tree Fixup Protocol | iPXE drops `stdout-path` when the firmware's tree has none ([ipxe-build](../ipxe-build/patches/) patch `0001`); under U-Boot also `0007` |
 
 Without a display, Linux's console is the GPIO UART: kernel messages from the start and a login prompt on the serial cable.
@@ -45,7 +45,7 @@ Without a display, Linux's console is the GPIO UART: kernel messages from the st
 
 A Pi 5's Wi-Fi MAC is in the SoC's OTP. The Pi firmware writes it into `local-mac-address` of the node alias `wifi0` names, as it does for Ethernet through `ethernet0`. Raspberry Pi's tree has both; upstream's has neither, so brcmfmac took the `macaddr` line of the nvram file and every Pi 5 had the Wi-Fi MAC `b8:27:eb:74:f2:6c`. The file adds alias `wifi0` and an all-zero `local-mac-address` on the Wi-Fi node:
 
-- when the Pi firmware loads the tree itself (UEFI with `UEFI_RPI5_DT=upstream`), it fills in the address;
+- when the Pi firmware loads the tree itself (UEFI with `UEFI_DT=upstream`), it fills in the address;
 - when iPXE loads the tree with `fdt`, it copies the address from the firmware's tree ([ipxe-build](../ipxe-build/patches/) patch `0001`);
 - a loader that fills nothing leaves zeros, which brcmfmac ignores: the same as without the property.
 
