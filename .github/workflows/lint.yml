@@ -24,7 +24,7 @@ jobs:
       contents: read
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           # a build workflow passes the ref it builds (its ref input), so the
           # lint checks the same commit
@@ -78,6 +78,11 @@ jobs:
       - name: Base images pinned by digest, one digest per image
         run: |
           python3 .github/scripts/check-image-digests.py
+
+      - name: Actions pinned by commit SHA, each watched for new releases
+        run: |
+          python3 .github/scripts/check-action-pins.py --self-test
+          python3 .github/scripts/check-action-pins.py
 
       - name: MAC addresses only from the example range (README)
         run: |

@@ -354,7 +354,7 @@ function diff(e, old, now) {
     case 'github-tags':
     case 'github-releases':
       for (const [k, val] of Object.entries(v)) {
-        if (!(k in old)) lines.push(`new ${e.type.replace('github-', '').replace(/es$|s$/, '')}: ${k} (${val})`);
+        if (!(k in old)) lines.push(`new ${e.type.replace('github-', '').replace(/(branch)es$|s$/, '$1')}: ${k} (${val})`);
         else if (e.type === 'github-branches' && old[k] !== val) lines.push(`branch ${k} moved ${old[k]} → ${val}`);
       }
       if (e.type === 'github-branches') for (const k of Object.keys(old)) if (!(k in v) && !(e.skip && new RegExp(e.skip).test(k))) lines.push(`branch ${k} removed`);
