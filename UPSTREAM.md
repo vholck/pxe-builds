@@ -64,6 +64,7 @@ What is per individual board is decided at run time, not at build time:
 | [netboot.xyz](https://netboot.xyz) | not pinned: the menu is loaded from `boot.netboot.xyz` at boot | [netbootxyz.ipxe](ipxe-build/tftp/ipxe/netbootxyz.ipxe) |
 | [shellcheck](https://github.com/koalaman/shellcheck) and [actionlint](https://github.com/rhysd/actionlint) (the lint every build runs first; not part of any image) | shellcheck `v0.11.0` (release archive, sha256 checked) and actionlint `v1.7.12`, not the runner image's shellcheck: each shellcheck release adds or drops checks (0.11.0 dropped SC2002 from the defaults, 0.12.0 of 2026-12-02 adds SC2336 and SC2337, which six script lines and eight workflow steps here trip), so an image update could stop every build. A bump fixes what the new version reports in the same commit | [.github/workflows/lint.yml](.github/workflows/lint.yml) |
 | [binfmt](https://github.com/tonistiigi/binfmt) (image `tonistiigi/binfmt`, run `--privileged` by two scripts on a host of another architecture, to register QEMU user emulation and to remove it again; not part of any image, and not used by the builds here, which run on native runners) | `qemu-v10.2.3-68` (QEMU 10.2.3; the image `latest` pointed to on 2026-12-11) | [roots-build/get-debian-root.sh](roots-build/get-debian-root.sh), [iscsi-build/get-raspios-iscsi-disk.sh](iscsi-build/get-raspios-iscsi-disk.sh) |
+| [QEMU](https://www.qemu.org/) user emulation in the `roots-local` image (for a root of another architecture than the host's; only `aarch64` and `x86_64` are kept) | not pinned: Debian trixie's `qemu-user` and `qemu-user-binfmt` when the image is built (1:10.0.13+ds-0+deb13u1 on 2026-12-20), on the image `debian:trixie-slim` by tag like the other Debian-based images; the version is in the image's `build.json` | [roots-build/Dockerfile.local](roots-build/Dockerfile.local) |
 
 ## iPXE (ipxe-build)
 
@@ -291,6 +292,15 @@ Debian 13 installed with debootstrap from Debian's archive, unmodified packages;
 | `overlayroot` and `busybox` installed | `overlayroot=tmpfs` lays a RAM layer over the shared read-only root; its initramfs script needs busybox's tools | Build script |
 | arm64: `firmware-brcm80211` (non-free-firmware) | The Pis' Wi-Fi chips need it; without it there is no `wlan0` | Build script |
 | `iw`, `wpasupplicant`, `wireless-regdb` installed | A minimal debootstrap root has no Wi-Fi tools: `wlan0` came up on a Pi 5 but could not be scanned or joined; without the regulatory database the kernel stays in the world domain | Build script; checked by `check-root.sh` |
+
+## Local build image (roots-local)
+
+No root recipe yet; QEMU is Debian's package, unchanged. What [local-run.sh](roots-build/local-run.sh) does differently from Debian's own registration:
+
+| What differs | Why | How |
+|---|---|---|
+| QEMU registered under the name `roots-local-qemu-<machine>-<random>` (Debian's `qemu-user-binfmt` line, flags `OPF`, only the name changed), only when the host has no enabled registration for that architecture other than another run's of this image, and removed again at the end; a marker in the data directory names it so that the next start removes one a killed run left | Debian registers `qemu-<machine>` for good through `systemd-binfmt`; a container that runs now and then must leave the host as it found it. Under a shared name, another program (or a second deployment of this image with its own data directory and lock) that finds `qemu-<machine>` would take the registration for its own and lose it when its owner removes it at the end | `local-run.sh` |
+| The build's CPU and memory limits are set from inside the container, on a cgroup below its own, as a share of the host (half its CPUs and memory) unless set | Compose and Docker take fixed limits only, and one image runs on hosts of any size; a container cannot change its own cgroup's limits (`nsdelegate`), only those of a cgroup below it | `local-run.sh` |
 
 ## Fedora CoreOS (coreos-stage)
 

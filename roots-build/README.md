@@ -1,6 +1,6 @@
 # roots-build
 
-Ready-made root file systems for diskless machines that mount their root over NFS: built in CI from the scripts here, versioned, and published as release assets of this repository. A small stage image puts a chosen version into an NFS server's read-only directory.
+Ready-made root file systems for diskless machines that mount their root over NFS: built in CI from the scripts here, versioned, and published as release assets of this repository. A small stage image puts a chosen version into an NFS server's read-only directory. A [local build image](#local-build-image) builds roots that may not be published on the NFS server's own host, from the distributor's download.
 
 | Root | Architecture | Kernel | For |
 |---|---|---|---|
@@ -131,6 +131,85 @@ ro/debian-arm64/                      empty directory: the NFS server mounts the
 ```
 
 Clients always mount `ro/<name>`. The NFS server mounts the target of `<name>@current` on `ro/<name>`, and mounts a new target on top when the link changes: new clients get the new version, mounted clients keep reading the old one without stale file handles (a symlink alone does not work: the NFSv3 mount protocol does not follow it). Per-machine copies and layered roots are made from a version directory, never from `ro/<name>`, and stay on it until they are moved to a newer one. Old versions are deleted by the NFS server's tool once nothing uses them, not by the stage image. See [nfs-build/README.md](../nfs-build/README.md).
+
+## Local build image
+
+Some distributions allow changes to their images for your own use but not passing changed images on. Roots of those are not published here. Instead, `ghcr.io/vholck/pxe-builds/roots-local` (tags: the commit SHA and `latest`; `linux/amd64` and `linux/arm64`) builds such a root **on your own host**, from the distributor's own download, into the NFS server's `ro/` directory, with the same layout as the stage image (version directory, marker, `<name>@current`; [lib.sh](lib.sh) is shared by both). Nothing it builds leaves your host, and this repository does not redistribute it.
+
+**This version builds no root yet**: the recipes will follow. What it already does is everything around them: the lock, CPU emulation, the limits and the records. `ROOTS_LOCAL` must be empty or name a recipe the image has; an unknown name fails.
+
+From [Dockerfile.local](Dockerfile.local) and [local-run.sh](local-run.sh): Debian 13 (trixie) with Debian's QEMU user emulation (`qemu-user`, only `aarch64` and `x86_64`) and jq. To build it yourself, from the top of the repository:
+
+```sh
+docker build --build-context build-info=build-info -f roots-build/Dockerfile.local -t local/roots-local roots-build
+```
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ROOTS_LOCAL` | empty | The roots to build, separated by spaces or commas, one after the other. Empty: nothing is built; the container writes its records and exits 0 |
+| `ROOTS_LOCAL_CPUS` | empty | CPU limit of the build, e.g. `2` or `1.5`. Empty: half of the CPUs the container may use |
+| `ROOTS_LOCAL_MEMORY` | empty | Memory limit of the build, in bytes or with `k`, `m`, `g` (1024-based), e.g. `3g`. Empty: half of the host's memory |
+| `PUID`, `PGID` | `500` | Owner of what it creates outside a root (`ro/`, links, markers, records) |
+
+| Mount | What |
+|---|---|
+| `/out` | The NFS server's data directory, the one that holds `ro/` (as for the stage image) |
+| `/dev` | The host's `/dev`: the builds use loop devices, whose partitions appear only after the container has started |
+
+It must run **privileged** (`--privileged`, Compose `privileged: true`): it registers CPU emulation with the host's kernel, moves itself into a cgroup of its own and limits it, and the builds use loop devices and chroots. Everything a recipe runs, including the package scripts of the distribution in the chroot, runs as root in that container, which is as much as root on the host: run only an image you trust, and only pinned versions.
+
+What it does at every start:
+
+1. Takes the lock `/out/.roots-local/lock`: a second copy (a run by hand while the service runs) waits until the first has finished.
+2. Removes a CPU emulation registration that a run killed before its end left behind (below).
+3. Limits itself (below).
+4. Writes its records.
+5. Builds each listed root. A root that fails does not stop the next one; the container then exits 1. Logs start with `[roots-local]`.
+
+### CPU emulation
+
+A root for another architecture than the host's (an arm64 root on an x86-64 host, or the other way round) runs its programs under QEMU user emulation, registered with the host kernel's `binfmt_misc`.
+
+- If the host already has a registration for that architecture (named `qemu-aarch64` or `qemu-x86_64`, or any other enabled one with the same ELF header pattern: from Docker Desktop, `tonistiigi/binfmt`, the host's own `qemu-user-binfmt` package or a test by hand), the image uses it and never changes or removes it. Without the `F` flag that registration's interpreter has to be inside the root; the log warns about it.
+- Otherwise it registers the QEMU of its own image (Debian's line from `qemu-user-binfmt`, flags `OPF`) under a name of its own, `roots-local-qemu-<machine>-<random>`, and removes it again when the run ends, also on `docker stop`. A registration of another run of this image (a second deployment on the same host with its own data directory) does not count as "already there": each run adds and removes its own, so neither pulls the other's away mid-build.
+- Before it registers, it writes the marker `/out/.roots-local/binfmt-added-<arch>` with that name. A run killed with no chance to clean up (`docker kill`, a host crash, a redeploy that recreates the container) leaves the marker and the registration; the next start removes the registration the marker names, then the marker. A marker that names anything but a `roots-local-qemu-*` entry is dropped without touching that entry.
+
+### Limits
+
+An emulated build can keep every CPU busy for many minutes, and the same host serves the machines that boot from it. So the build is held to a share of the host by default, which fits any host without a number chosen for one machine:
+
+| | Default | Override |
+|---|---|---|
+| CPU | half of the CPUs the container may use (`nproc`), e.g. 2 of 4 | `ROOTS_LOCAL_CPUS` |
+| Memory | half of the host's memory (`MemTotal`), e.g. 2 GiB of 4 GiB | `ROOTS_LOCAL_MEMORY` |
+| Swap | as much again as the memory limit, as with Docker's `--memory` | none |
+
+How: Compose's `cpus` and `mem_limit` take fixed numbers only and cannot say "half of this host", so the image works out the share when it starts. A container in its own cgroup namespace cannot change the limits of its own cgroup (the kernel's `nsdelegate` rule: those files belong to the parent), but it may make and limit cgroups below it. The image therefore moves all its processes into `<its cgroup>/roots-local`, enables the `cpu` and `memory` controllers for it and sets `cpu.max` and `memory.max` there; everything the build starts stays in it. A limit in the container's own options (`cpus`, `mem_limit`, `--cpus`, `--memory`) still applies above it, so the lower of the two wins, and the log says so. A build that exceeds the memory limit is stopped by the kernel inside that cgroup, and the root fails; the rest of the run goes on.
+
+The **CPU weight** (which of two busy containers gets the CPU) belongs to the container's cgroup for the same reason, so it is a container option: a low `cpu_shares` (Compose; `--cpu-shares` for `docker run`), e.g. `cpu_shares: 128` against the default 1024, lets every other service win whenever both want the CPU. Like the limits it is relative and fits any host. Disk I/O is not limited.
+
+Without cgroup v2, or not privileged, the image cannot make the cgroup: it then runs the build at a lower priority (`nice 10`) only and says so in the log and in its records; give the container limits of its own then.
+
+### Records
+
+`/out/build-info/roots-local/build.json` (written when the image is built: the QEMU package and its version) and `settings.json` (this run's settings; the `effect` of `ROOTS_LOCAL_CPUS` and `ROOTS_LOCAL_MEMORY` gives the limit that was set, or why none was), at every start, also when `ROOTS_LOCAL` is empty.
+
+Example service (Docker Compose):
+
+```yaml
+  roots-local:
+    image: ghcr.io/vholck/pxe-builds/roots-local:latest
+    restart: "no"
+    privileged: true
+    cpu_shares: 128
+    environment:
+      ROOTS_LOCAL: ""
+      PUID: "500"
+      PGID: "500"
+    volumes:
+      - ./nfs:/out
+      - /dev:/dev
+```
 
 ## Personal settings at boot
 

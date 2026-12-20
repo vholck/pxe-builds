@@ -1,0 +1,54 @@
+# Local build image: builds root file systems on the host where it runs,
+# from the distributor's own download, into an NFS server's ro/ directory
+# (local-run.sh, lib.sh, README.md "Local build image"). Built in CI by
+# .github/workflows/build-roots.yml for linux/amd64 and linux/arm64; by
+# hand, from the top of the repository:
+#   docker build --build-context build-info=build-info \
+#     -f roots-build/Dockerfile.local -t local/roots-local roots-build
+FROM debian:trixie-slim
+
+# QEMU user emulation (static binaries) for a root of another architecture
+# than the host's, and Debian's binfmt_misc lines for it
+# (/usr/lib/binfmt.d/qemu-<machine>.conf, flags OPF), which local-run.sh
+# registers under its own name. Of the 40 architectures qemu-user ships only
+# the two the roots are for are kept (dpkg path filters: about 30 MB instead
+# of 600 MB); each image has the other one's (an amd64 image has no
+# qemu-x86_64.conf). jq for the records.
+RUN printf '%s\n' \
+      'path-exclude=/usr/bin/qemu-*' \
+      'path-include=/usr/bin/qemu-aarch64' \
+      'path-include=/usr/bin/qemu-x86_64' \
+      'path-exclude=/usr/libexec/qemu-binfmt/*' \
+      'path-include=/usr/libexec/qemu-binfmt/aarch64-binfmt-P' \
+      'path-include=/usr/libexec/qemu-binfmt/x86_64-binfmt-P' \
+      'path-exclude=/usr/lib/binfmt.d/*' \
+      'path-include=/usr/lib/binfmt.d/qemu-aarch64.conf' \
+      'path-include=/usr/lib/binfmt.d/qemu-x86_64.conf' \
+      > /etc/dpkg/dpkg.cfg.d/roots-local-qemu \
+ && apt-get -q update \
+ && apt-get -q -y install --no-install-recommends jq qemu-user qemu-user-binfmt \
+ && rm -rf /var/lib/apt/lists/* \
+ && case "$(uname -m)" in x86_64) other=aarch64 ;; aarch64) other=x86_64 ;; *) echo "no build for $(uname -m)" >&2; exit 1 ;; esac \
+ && conf=/usr/lib/binfmt.d/qemu-$other.conf \
+ && case "$(cut -d: -f8 "$conf")" in *F*) ;; *) echo "$conf has no F flag" >&2; exit 1 ;; esac \
+ && "$(cut -d: -f7 "$conf")" --version | head -n 1
+
+# What the image was built from (/build-info/build.json; local-run.sh copies
+# it next to the NFS data). The three arguments come from the CI workflow.
+ARG BUILT_BY_REPOSITORY=unknown
+ARG BUILT_BY_COMMIT=unknown
+ARG BUILT_BY_RUN="by hand"
+COPY --from=build-info record.sh /record.sh
+RUN . /record.sh \
+ && record_begin roots-local \
+ && record_component "QEMU user emulation (Debian package qemu-user)" \
+      source=https://packages.debian.org/trixie/qemu-user \
+      version="$(dpkg-query -W -f '${Version}' qemu-user)" \
+ && record_write_build /build-info
+
+# local-run.sh sources lib.sh from its own directory and finds the recipes
+# in local/ beside it
+COPY lib.sh local-run.sh /roots-local/
+RUN mkdir /roots-local/local
+
+ENTRYPOINT ["/bin/sh", "/roots-local/local-run.sh"]

@@ -4,7 +4,8 @@ name: Build OS roots
 # runners, checks them, and publishes each as a prerelease
 # root-<name>-<tag> with the archive, its checksum, the package list and a
 # build summary as assets. Also builds the roots-stage image that unpacks a
-# pinned root on the NFS server. A root is not pinned here: pins follow a
+# pinned root on the NFS server, and the roots-local image that builds roots
+# from a distributor's download on the NFS server's own host. A root is not pinned here: pins follow a
 # hardware test (by hand for now). A release that passed that test is marked
 # as a full release (no longer a prerelease) and is kept by the retention
 # below (roots-build/README.md, "Tested releases").
@@ -32,6 +33,7 @@ on:
 env:
   REGISTRY: ghcr.io
   STAGE_IMAGE: ghcr.io/vholck/pxe-builds/roots-stage
+  LOCAL_IMAGE: ghcr.io/vholck/pxe-builds/roots-local
   # prereleases (untested builds) kept per root, newest first; older ones are
   # deleted
   KEEP_RELEASES: 4
@@ -66,6 +68,7 @@ jobs:
     outputs:
       roots: ${{ steps.what.outputs.roots }}
       stage: ${{ steps.what.outputs.stage }}
+      local: ${{ steps.what.outputs.local }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -79,23 +82,23 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: |
           set -eu
-          roots=false; stage=false
+          roots=false; stage=false; local=false
           case "$EVENT" in
             schedule) roots=true ;;
-            workflow_dispatch) roots=true; stage=true ;;
+            workflow_dispatch) roots=true; stage=true; local=true ;;
             push)
               if [ -z "$BEFORE" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-                roots=true; stage=true
+                roots=true; stage=true; local=true
               else
                 changed=$(git diff --name-only "$BEFORE" HEAD)
                 echo "$changed"
                 if echo "$changed" | grep -qE '^(roots-build/(get-debian-root|check-root)\.sh|\.github/workflows/build-roots\.yml)$'; then roots=true; fi
                 if echo "$changed" | grep -qE '^(roots-build/(stage\.sh|lib\.sh|Dockerfile\.stage)|build-info/record\.sh|\.github/workflows/build-roots\.yml)$'; then stage=true; fi
+                if echo "$changed" | grep -qE '^(roots-build/(local-run\.sh|lib\.sh|Dockerfile\.local|local/.*)|build-info/record\.sh|\.github/workflows/build-roots\.yml)$'; then local=true; fi
               fi ;;
           esac
-          echo "roots=$roots stage=$stage"
-          echo "roots=$roots" >> "$GITHUB_OUTPUT"
-          echo "stage=$stage" >> "$GITHUB_OUTPUT"
+          echo "roots=$roots stage=$stage local=$local"
+          { echo "roots=$roots"; echo "stage=$stage"; echo "local=$local"; } >> "$GITHUB_OUTPUT"
 
   build-root:
     needs: changes
@@ -302,3 +305,105 @@ jobs:
 
       # Pin of the stage image (key ROOTS_STAGE_IMAGE_TAG) goes here together
       # with the root pins above, when those are automated.
+
+  # The local build image, for linux/amd64 and linux/arm64: each built on a
+  # native runner (its RUN steps need no emulation), checked, and pushed
+  # under <sha>-<arch>; local-image-manifest joins the two under <sha> (and
+  # latest).
+  local-image:
+    needs: changes
+    if: needs.changes.outputs.local == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - name: Resolve SHA
+        id: sha
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build, check and push the local build image (${{ matrix.arch }})
+        env:
+          SHA: ${{ steps.sha.outputs.sha }}
+          ARCH: ${{ matrix.arch }}
+          BUILT_BY_REPOSITORY: ${{ github.server_url }}/${{ github.repository }}
+          BUILT_BY_RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -eu
+          img="${LOCAL_IMAGE}:${SHA}-${ARCH}"
+          docker build --build-context build-info=build-info \
+            --build-arg BUILT_BY_REPOSITORY="$BUILT_BY_REPOSITORY" \
+            --build-arg BUILT_BY_COMMIT="$SHA" \
+            --build-arg BUILT_BY_RUN="$BUILT_BY_RUN" \
+            -f roots-build/Dockerfile.local -t "$img" roots-build
+          # a start with an empty list: exit 0, records that fit the format;
+          # a root the image does not know: exit 1
+          out="$RUNNER_TEMP/out"
+          mkdir -p "$out"
+          docker run --rm --privileged -v "$out:/out" -e ROOTS_LOCAL= "$img" | tee -a "$GITHUB_STEP_SUMMARY"
+          sudo sh build-info/check.sh "$out/build-info/roots-local/build.json" "$out/build-info/roots-local/settings.json"
+          if docker run --rm --privileged -v "$out:/out" -e ROOTS_LOCAL=no-such-root "$img"; then
+            echo "an unknown root did not fail" >&2; exit 1
+          fi
+          sudo rm -rf "$out"
+          docker push "$img"
+
+  local-image-manifest:
+    needs: local-image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - name: Resolve SHA
+        id: sha
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: One tag for both architectures
+        env:
+          SHA: ${{ steps.sha.outputs.sha }}
+          TAG_LATEST: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.ref == '') }}
+        run: |
+          set -eu
+          tags="-t ${LOCAL_IMAGE}:${SHA}"
+          if [ "${TAG_LATEST}" = "true" ]; then
+            tags="$tags -t ${LOCAL_IMAGE}:latest"
+          fi
+          # shellcheck disable=SC2086  # $tags holds several arguments
+          docker buildx imagetools create $tags "${LOCAL_IMAGE}:${SHA}-amd64" "${LOCAL_IMAGE}:${SHA}-arm64"
+          docker buildx imagetools inspect "${LOCAL_IMAGE}:${SHA}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # No pin here yet: the image is pinned (key ROOTS_LOCAL_IMAGE_TAG) once
+      # it builds a root, from main only.
