@@ -227,6 +227,10 @@ ADDED=
 emulation() {
   _m=$(machine_of "$1") || { err "architecture '$1': amd64 or arm64"; return 1; }
   [ "$_m" != "$(uname -m)" ] || return 0
+  # registered for an earlier root of this run: one registration, and one
+  # marker that names it, for the whole run. (A second one would take over
+  # the marker, and a killed run would then leave the first on the host.)
+  case " $ADDED " in *" $1:"*) return 0 ;; esac
   binfmt_ready || { err "binfmt_misc is not available (kernel without it, or the container is not privileged): $1 programs cannot run on this $(uname -m) host"; return 1; }
   [ "$(cat "$BINFMT/status")" = enabled ] || { err "binfmt_misc is disabled on this host ($BINFMT/status): $1 programs cannot run"; return 1; }
   # This image itself may run under emulation (its other variant pulled by
