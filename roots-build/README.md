@@ -63,7 +63,7 @@ To hear about new builds, watch this repository's releases (GitHub: Watch → Cu
 
 ## Stage image
 
-`ghcr.io/vholck/pxe-builds/roots-stage` (tags: the commit SHA and `latest`), from [Dockerfile.stage](Dockerfile.stage) and [stage.sh](stage.sh): Alpine with curl, zstd, GNU tar and jq. One image for every root; run it once per root as a one-shot service. To build it yourself, from the top of the repository:
+`ghcr.io/vholck/pxe-builds/roots-stage` (tags: the commit SHA and `latest`), from [Dockerfile.stage](Dockerfile.stage) and [stage.sh](stage.sh) (version directories, markers and `@current` in [lib.sh](lib.sh)): Alpine with curl, zstd, GNU tar and jq. One image for every root; run it once per root as a one-shot service. To build it yourself, from the top of the repository:
 
 ```sh
 docker build --build-context build-info=build-info -f roots-build/Dockerfile.stage -t local/roots-stage roots-build

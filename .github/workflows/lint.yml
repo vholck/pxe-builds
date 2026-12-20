@@ -84,6 +84,10 @@ jobs:
         run: |
           sh .github/scripts/test-stage-cleanup.sh
 
+      - name: Root stage script (version directory, marker, @current, leftovers)
+        run: |
+          sh .github/scripts/test-roots-stage.sh
+
       - name: Workflows (actionlint)
         run: |
           # pinned release: the download script and the binary of the same tag

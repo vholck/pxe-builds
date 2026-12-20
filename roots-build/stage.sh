@@ -35,8 +35,13 @@ set -eu
 # shellcheck disable=SC3040
 set -o pipefail
 
-log() { echo "[roots-stage] $*"; }
-die() { echo "[roots-stage] ERROR: $*" >&2; exit 1; }
+# log, die and the version, marker and @current handling: lib.sh, beside this
+# script (the image has both in /)
+ROOTS_LOG=roots-stage
+ROOTS_MAKER="this stage image"
+ROOTS_ACTION=stage
+# shellcheck source=roots-build/lib.sh
+. "$(dirname "$0")/lib.sh"
 
 NAME=${ROOT_NAME:-}
 TAG=${ROOT_TAG:-}
@@ -45,10 +50,9 @@ BASE=${BASE%/}
 ACTIVATE=${ROOT_ACTIVATE:-1}
 OUT=/out
 RO=$OUT/ro
-own() { chown -h "${PUID:-500}:${PGID:-500}" "$@"; }
 
 [ -n "$NAME" ] || die "ROOT_NAME is not set"
-case "$NAME" in *[!A-Za-z0-9._-]*|.*) die "ROOT_NAME '$NAME': only letters, digits, '.', '_' and '-'" ;; esac
+roots_check_word ROOT_NAME "$NAME"
 
 # The records (README.md of the repository, "Build and settings records") in
 # /out/build-info/roots-stage-<name>/: one container runs per root against
@@ -57,16 +61,7 @@ case "$NAME" in *[!A-Za-z0-9._-]*|.*) die "ROOT_NAME '$NAME': only letters, digi
 # not apply in a function called with ||, hence the explicit exits).
 REC=$OUT/build-info/roots-stage-$NAME
 write_records() (
-  # shellcheck source=build-info/record.sh
-  . /record.sh || exit 1
-  RECORD_OWNER="${PUID:-500}:${PGID:-500}"
-  tmp=$(mktemp) || exit 1
-  jq --arg image "roots-stage-$NAME" '.image = $image' /build-info/build.json > "$tmp" \
-    && record_install_build "$tmp" "$REC"
-  ok=$?
-  rm -f "$tmp"
-  [ "$ok" = 0 ] || exit 1
-  record_begin "roots-stage-$NAME" || exit 1
+  roots_records_begin "roots-stage-$NAME" "$REC" || exit 1
   record_setting ROOT_NAME "$NAME" ""
   if [ -z "$TAG" ]; then
     record_setting ROOT_TAG "" "" "not pinned: nothing is staged"
@@ -92,34 +87,20 @@ if [ -z "$TAG" ]; then
   log "$NAME: not pinned (ROOT_TAG empty), nothing to do"
   exit 0
 fi
-case "$TAG" in *[!A-Za-z0-9._-]*|.*) die "ROOT_TAG '$TAG': only letters, digits, '.', '_' and '-'" ;; esac
+roots_check_word ROOT_TAG "$TAG"
 [ -d "$OUT" ] || die "$OUT is not mounted"
 case "$ACTIVATE" in 0|1) ;; *) die "ROOT_ACTIVATE '$ACTIVATE': 0 or 1" ;; esac
 write_records || echo "[roots-stage] could not write the records in $REC" >&2
 
 VER=$NAME@$TAG
 DIR=$RO/$VER
-MARK=$RO/.$VER.complete
 CUR=$RO/$NAME@current
 FILE=$NAME-$TAG.tar.zst
 URL=$BASE/root-$NAME-$TAG/$FILE
 
-if [ ! -d "$RO" ]; then
-  mkdir -p "$RO"; own "$RO"
-fi
+roots_prepare "$RO" "$NAME"
 
-# Leftovers of an interrupted run for this root only (any version)
-for p in "$RO/$NAME@"*.partial "$RO/.$NAME@current."*; do
-  [ -e "$p" ] || [ -L "$p" ] || continue
-  log "removing leftover $(basename "$p")"
-  rm -rf "$p"
-done
-
-if [ -d "$DIR" ] && [ -f "$MARK" ]; then
-  log "$VER is in place"
-elif [ -e "$DIR" ]; then
-  die "$DIR exists but was not completed by this stage image (no $(basename "$MARK")); it is left alone. Remove or rename it to stage $VER"
-else
+if ! roots_in_place "$RO" "$VER"; then
   log "$VER: fetching $URL"
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
@@ -144,8 +125,7 @@ else
     u=$((unpacked + unpacked / 10))
     [ "$u" -le "$need" ] || need=$u
   fi
-  free=$(( $(df -Pk "$RO" | awk 'NR==2 {print $4}') * 1024 ))
-  [ "$free" -ge "$need" ] || die "not enough space in $RO: $((free / 1048576)) MiB free, $((need / 1048576)) MiB needed (archive $((size / 1048576)) MiB). Free space (old versions: the NFS server's tool) and restart"
+  roots_check_space "$RO" "$need" " (archive $((size / 1048576)) MiB)"
 
   # Stream: one copy goes to sha256sum, the other is unpacked. Owners as
   # numbers, modes, special files and extended attributes (file
@@ -167,33 +147,9 @@ else
     die "sha256 mismatch for $FILE (got $got, want $want); $(basename "$CUR") unchanged"
   fi
   [ -f "$DIR.partial/boot/netboot/vmlinuz" ] || { rm -rf "$DIR.partial"; die "$FILE has no boot/netboot/vmlinuz"; }
-  mv "$DIR.partial" "$DIR"
-  echo "$want  $FILE" > "$MARK.tmp"; own "$MARK.tmp"; mv -f "$MARK.tmp" "$MARK"
+  roots_complete "$RO" "$VER" "$want  $FILE"
   log "$VER unpacked ($(du -sh "$DIR" | cut -f1)), sha256 $want"
 fi
 
-if [ "$ACTIVATE" = 0 ]; then
-  log "ROOT_ACTIVATE=0: $VER staged, $(basename "$CUR") left at $(readlink "$CUR" 2>/dev/null || echo nothing)"
-  log "done"
-  exit 0
-fi
-
-# Point <name>@current at this version: a new link under a temporary name,
-# renamed over the old one (rename(2) replaces the link itself, never what it
-# points to). "mv -T": without it mv would move the new link into the
-# directory the old link points to. Busybox's mv renames with -T when the
-# source resolves to a directory, which it does here; Dockerfile.stage checks
-# this when the image is built.
-if [ "$(readlink "$CUR" 2>/dev/null || true)" = "$VER" ]; then
-  log "$(basename "$CUR") already points to $VER"
-else
-  if [ -e "$CUR" ] && [ ! -L "$CUR" ]; then
-    die "$CUR exists and is not a symlink; left alone"
-  fi
-  t=$RO/.$NAME@current.$$
-  ln -s "$VER" "$t"
-  own "$t"
-  mv -T -f "$t" "$CUR" || { rm -f "$t"; die "cannot replace $CUR"; }
-  log "$(basename "$CUR") -> $VER"
-fi
+roots_activate "$RO" "$NAME" "$VER" "$ACTIVATE"
 log "done"

@@ -90,7 +90,7 @@ jobs:
                 changed=$(git diff --name-only "$BEFORE" HEAD)
                 echo "$changed"
                 if echo "$changed" | grep -qE '^(roots-build/(get-debian-root|check-root)\.sh|\.github/workflows/build-roots\.yml)$'; then roots=true; fi
-                if echo "$changed" | grep -qE '^(roots-build/(stage\.sh|Dockerfile\.stage)|build-info/record\.sh|\.github/workflows/build-roots\.yml)$'; then stage=true; fi
+                if echo "$changed" | grep -qE '^(roots-build/(stage\.sh|lib\.sh|Dockerfile\.stage)|build-info/record\.sh|\.github/workflows/build-roots\.yml)$'; then stage=true; fi
               fi ;;
           esac
           echo "roots=$roots stage=$stage"
