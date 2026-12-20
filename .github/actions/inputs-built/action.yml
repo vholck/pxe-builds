@@ -10,6 +10,14 @@ description: >
   inputs-<fingerprint> with the image it pins (only then: after a test build
   of another ref, a push of the same inputs to main must still build and
   pin).
+  A skipped build still pins: the output image-commit names the image these
+  inputs were built into, and the workflow pins that one. Usually it is the
+  pinned image already and nothing changes; after inputs went back to an
+  earlier state (a revert) it is not, and without the pin the deployment
+  would keep the image built from the state that was reverted. The existing
+  image says which commit it was built from in its label
+  org.opencontainers.image.revision; one that cannot say it (no label, or
+  its commit tag is gone or another image) is built again.
 
 inputs:
   image:
@@ -31,8 +39,14 @@ outputs:
     description: inputs-<fingerprint>, the tag that marks these inputs as built
     value: ${{ steps.fingerprint.outputs.tag }}
   skip:
-    description: true when an image for these inputs exists (push events only)
+    description: true when an image for these inputs exists and names its commit (push events only)
     value: ${{ steps.fingerprint.outputs.skip }}
+  image-commit:
+    description: >
+      Commit tag of the image that holds these inputs, the one to pin: on a
+      skip the commit the existing image was built from, otherwise the commit
+      checked out, which the workflow builds
+    value: ${{ steps.fingerprint.outputs.image-commit }}
 
 runs:
   using: composite
@@ -65,9 +79,16 @@ runs:
           done
         } | sha256sum | cut -c1-20 )
         echo "tag=inputs-${hash}" >> "$GITHUB_OUTPUT"
+        skip=false
+        commit=$(git rev-parse HEAD)
         if [ "$EVENT" = "push" ] && docker manifest inspect "${IMAGE}:inputs-${hash}" >/dev/null 2>&1; then
-          echo "skip=true" >> "$GITHUB_OUTPUT"
-          echo "An image for these build inputs already exists (${IMAGE}:inputs-${hash}); nothing to build or pin." >> "$GITHUB_STEP_SUMMARY"
-        else
-          echo "skip=false" >> "$GITHUB_OUTPUT"
+          if built=$(bash .github/scripts/image-commit.sh "$IMAGE" "inputs-${hash}"); then
+            skip=true
+            commit=$built
+            echo "An image for these build inputs already exists (${IMAGE}:inputs-${hash}, built from ${built}); nothing to build. The pin step makes sure it is the pinned image." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "An image for these build inputs exists (${IMAGE}:inputs-${hash}) but does not name the commit it was built from, so it cannot be pinned: building again." >> "$GITHUB_STEP_SUMMARY"
+          fi
         fi
+        echo "skip=${skip}" >> "$GITHUB_OUTPUT"
+        echo "image-commit=${commit}" >> "$GITHUB_OUTPUT"

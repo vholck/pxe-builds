@@ -165,7 +165,9 @@ jobs:
           . build-info/settings.sh
           stage_args=()
           for name in $(settings_args rpi-uboot-build/Dockerfile.stage); do stage_args+=(--build-arg "$name"); done
-          docker build "${stage_args[@]}" -f rpi-uboot-build/Dockerfile.stage -t "${IMAGE_NAME}:${SHA}" stage-context
+          docker build "${stage_args[@]}" -f rpi-uboot-build/Dockerfile.stage \
+            --label "org.opencontainers.image.revision=${SHA}" \
+            -t "${IMAGE_NAME}:${SHA}" stage-context
           docker push "${IMAGE_NAME}:${SHA}"
           if [ "${TAG_LATEST}" = "true" ]; then
             # marks these build inputs as built (see the check step)
@@ -182,11 +184,15 @@ jobs:
           path: output/tftp/
           retention-days: 30
 
+      # Also when the build was skipped: the image these inputs were built
+      # into is then pinned, which changes nothing unless another image is
+      # pinned (the inputs went back to an earlier state)
       - name: Pin the image in the stacks repository
-        if: steps.inputs.outputs.skip != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.ref == '')
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.ref == '')
         uses: ./.github/actions/pin-in-stacks
         with:
           key: RPI_UBOOT_IMAGE_TAG
-          value: "${{ steps.sha.outputs.sha }}"
-          message: "chore(pxe): pin rpi-uboot image to ${{ steps.sha.outputs.sha }}"
+          value: "${{ steps.inputs.outputs.image-commit }}"
+          message: "chore(pxe): pin rpi-uboot image to ${{ steps.inputs.outputs.image-commit }}"
+          commit: "${{ steps.inputs.outputs.image-commit }}"
           ssh-key: ${{ secrets.STACKS_DEPLOY_KEY }}

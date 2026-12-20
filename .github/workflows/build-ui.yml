@@ -125,14 +125,19 @@ jobs:
             --build-arg "BUILT_BY_REPOSITORY=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
             --build-arg "BUILT_BY_COMMIT=${SHA}" \
             --build-arg "BUILT_BY_RUN=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            --label "org.opencontainers.image.revision=${SHA}" \
             $tags --push ui-build
           docker buildx imagetools inspect "${IMAGE_NAME}:${SHA}" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # Also when the build was skipped: the image these inputs were built
+      # into is then pinned, which changes nothing unless another image is
+      # pinned (the inputs went back to an earlier state)
       - name: Pin the image in the stacks repository
-        if: steps.inputs.outputs.skip != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.ref == '')
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.ref == '')
         uses: ./.github/actions/pin-in-stacks
         with:
           key: UI_IMAGE_TAG
-          value: "${{ steps.sha.outputs.sha }}"
-          message: "chore(pxe): pin ui image to ${{ steps.sha.outputs.sha }}"
+          value: "${{ steps.inputs.outputs.image-commit }}"
+          message: "chore(pxe): pin ui image to ${{ steps.inputs.outputs.image-commit }}"
+          commit: "${{ steps.inputs.outputs.image-commit }}"
           ssh-key: ${{ secrets.STACKS_DEPLOY_KEY }}

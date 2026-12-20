@@ -15,6 +15,13 @@ inputs:
   message:
     description: Commit message
     required: true
+  commit:
+    description: >
+      Commit of this repository the image was built from, for the "Built by"
+      line of the commit message. Defaults to the commit of the run; differs
+      from it when the run pins an existing image instead of building one.
+    required: false
+    default: ''
   ssh-key:
     description: Private key of a deploy key with write access to the stacks repository (secret STACKS_DEPLOY_KEY)
     required: true
@@ -34,7 +41,8 @@ runs:
         COMMIT_MSG: ${{ inputs.message }}
         SSH_KEY: ${{ inputs.ssh-key }}
         TARGET_REPO: ${{ inputs.repository }}
-        SOURCE: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
+        SOURCE: ${{ github.server_url }}/${{ github.repository }}/commit/${{ inputs.commit || github.sha }}
+        RUN_COMMIT: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
         RUN_REF: ${{ github.ref }}
       run: |
         set -eu
@@ -72,7 +80,13 @@ runs:
           # No [skip ci]: the pin is the commit that deploys, so the target
           # repository's lint must run on it. The generated .env is part of
           # this commit, so its merge workflow finds nothing to add.
-          git commit --quiet -m "$COMMIT_MSG" -m "Built by $SOURCE"
+          if [ "$SOURCE" = "$RUN_COMMIT" ]; then
+            git commit --quiet -m "$COMMIT_MSG" -m "Built by $SOURCE"
+          else
+            # an existing image, pinned again: say which commit asked for it
+            git commit --quiet -m "$COMMIT_MSG" -m "Built by $SOURCE" \
+              -m "Not built again: $RUN_COMMIT has the build inputs that image was built from."
+          fi
           git push --quiet origin HEAD:main && break
           # Other pins push to the same branch: start again from its new tip
           [ "$attempt" -ge 4 ] && { echo "::error::push to $TARGET_REPO still rejected after $attempt attempts"; exit 1; }

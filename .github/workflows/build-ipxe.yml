@@ -99,6 +99,7 @@ jobs:
           docker build "${settings[@]}" \
             --build-arg "BUILT_BY_REPOSITORY=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
             --build-arg "BUILT_BY_COMMIT=${SHA}" \
+            --label "org.opencontainers.image.revision=${SHA}" \
             --build-arg "BUILT_BY_RUN=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
             --build-context build-info=build-info \
             -t "${IMAGE_NAME}:${SHA}" \
@@ -138,11 +139,15 @@ jobs:
           path: assets/
           retention-days: 30
 
+      # Also when the build was skipped: the image these inputs were built
+      # into is then pinned, which changes nothing unless another image is
+      # pinned (the inputs went back to an earlier state)
       - name: Pin the image in the stacks repository
-        if: steps.inputs.outputs.skip != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.ref == '')
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.ref == '')
         uses: ./.github/actions/pin-in-stacks
         with:
           key: IPXE_BUILD_IMAGE_TAG
-          value: "${{ steps.sha.outputs.sha }}"
-          message: "chore(pxe): pin ipxe-build image to ${{ steps.sha.outputs.sha }}"
+          value: "${{ steps.inputs.outputs.image-commit }}"
+          message: "chore(pxe): pin ipxe-build image to ${{ steps.inputs.outputs.image-commit }}"
+          commit: "${{ steps.inputs.outputs.image-commit }}"
           ssh-key: ${{ secrets.STACKS_DEPLOY_KEY }}
