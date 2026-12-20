@@ -29,6 +29,9 @@
 #     an NFS root), and scripts/nfs-top/bootif-final-name, which waits for
 #     the boot interface's final name before it is looked up by BOOTIF=
 #     (initramfs-tools 0.148.4+rpt: the same code and the same race as Debian)
+#   - one kernel of each flavour (apt-get autoremove takes the older ones
+#     an upgrade leaves, and other packages nothing needs any more), no apt
+#     package lists (run apt-get update before the first install)
 #   - the packages libnss-myhostname (the machine's own name resolves),
 #     overlayroot (overlayroot=tmpfs: a RAM layer over the shared read-only
 #     root) and systemd-resolved (name servers from DHCP)
@@ -174,6 +177,7 @@ NET
   apt_install "$r" overlayroot libnss-myhostname systemd-resolved
   in_root "$r" systemctl enable systemd-networkd.service systemd-resolved.service > /dev/null 2>&1
   quiet in_root "$r" ssh-keygen -q -A
+  apt_autoremove "$r"
   quiet in_root "$r" apt-get -q clean
   # The kernels iPXE loads are the newest ones of the root
   kernels=
@@ -187,6 +191,7 @@ NET
     kernels="$kernels${kernels:+ }$k"
   done
   chroot_down "$r"
+  one_kernel "$r" -rpi-v8 -rpi-2712
   boot_files_readable "$r" boot/firmware/kernel8.img boot/firmware/initramfs8 \
     boot/firmware/kernel_2712.img boot/firmware/initramfs_2712
   [ -L "$r/etc/systemd/system/multi-user.target.wants/systemd-networkd.service" ] \

@@ -6,16 +6,24 @@
 # build image".
 #
 # Version: ROOT_UBUNTU_AMD64_VERSION, <release>-<YYYYMMDD>, e.g.
-# 26.04-20261220. The release chooses the suite; the date names the build:
-# the archive is taken as it is on the day the root is built (packages
-# checked against Ubuntu's archive key from Debian's ubuntu-keyring), so a
-# new date is how a rebuild with the newest updates is asked for.
+# 26.04-20261220. The release chooses the suite; the date pins the archive:
+# every package comes from Ubuntu's snapshot service, which serves the
+# archive as it was at a given time (<ROOTS_LOCAL_UBUNTU_SNAPSHOT>/
+# <YYYYMMDD>T000000Z: the start of that day, UTC), checked against Ubuntu's
+# archive key from Debian's ubuntu-keyring. The same version built on another
+# day or another host gets the same packages; a new date is how a rebuild
+# with newer updates is asked for. A date after today is refused: the service
+# answers it with the archive of now, which the next build would not get.
 #
 # In the root:
 #   - Ubuntu's generic kernel and an initrd (dracut, with dracut-network)
 #     that mounts an NFS root on any machine
-#   - every package at the newest version in <suite>, <suite>-updates and
-#     <suite>-security (apt-get full-upgrade, phased updates included)
+#   - every package at the newest version <suite>, <suite>-updates and
+#     <suite>-security had at that time (apt-get full-upgrade, phased updates
+#     included); one kernel
+#   - sources.list names the live archive (ROOTS_LOCAL_UBUNTU_MIRROR), not
+#     the snapshot: a machine with a root of its own gets updates with
+#     apt-get update and upgrade
 #   - boot/netboot/vmlinuz and boot/netboot/initrd.img: the newest kernel and
 #     initrd under fixed names, kept current by a hook at every kernel or
 #     initrd update; the boot script loads them from there over NFS
@@ -38,8 +46,12 @@ ROOT_VERSION_SETTING=ROOT_UBUNTU_AMD64_VERSION
 # shellcheck source=roots-build/local/common
 . "$RECIPES/common"
 
+# the archive the built root's sources.list names
 UBUNTU_MIRROR=${ROOTS_LOCAL_UBUNTU_MIRROR:-http://archive.ubuntu.com/ubuntu}
 UBUNTU_MIRROR=${UBUNTU_MIRROR%/}
+# the archive the build installs from: <this>/<YYYYMMDD>T000000Z
+UBUNTU_SNAPSHOT=${ROOTS_LOCAL_UBUNTU_SNAPSHOT:-https://snapshot.ubuntu.com/ubuntu}
+UBUNTU_SNAPSHOT=${UBUNTU_SNAPSHOT%/}
 
 # suite_of RELEASE: the archive's name for a release this recipe was made for
 suite_of() {
@@ -55,6 +67,9 @@ recipe_check() {
     *) die "ROOT_UBUNTU_AMD64_VERSION '$1': <release>-<YYYYMMDD>, e.g. 26.04-$(date -u +%Y%m%d)" ;;
   esac
   suite_of "${1%-*}" > /dev/null || die "ROOT_UBUNTU_AMD64_VERSION '$1': this recipe builds Ubuntu 26.04 (another release needs its own check of the recipe)"
+  _d=${1#*-}
+  date -u -d "$_d" +%s > /dev/null 2>&1 || die "ROOT_UBUNTU_AMD64_VERSION '$1': $_d is not a date"
+  [ "$_d" -le "$(date -u +%Y%m%d)" ] || die "ROOT_UBUNTU_AMD64_VERSION '$1': $_d is after today ($(date -u +%Y%m%d), UTC). The snapshot service answers a date to come with the archive of now, so the version would not name a fixed set of packages"
 }
 
 # Bytes of work files and of the root, for the free-space check, from 26.04
@@ -66,7 +81,8 @@ recipe_space() {
 
 recipe_settings() {
   record_setting ROOT_UBUNTU_AMD64_VERSION "${ROOT_UBUNTU_AMD64_VERSION:-}" "" "$1"
-  record_setting ROOTS_LOCAL_UBUNTU_MIRROR "${ROOTS_LOCAL_UBUNTU_MIRROR:-}" "" "archive $UBUNTU_MIRROR"
+  record_setting ROOTS_LOCAL_UBUNTU_SNAPSHOT "${ROOTS_LOCAL_UBUNTU_SNAPSHOT:-}" "" "the build installs from $UBUNTU_SNAPSHOT/<date>T000000Z"
+  record_setting ROOTS_LOCAL_UBUNTU_MIRROR "${ROOTS_LOCAL_UBUNTU_MIRROR:-}" "" "the built root's sources.list names $UBUNTU_MIRROR"
 }
 
 recipe_build() {
@@ -75,26 +91,26 @@ recipe_build() {
 
   rel=${ver%-*}
   suite=$(suite_of "$rel")
-  if [ "${ver#*-}" != "$(date -u +%Y%m%d)" ]; then
-    log "the archive is taken as it is today ($(date -u +%Y-%m-%d)); the date ${ver#*-} in ROOT_UBUNTU_AMD64_VERSION only names this build"
-  fi
+  stamp=${ver#*-}T000000Z
+  snap=$UBUNTU_SNAPSHOT/$stamp
 
-  log "installing Ubuntu $rel ($suite, amd64) with debootstrap from $UBUNTU_MIRROR"
+  log "installing Ubuntu $rel ($suite, amd64) with debootstrap from $snap"
   # Debian's debootstrap may not know the newest Ubuntu suites by name; all
   # Ubuntu suites use its script "gutsy". The archive's Release file is
   # checked against Ubuntu's archive keys (Debian's ubuntu-keyring).
   quiet debootstrap --arch=amd64 --components=main,universe \
     --keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg \
     --include=systemd-sysv,dbus,openssh-server,netplan.io,systemd-resolved,libnss-myhostname,ca-certificates,zstd,less,nano \
-    "$suite" "$r" "$UBUNTU_MIRROR" /usr/share/debootstrap/scripts/gutsy
+    "$suite" "$r" "$snap" /usr/share/debootstrap/scripts/gutsy
   # shellcheck disable=SC1091 # the root's own file
   got=$(. "$r/etc/os-release" && echo "$VERSION_ID")
   [ "$got" = "$rel" ] || die "the suite $suite installed Ubuntu $got, not $rel"
 
+  # For the build: the snapshot. Replaced by the live archive at the end.
   cat > "$r/etc/apt/sources.list" <<SOURCES
-deb $UBUNTU_MIRROR $suite main universe
-deb $UBUNTU_MIRROR $suite-updates main universe
-deb $UBUNTU_MIRROR $suite-security main universe
+deb $snap $suite main universe
+deb $snap $suite-updates main universe
+deb $snap $suite-security main universe
 SOURCES
 
   # dracut: every initrd it builds can mount an NFS root on any machine
@@ -130,12 +146,27 @@ HOOK
 
   chroot_up "$r"
   apt_upgrade "$r"
+  # The pin is real only when the service served the archive of that time:
+  # no Release file may be newer than the snapshot (a service that does not
+  # know the date would hand out today's)
+  limit=$(date -u -d "${ver#*-}" +%s)
+  newest=0
+  for rel_file in "$r"/var/lib/apt/lists/*_dists_"$suite"*_InRelease; do
+    [ -f "$rel_file" ] || die "no Release file of $suite in the root's package lists"
+    d=$(sed -n 's/^Date: *//p' "$rel_file" | head -n 1)
+    t=$(date -u -d "$d" +%s 2>/dev/null) || die "${rel_file##*/}: cannot read its date '$d'"
+    [ "$t" -le "$limit" ] || die "${rel_file##*/} is of $d, after the snapshot time $stamp: $UBUNTU_SNAPSHOT did not serve the archive of that time"
+    [ "$t" -le "$newest" ] || newest=$t
+  done
+  archive_date=$(date -u -d "@$newest" +%Y-%m-%dT%H:%M:%SZ)
+  log "archive as of $stamp; its newest Release file is of $archive_date"
   # dracut-network holds dracut's nfs and network modules (only suggested by
   # dracut, so not installed without it); without it dracut stops with
   # "Module 'nfs' cannot be found" and the kernel package fails to install.
   log "installing dracut, nfs-common, overlayroot and the generic kernel inside the root"
   apt_install "$r" dracut dracut-network nfs-common overlayroot
   apt_install "$r" linux-image-generic
+  apt_autoremove "$r"
   for m in "$r"/lib/modules/*; do
     k=${m##*/}
     [ -f "$r/boot/vmlinuz-$k" ] || continue
@@ -151,6 +182,7 @@ HOOK
   chroot_down "$r"
   [ -f "$r/boot/netboot/vmlinuz" ] && [ -f "$r/boot/netboot/initrd.img" ] || die "no kernel or initrd in boot/netboot"
   k=$(cat "$r/boot/netboot/version")
+  one_kernel "$r"
   cmp -s "$r/boot/vmlinuz-$k" "$r/boot/netboot/vmlinuz" || die "boot/netboot/vmlinuz is not the newest kernel ($k)"
   cmp -s "$r/boot/initrd.img-$k" "$r/boot/netboot/initrd.img" || die "boot/netboot/initrd.img is not the initrd of the newest kernel ($k)"
   boot_files_readable "$r" boot/netboot/vmlinuz boot/netboot/initrd.img
@@ -176,10 +208,16 @@ network:
       critical: true
 NETPLAN
   chmod 600 "$r/etc/netplan/50-nfs-root.yaml"
-  rm -rf "$r/var/lib/apt/lists"/* "$r/var/cache/apt"/*.bin
+  # The running system's updates come from the live archive: the snapshot
+  # never changes, so a machine with a root of its own would get none
+  cat > "$r/etc/apt/sources.list" <<SOURCES
+deb $UBUNTU_MIRROR $suite main universe
+deb $UBUNTU_MIRROR $suite-updates main universe
+deb $UBUNTU_MIRROR $suite-security main universe
+SOURCES
 
   finish_root "$r"
   write_record "$r" "NAME=ubuntu" "DISTRIBUTION=Ubuntu Server" "UPSTREAM_VERSION=$ver" "SUITE=$suite" \
-    "ARCH=amd64" "SOURCE=$UBUNTU_MIRROR" "KERNEL_VERSION=$k"
+    "ARCH=amd64" "SOURCE=$snap" "ARCHIVE_DATE=$archive_date" "KERNEL_VERSION=$k"
   log "kernel: $k"
 }

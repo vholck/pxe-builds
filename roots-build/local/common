@@ -31,13 +31,20 @@
 #                           does nothing in a container or chroot)
 #   apt_upgrade ROOT        apt-get update and full-upgrade in ROOT, then
 #                           checks that nothing is left to upgrade
+#   apt_autoremove ROOT     removes (purges) the packages nothing depends on
+#                           any more, every kernel but the newest included,
+#                           and logs their names
+#   one_kernel ROOT [SUFFIX...]
+#                           dies unless /boot holds exactly one kernel (with
+#                           SUFFIXes: one vmlinuz-*SUFFIX for each and no
+#                           other) and /lib/modules nothing but its modules
 #   boot_files_readable ROOT FILE...
 #                           dies unless every FILE (relative to ROOT) is
 #                           readable by everyone
 #   finish_root ROOT        what every root gets at the end: the name server
 #                           link, an empty machine ID, no fixed hostname, no
-#                           SSH key for root; fails when an account has a
-#                           password or the root a key
+#                           SSH key for root, no apt package lists; fails
+#                           when an account has a password or the root a key
 #   write_record ROOT KEY=VALUE...
 #                           writes /etc/pxe-root-build
 #   recipe_cleanup          unmounts and detaches what the functions above
@@ -188,6 +195,44 @@ apt_install() {
   quiet in_root "$_r" apt-get $APT_OPTS --no-install-recommends install "$@"
 }
 
+# APT keeps the newest kernel, the one before it and the running one from
+# autoremove. In a build the running kernel is the host's, and a root for many
+# machines starts with one kernel: the newest, which the distribution's kernel
+# metapackage depends on, so it stays without that protection. An older one
+# costs 100 to 300 MB and would be the first thing a machine removes.
+apt_autoremove() {
+  # shellcheck disable=SC2086 # APT_OPTS holds several words
+  _ar=$(in_root "$1" apt-get $APT_OPTS -o APT::Protect-Kernels=false -s --purge autoremove \
+        | sed -n 's/^\(Purg\|Remv\) \([^ ]*\).*/\2/p' | tr '\n' ' ') || die "apt-get autoremove (simulated) failed"
+  if [ -z "$_ar" ]; then
+    log "apt-get autoremove: nothing to remove"
+    return 0
+  fi
+  # shellcheck disable=SC2086
+  quiet in_root "$1" apt-get $APT_OPTS -o APT::Protect-Kernels=false --purge autoremove
+  log "apt-get autoremove removed: ${_ar% }"
+}
+
+one_kernel() {
+  _ok=$1
+  shift
+  [ $# -gt 0 ] || set -- ""
+  _ok_all=$(cd "$_ok/boot" && ls vmlinuz-* 2>/dev/null | sed 's/^vmlinuz-//' | sort -V | tr '\n' ' ')
+  for _s in "$@"; do
+    _ok_n=0
+    for _k in $_ok_all; do
+      case "$_k" in *"$_s") _ok_n=$((_ok_n + 1)) ;; esac
+    done
+    [ "$_ok_n" = 1 ] || die "expected one kernel${_s:+ of the flavour ${_s#-}} in /boot, found $_ok_n (all kernels: ${_ok_all:-none})"
+  done
+  # no kernel of a flavour that was not named
+  [ "$(printf '%s' "$_ok_all" | wc -w)" = $# ] || die "expected $# kernels in /boot, found: $_ok_all"
+  for _m in "$_ok"/lib/modules/*; do
+    [ -d "$_m" ] || continue
+    [ -f "$_ok/boot/vmlinuz-${_m##*/}" ] || die "/lib/modules/${_m##*/} is left of a kernel that is no longer in /boot"
+  done
+}
+
 boot_files_readable() {
   _b=$1
   shift
@@ -213,6 +258,9 @@ finish_root() {
   # No key: the boot script hands one in as the systemd credential
   # ssh.authorized_keys.root
   rm -f "$1/root/.ssh/authorized_keys"
+  # No package lists: 50 to 250 MB that are out of date at the first boot; a
+  # machine runs apt-get update before it installs anything
+  rm -rf "$1/var/lib/apt/lists"/* "$1/var/cache/apt"/*.bin
   # No account may log in with a password, and none without one: a root
   # built here is for many machines and holds nothing personal
   _pw=$(awk -F: '$2 == "" || $2 ~ /^\$/ {print $1}' "$1/etc/shadow" | tr '\n' ' ')

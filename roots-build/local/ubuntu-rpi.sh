@@ -36,6 +36,9 @@
 #     old/) at shutdown and at boot, readable by everyone (flash-kernel
 #     copies kernel and initrd as 0600, which the boot loader cannot read
 #     over NFS)
+#   - one kernel (apt-get autoremove takes the older ones the upgrade leaves,
+#     and other packages nothing needs any more), no apt package lists (run
+#     apt-get update before the first install)
 #   - an empty machine ID and no fixed hostname
 #   - /etc/pxe-root-build: what was built, from which image
 # recipe-files: common
@@ -188,6 +191,8 @@ UNIT
   apt_upgrade "$r"
   log "installing nfs-common and building the initrd with NFS inside the root"
   apt_install "$r" nfs-common
+  # before the initrds are built again: none for a kernel that goes
+  apt_autoremove "$r"
   # dracut: every initrd it builds can mount an NFS root on any machine.
   # Written only now: with it in place, the initrds the upgrade builds fail
   # while nfs-common is missing ("Module 'nfs' cannot be installed").
@@ -213,6 +218,7 @@ DRACUT
   quiet in_root "$r" ssh-keygen -q -A
   quiet in_root "$r" apt-get -q clean
   chroot_down "$r"
+  one_kernel "$r"
   cmp -s "$r/boot/vmlinuz-$k" "$r/boot/firmware/current/vmlinuz" || die "/boot/firmware/current/vmlinuz is not the newest kernel ($k)"
   cmp -s "$r/boot/initrd.img-$k" "$r/boot/firmware/current/initrd.img" || die "/boot/firmware/current/initrd.img is not the initrd of the newest kernel ($k)"
   boot_files_readable "$r" boot/firmware/current/vmlinuz boot/firmware/current/initrd.img
