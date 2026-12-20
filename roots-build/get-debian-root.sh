@@ -108,18 +108,54 @@ case "$ARCH" in
   arm64) machine=aarch64 ;;
   *) echo "DEBIAN_ARCH must be amd64 or arm64" >&2; exit 1 ;;
 esac
-# Programs of another architecture: register QEMU, and take it away again
-# afterwards if it was not there before.
+# Programs of another architecture run under QEMU. It is registered here when
+# it is missing and taken away again at the end, but only by the last of the
+# root and disk scripts that use it: QEMU_USERS holds one file per running
+# script, and "registered" when one of them did the registration. A
+# registration that was there before is left alone.
 emu=0
-if [ "$(uname -m)" != "$machine" ] && [ ! -e "/proc/sys/fs/binfmt_misc/qemu-$machine" ]; then
-  echo "registering QEMU for $ARCH programs (removed again at the end)"
-  docker run --rm --privileged tonistiigi/binfmt --install "$ARCH" >/dev/null
+QEMU_USERS=/tmp/pxe-root-qemu-$machine
+qemu_lock() {
+  n=0
+  until mkdir "$QEMU_USERS.lock" 2>/dev/null; do
+    n=$((n + 1))
+    if [ "$n" -gt 120 ]; then
+      echo "taking over $QEMU_USERS.lock (held for two minutes: left by a script that was killed)" >&2
+      break
+    fi
+    sleep 1
+  done
+}
+qemu_unlock() { rmdir "$QEMU_USERS.lock" 2>/dev/null || true; }
+if [ "$(uname -m)" != "$machine" ]; then
+  qemu_lock
+  mkdir -p "$QEMU_USERS"
+  if [ ! -e "/proc/sys/fs/binfmt_misc/qemu-$machine" ]; then
+    echo "registering QEMU for $ARCH programs (removed again at the end)"
+    docker run --rm --privileged tonistiigi/binfmt:qemu-v10.2.3-68 --install "$ARCH" >/dev/null
+    : > "$QEMU_USERS/registered"
+  fi
+  : > "$QEMU_USERS/$$"
   emu=1
+  qemu_unlock
 fi
 cleanup() {
-  if [ "$emu" = 1 ]; then
-    docker run --rm --privileged tonistiigi/binfmt --uninstall "qemu-$machine" >/dev/null 2>&1 || true
+  [ "$emu" = 1 ] || return 0
+  qemu_lock
+  rm -f "$QEMU_USERS/$$"
+  others=0
+  for f in "$QEMU_USERS"/[0-9]*; do
+    [ -e "$f" ] || continue
+    # a script that was killed leaves its file behind
+    if kill -0 "${f##*/}" 2>/dev/null; then others=1; else rm -f "$f"; fi
+  done
+  if [ "$others" = 0 ]; then
+    if [ -e "$QEMU_USERS/registered" ]; then
+      docker run --rm --privileged tonistiigi/binfmt:qemu-v10.2.3-68 --uninstall "qemu-$machine" >/dev/null 2>&1 || true
+    fi
+    rm -rf "$QEMU_USERS"
   fi
+  qemu_unlock
 }
 trap cleanup EXIT
 

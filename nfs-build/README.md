@@ -70,6 +70,8 @@ The container does not need `--privileged`, but it needs:
 - **`cap_add: SYS_RESOURCE`**: Ganesha sets `PR_SET_IO_FLUSHER` and stops without it.
 - **Open-file limit 4096** (`ulimits: nofile`): with Docker's default of about a million, Ganesha's RPC library fails ("fd 1024 hook failed") and nothing listens.
 
+A limit for the systems that run from an export: **file capabilities do not reach the clients.** NFS carries no `security.capability` attribute, so a program that has capabilities in the exported folder (`setcap`, or set by a package) has none on a machine that runs from it (checked with NFSv3 and NFSv4.2: `getcap` on the client shows nothing). `ping` works without where `net.ipv4.ping_group_range` allows it, which is systemd's default; a program that needs a capability must be run as root there.
+
 ### Example
 
 Compose:

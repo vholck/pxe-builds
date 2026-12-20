@@ -55,12 +55,56 @@ DATA=$(cd "$DATA" && pwd)
 KEY=$(cd "$(dirname "$KEY")" && pwd)/$(basename "$KEY")
 [ -e "$DATA/iscsi/base/$NAME.raw" ] && { echo "$DATA/iscsi/base/$NAME.raw exists" >&2; exit 1; }
 
+# arm64 programs on another architecture run under QEMU. It is registered here when
+# it is missing and taken away again at the end, but only by the last of the
+# root and disk scripts that use it: QEMU_USERS holds one file per running
+# script, and "registered" when one of them did the registration. A
+# registration that was there before is left alone.
 emu=0
-if [ "$(uname -m)" != aarch64 ] && [ ! -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]; then
-  docker run --rm --privileged tonistiigi/binfmt --install arm64 >/dev/null
+QEMU_USERS=/tmp/pxe-root-qemu-aarch64
+qemu_lock() {
+  n=0
+  until mkdir "$QEMU_USERS.lock" 2>/dev/null; do
+    n=$((n + 1))
+    if [ "$n" -gt 120 ]; then
+      echo "taking over $QEMU_USERS.lock (held for two minutes: left by a script that was killed)" >&2
+      break
+    fi
+    sleep 1
+  done
+}
+qemu_unlock() { rmdir "$QEMU_USERS.lock" 2>/dev/null || true; }
+if [ "$(uname -m)" != aarch64 ]; then
+  qemu_lock
+  mkdir -p "$QEMU_USERS"
+  if [ ! -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]; then
+    echo "registering QEMU for arm64 programs (removed again at the end)"
+    docker run --rm --privileged tonistiigi/binfmt:qemu-v10.2.3-68 --install arm64 >/dev/null
+    : > "$QEMU_USERS/registered"
+  fi
+  : > "$QEMU_USERS/$$"
   emu=1
+  qemu_unlock
 fi
-trap '[ "$emu" = 0 ] || docker run --rm --privileged tonistiigi/binfmt --uninstall qemu-aarch64 >/dev/null 2>&1 || true' EXIT
+cleanup() {
+  [ "$emu" = 1 ] || return 0
+  qemu_lock
+  rm -f "$QEMU_USERS/$$"
+  others=0
+  for f in "$QEMU_USERS"/[0-9]*; do
+    [ -e "$f" ] || continue
+    # a script that was killed leaves its file behind
+    if kill -0 "${f##*/}" 2>/dev/null; then others=1; else rm -f "$f"; fi
+  done
+  if [ "$others" = 0 ]; then
+    if [ -e "$QEMU_USERS/registered" ]; then
+      docker run --rm --privileged tonistiigi/binfmt:qemu-v10.2.3-68 --uninstall qemu-aarch64 >/dev/null 2>&1 || true
+    fi
+    rm -rf "$QEMU_USERS"
+  fi
+  qemu_unlock
+}
+trap cleanup EXIT
 
 docker run --rm -i --privileged -v /dev:/dev -v "$DATA:/data" -v "$KEY:/key.pub:ro" \
   -e NAME="$NAME" -e SIZE="$SIZE" -e DISK_ID="$DISK_ID" -e URL="$URL" \
