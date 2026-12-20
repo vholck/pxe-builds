@@ -23,6 +23,8 @@ The CPU start method was tested on a Raspberry Pi 4 (2026-11-29), Fedora CoreOS 
 - UEFI (Trusted Firmware-A inside the image, firmware tree with `/psci`): without the copy Linux started one CPU of four; with it four, `enable-method = "psci"` on each, `/psci` with `arm,psci-1.0` and `smc`, `psci: PSCIv1.1 detected in firmware`. MAC, console, Ethernet and HDMI as before.
 - U-Boot behind the Pi firmware's built-in stub (firmware tree without `/psci`): nothing copied, `spin-table` kept, four CPUs, as before.
 
+Under U-Boot, rpi-uboot-build's patch `0013` makes U-Boot carry the same start method (and Trusted Firmware-A's reserved memory) into every tree it fixes up, which includes a tree loaded with `fdt` through patch `0002`; the copy here is still what serves UEFI firmware, which has no fixup protocol.
+
 ## `0002-efi-fdt-apply-firmware-dt-fixup-protocol.patch`
 
 When the firmware provides the EFI Device Tree Fixup Protocol (U-Boot does; EDK2 on the Pi does not), iPXE hands a tree loaded with `fdt` to it before installing it, with "apply fixups" and "reserve memory". The firmware then applies to that tree everything it applies to its own: MAC addresses, board revision and serial number, memory, and our U-Boot console rule (patch `0007` of rpi-uboot-build). systemd-boot, OpenBSD's EFI loader, efibootguard and Ubuntu's stubble do the same; iPXE did not call it. Patch 0001 still covers firmware without the protocol.

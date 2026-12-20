@@ -22,6 +22,9 @@
     { "id": "uboot-search-bcm2835-video", "type": "patchwork-search", "server": "https://patchwork.ozlabs.org", "project": "uboot", "q": "pixel order", "row": "U-Boot 0009" },
     { "id": "uboot-search-sdhci", "type": "patchwork-search", "server": "https://patchwork.ozlabs.org", "project": "uboot", "q": "sdhci", "row": "U-Boot 0003" },
     { "id": "uboot-search-proxydhcp", "type": "patchwork-search", "server": "https://patchwork.ozlabs.org", "project": "uboot", "q": "proxydhcp", "row": "U-Boot 0004" },
+    { "id": "uboot-search-enable-method", "type": "patchwork-search", "server": "https://patchwork.ozlabs.org", "project": "uboot", "q": "enable-method", "row": "U-Boot 0013" },
+    { "id": "uboot-search-rpi-copy", "type": "patchwork-search", "server": "https://patchwork.ozlabs.org", "project": "uboot", "q": "rpi: copy", "row": "U-Boot 0013" },
+    { "id": "uboot-rpi-board-psci", "type": "github-file", "repo": "u-boot/u-boot", "path": "board/raspberrypi/rpi/rpi.c", "pattern": "psci|enable-method", "row": "U-Boot 0013" },
 
     { "id": "linux-series-bcm2712-reorg", "type": "patchwork-series", "server": "https://patchwork.kernel.org", "series": 1237205, "row": "Linux RP1 UART0 node" },
     { "id": "linux-arm-search-rp1", "type": "patchwork-search", "server": "https://patchwork.kernel.org", "project": "linux-arm-kernel", "q": "rp1", "row": "Linux RP1 UART0 node" },
