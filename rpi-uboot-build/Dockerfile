@@ -96,4 +96,5 @@ COPY --from=dts . /dts/
 # "build-info" (docker build --build-context build-info=<repo>/build-info ...).
 COPY --from=build-info record.sh /record.sh
 COPY build.sh /build.sh
+COPY add-serial.sh /add-serial.sh
 RUN chmod +x /build.sh

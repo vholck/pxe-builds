@@ -643,18 +643,8 @@ cp "$GENERIC/config.txt" "$GENERIC/tryboot.txt"
 # of a supported model. A {serial}/ dir takes precedence over the root for that one
 # device, e.g. to give it a different config.txt or U-Boot.
 if [ -n "${SERIAL:-}" ]; then
-  mkdir -p "$TFTP/${SERIAL}/overlays"
-
-  for f in "$GENERIC"/*.bin "$GENERIC"/*.elf "$GENERIC"/*.dat "$GENERIC"/*.txt "$GENERIC"/*.dtb; do
-    [ -f "$f" ] || continue
-    cp "$f" "$TFTP/${SERIAL}/$(basename "$f")"
-  done
-
-  for f in "$GENERIC/overlays"/*.dtbo; do
-    [ -f "$f" ] || continue
-    cp "$f" "$TFTP/${SERIAL}/overlays/$(basename "$f")"
-  done
-
+  # add-serial.sh is the one place that knows which files such a folder gets
+  ADD_SERIAL_REFRESH=1 bash /add-serial.sh "$MODEL" "$SERIAL" /out
   echo "[rpi-uboot-build] Per-device override tftp/${SERIAL}/ populated."
 fi
 } # end build_model
