@@ -11,8 +11,7 @@
 # Why: the Pi 5's Ethernet sits behind the RP1 chip, which needs rp1_pci.ko. The
 # CoreOS live initramfs has the RP1 clock, pinctrl and MAC drivers, but not
 # rp1_pci (dracut's list of arm driver directories lacks drivers/misc), so the
-# initramfs never gets a network and cannot fetch its root file system. See
-# dracut-rp1-bug-report.md.
+# initramfs never gets a network and cannot fetch its root file system.
 #
 # The extra initrd holds rp1_pci (and any module it needs that the initramfs
 # lacks), taken from the release's own kernel package, plus module lists

@@ -159,7 +159,7 @@ iPXE hands the file to the kernel as `/config.ign` inside an initrd, which CoreO
 
 ## Why the Pi 5 needs an extra initrd
 
-The Pi 5's Ethernet is behind the RP1 chip, which needs the `rp1_pci` driver. The CoreOS live initramfs contains the other RP1 drivers (clock, pinctrl, the Cadence MAC) but not `rp1_pci`: dracut's list of arm driver directories does not include `drivers/misc`. Without it the initramfs never gets a network and waits for its root file system forever. Details and the proposed upstream fix: [dracut-rp1-bug-report.md](dracut-rp1-bug-report.md).
+The Pi 5's Ethernet is behind the RP1 chip, which needs the `rp1_pci` driver. The CoreOS live initramfs contains the other RP1 drivers (clock, pinctrl, the Cadence MAC) but not `rp1_pci`: dracut's list of arm driver directories does not include `drivers/misc`. Without it the initramfs never gets a network and waits for its root file system forever. Not reported to dracut yet (`UPSTREAM-TRACKING.md`).
 
 [build-extra-initrd.sh](build-extra-initrd.sh) takes `rp1_pci.ko` (and any module it needs that the initramfs lacks) from the release's own kernel package (Fedora koji) and regenerates the module lists over the initramfs's module tree. The kernel unpacks the extra initrd after the main initramfs, so its module lists replace the originals: the archive fits exactly one release. `fcos.ipxe` adds it on every aarch64 machine, with `rd.driver.pre=rp1_pci`; on machines without an RP1 the driver finds no device and does nothing.
 
