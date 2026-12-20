@@ -2,7 +2,7 @@
 
 An NFS server for diskless machines: it serves root file systems over NFSv4.2 and NFSv3 from a host directory. It runs [nfs-ganesha](https://github.com/nfs-ganesha/nfs-ganesha), a user-space server, so the host needs no kernel NFS server or module. The image also has `nfs-root`, a tool that makes one root per machine from a shared clean root.
 
-Image: `ghcr.io/vholck/pxe-builds/nfs` (tags: the commit SHA and `latest`). Built by [build-nfs.yml](../.github/workflows/build-nfs.yml); by hand, from the top of the repository: `docker build --build-context build-info=build-info -t local/pxe-nfs nfs-build`.
+Image: `ghcr.io/vholck/pxe-builds/nfs` (tags: the commit SHA and `latest`). Built by [build-nfs.yml](../.github/workflows/build-nfs.yml); by hand, from the top of the repository (the base image, `IMAGE_DEBIAN_TRIXIE`, comes from [build.env](../build.env)): `set -a; . ./build.env; set +a; . build-info/settings.sh`, then `docker build $(settings_args nfs-build/Dockerfile | sed 's/^/--build-arg /') --build-context build-info=build-info -t local/pxe-nfs nfs-build`.
 
 ## Exports
 

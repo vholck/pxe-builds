@@ -87,6 +87,16 @@ SUITE=${DEBIAN_SUITE:-trixie}
 ARCH=${DEBIAN_ARCH:-amd64}
 KERNEL=${DEBIAN_KERNEL:-suite}
 case "$KERNEL" in suite|backports) ;; *) echo "DEBIAN_KERNEL must be suite or backports" >&2; exit 1 ;; esac
+# Container debootstrap runs in: name:tag@digest, for trixie the value of
+# IMAGE_DEBIAN_TRIXIE in build.env (lint checks that the two agree). Another
+# DEBIAN_SUITE takes that suite's image by its tag, not pinned.
+case "$SUITE" in
+  trixie) DEBIAN_IMAGE=debian:trixie-slim@sha256:353279db7fe205451ab3aaf24621c31ce51c344b72fc8a1e9e8003dc03833747 ;;
+  *) DEBIAN_IMAGE=debian:$SUITE-slim ;;
+esac
+# Registers and removes QEMU user emulation: name:tag@digest (lint checks
+# that every copy of it in the repository agrees)
+BINFMT_IMAGE=tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
 
 TARGET=${TARGET%/}
 PARENT=$(dirname "$TARGET")
@@ -135,7 +145,7 @@ if [ "$(uname -m)" != "$machine" ]; then
   mkdir -p "$QEMU_USERS"
   if [ ! -e "/proc/sys/fs/binfmt_misc/qemu-$machine" ]; then
     echo "registering QEMU for $ARCH programs (removed again at the end)"
-    docker run --rm --privileged tonistiigi/binfmt:qemu-v10.2.3-68 --install "$ARCH" >/dev/null
+    docker run --rm --privileged "$BINFMT_IMAGE" --install "$ARCH" >/dev/null
     : > "$QEMU_USERS/registered"
   fi
   : > "$QEMU_USERS/$$"
@@ -154,7 +164,7 @@ cleanup() {
   done
   if [ "$others" = 0 ]; then
     if [ -e "$QEMU_USERS/registered" ]; then
-      docker run --rm --privileged tonistiigi/binfmt:qemu-v10.2.3-68 --uninstall "qemu-$machine" >/dev/null 2>&1 || true
+      docker run --rm --privileged "$BINFMT_IMAGE" --uninstall "qemu-$machine" >/dev/null 2>&1 || true
     fi
     rm -rf "$QEMU_USERS"
   fi
@@ -170,7 +180,7 @@ keymount=
 docker run --rm -i --privileged --platform "linux/$ARCH" -v "$PARENT:/data" $keymount \
   -e NAME="$NAME" -e SUITE="$SUITE" -e ARCH="$ARCH" -e KERNEL="$KERNEL" \
   -e ROOT_PASSWORD_HASH="${ROOT_PASSWORD_HASH:-}" -e SOURCE="$SOURCE" \
-  "debian:$SUITE-slim" sh -eu <<'EOF'
+  "$DEBIAN_IMAGE" sh -eu <<'EOF'
 export DEBIAN_FRONTEND=noninteractive
 dst=/data/$NAME
 [ -e "$dst" ] && { echo "$dst exists; delete it first or give another target" >&2; exit 1; }

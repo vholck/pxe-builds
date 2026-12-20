@@ -1,4 +1,9 @@
-FROM ubuntu:24.04
+# check=skip=InvalidDefaultArgInFrom
+# Build environment for U-Boot of the Pi 3, Pi 4 and Pi 5 (build.sh).
+# Base image: name:tag@digest from build.env, without a default (build.env
+# is its only source; hence the check skipped in the first line)
+ARG IMAGE_UBUNTU_2404
+FROM ${IMAGE_UBUNTU_2404}
 
 ENV DEBIAN_FRONTEND=noninteractive
 

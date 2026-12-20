@@ -207,7 +207,7 @@ The builds follow these rules for every platform they serve (x86 BIOS and UEFI, 
 
 ## Building
 
-All build settings are in [build.env](build.env): source commits, the device tree release, `CONSOLE_MAIN`, `RPI5_FAN`, iPXE options, UEFI defaults. It is the only file that gives them a value: no script, Dockerfile, compose file or workflow has a default of its own, and a build that is not given one of its settings stops and names it ([build-info/settings.sh](build-info/settings.sh)). A push to `main` that changes an image's directory or `build.env` rebuilds that image ([.github/workflows/](.github/workflows/)). Each build workflow first runs the whole lint ([lint.yml](.github/workflows/lint.yml): shellcheck, actionlint, the patch-row, settings and stage-cleanup checks, compose files) on the commit it builds, and builds nothing when it fails. A build that no longer applies a patch fails.
+All build settings are in [build.env](build.env): source commits, the device tree release, `CONSOLE_MAIN`, `RPI5_FAN`, iPXE options, UEFI defaults, and the base image of every Dockerfile as `name:tag@sha256:<digest>` (`IMAGE_*`: the tag for the reader, the digest of the multi-architecture index for the pull, so a registry that moves the tag changes nothing until the digest here is changed). It is the only file that gives them a value: no script, Dockerfile, compose file or workflow has a default of its own, and a build that is not given one of its settings stops and names it ([build-info/settings.sh](build-info/settings.sh)). A push to `main` that changes an image's directory, or a setting in `build.env` that the image takes, rebuilds that image ([.github/workflows/](.github/workflows/)); a change to another image's setting finds the image's inputs built already and builds nothing ([inputs-built](.github/actions/inputs-built/action.yml)). Each build workflow first runs the whole lint ([lint.yml](.github/workflows/lint.yml): shellcheck, actionlint, the patch-row, settings, base image digest and stage-cleanup checks, compose files) on the commit it builds, and builds nothing when it fails. A build that no longer applies a patch fails.
 
 The Pi firmware can also be built on any Docker host with the same settings:
 
@@ -217,7 +217,13 @@ docker compose --env-file ../build.env run --rm rpi-uboot-build        # all mod
 MODEL=rpi5 docker compose --env-file ../build.env run --rm rpi-uboot-build
 ```
 
-`rpi-uefi-build/` works the same way; the other directories build with `docker build` (see their READMEs).
+`rpi-uefi-build/` works the same way; the other directories build with `docker build` (see their READMEs), given the settings their Dockerfile declares as ARG, from the top of the repository:
+
+```bash
+set -a; . ./build.env; set +a; . build-info/settings.sh
+docker build $(settings_args nfs-build/Dockerfile | sed 's/^/--build-arg /') \
+  --build-context build-info=build-info -t local/pxe-nfs nfs-build
+```
 
 After a successful build, CI also writes the new image tag into the private repository that deploys these images (step "Pin the image", deploy key in the secret `STACKS_DEPLOY_KEY`). In a fork without that secret the step only prints a warning. Only a run for `main` (a push, or a manual run on `main` with the `ref` input empty) tags `latest` and pins; a manual run with another `ref`, or on another branch, pushes the image tagged with its commit only (CoreOS: pushes nothing) (`gh workflow run build-rpi-uefi.yml --ref main -f ref=<branch>` builds a branch for a test). Runs of one workflow wait for each other, so an older build cannot overwrite a newer pin.
 

@@ -1,8 +1,12 @@
+# check=skip=InvalidDefaultArgInFrom
 # Build environment for the Raspberry Pi UEFI firmware (EDK2). One image builds
 # Pi 3, Pi 4 and Pi 5. Pi 3 and Pi 4 come from the pftf/RPi4 repository (its EDK2
 # submodules also contain the Pi 3 platform). The Pi 5 platform is not in
 # upstream EDK2; it comes from its own repository with its own EDK2 submodules.
-FROM ubuntu:22.04
+# Base image: name:tag@digest from build.env, without a default (build.env
+# is its only source; hence the check skipped in the first line)
+ARG IMAGE_UBUNTU_2204
+FROM ${IMAGE_UBUNTU_2204}
 
 ENV DEBIAN_FRONTEND=noninteractive
 

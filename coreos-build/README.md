@@ -182,10 +182,11 @@ Build settings, in [build.env](../build.env) (the only place that sets them; `bu
 
 GitHub stops scheduled workflows in a repository without activity for 60 days; then run the workflow by hand or push.
 
-By hand, on any Docker host:
+By hand, on any Docker host, from the top of the repository (the base images come from [build.env](../build.env)):
 
 ```sh
-docker build -t coreos-build coreos-build
+set -a; . ./build.env; set +a; . build-info/settings.sh
+docker build $(settings_args coreos-build/Dockerfile | sed 's/^/--build-arg /') -t coreos-build coreos-build
 bash coreos-build/assemble.sh <store> <out>   # <out>/tftp is the tree; <store> keeps the built extra initrds
 docker run --rm -v "$PWD/out:/out" coreos-build fedora-coreos 45.20261030.3.1 /out   # one release only
 ```

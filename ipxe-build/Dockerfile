@@ -1,3 +1,4 @@
+# check=skip=InvalidDefaultArgInFrom
 # Stage 1 compiles iPXE (in CI). Stage 2 is the small image that runs on the boot
 # host and only copies the prebuilt files into place.
 # By hand, from the top of the repository (the settings come from build.env):
@@ -5,7 +6,12 @@
 #   docker build $(settings_args ipxe-build/Dockerfile | sed 's/^/--build-arg /') \
 #     --build-context build-info=build-info -t local/ipxe-build ipxe-build
 
-FROM debian:bookworm-slim AS build
+# Base images: name:tag@digest from build.env, without a default (build.env
+# is their only source; hence the check skipped in the first line)
+ARG IMAGE_DEBIAN_BOOKWORM
+ARG IMAGE_ALPINE
+
+FROM ${IMAGE_DEBIAN_BOOKWORM} AS build
 
 # jq: build-ipxe.sh writes build-info/ipxe/build.json with record.sh
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -43,7 +49,7 @@ COPY certs/ /build/certs/
 COPY patches/ /build/patches/
 RUN sh /build/build-ipxe.sh
 
-FROM alpine:3.24
+FROM ${IMAGE_ALPINE}
 
 # jq and record.sh: stage.sh writes build-info/ipxe/settings.json at each start
 RUN apk add --no-cache jq

@@ -1,3 +1,4 @@
+# check=skip=InvalidDefaultArgInFrom
 # Packages the assembled TFTP tree (assemble.sh) into the small coreos stage
 # image. Built in CI by .github/workflows/build-coreos.yml. The build context
 # must contain tftp/, stage.sh, mirror.sh and record.sh (from build-info/);
@@ -11,7 +12,10 @@
 # Fedora's signing keys for mirror.sh: the keyring coreos-installer verifies
 # the same signatures with, from the commit build.env pins. The build fails
 # when the file does not have the sha256 build.env gives for it.
-FROM alpine:3.24 AS keys
+# Base image: name:tag@digest from build.env, without a default (build.env
+# is its only source; hence the check skipped in the first line)
+ARG IMAGE_ALPINE
+FROM ${IMAGE_ALPINE} AS keys
 RUN apk add --no-cache curl gnupg
 # Build settings, without defaults: their values are in build.env.
 ARG COREOS_SIGNING_KEYS_COMMIT
@@ -29,7 +33,7 @@ RUN set -eu; \
     gpg --batch --export > /fedora-signing-keys.gpg; \
     test -s /fedora-signing-keys.gpg
 
-FROM alpine:3.24
+FROM ${IMAGE_ALPINE}
 
 # jq and record.sh: stage.sh writes build-info/coreos/settings.json at each start.
 # curl: mirror.sh downloads the live PXE files; gpgv checks their signatures.

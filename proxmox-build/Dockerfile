@@ -1,3 +1,4 @@
+# check=skip=InvalidDefaultArgInFrom
 # Proxmox VE network installation: one image, two modes (start.sh).
 #   PROXMOX_MODE=stage   fetches a pinned Proxmox VE ISO and prepares it for
 #                        network boot with proxmox-auto-install-assistant
@@ -5,8 +6,13 @@
 #   PROXMOX_MODE=answer  serves answer files to the automated installer,
 #                        picked by MAC address (answer.py)
 # Built by .github/workflows/build-proxmox.yml; by hand:
-#   docker build --build-context build-info=build-info -t local/pxe-proxmox proxmox-build
-FROM debian:trixie-slim
+#   set -a; . ./build.env; set +a; . build-info/settings.sh
+#   docker build $(settings_args proxmox-build/Dockerfile | sed 's/^/--build-arg /') \
+#     --build-context build-info=build-info -t local/pxe-proxmox proxmox-build
+# Base image: name:tag@digest from build.env, without a default (build.env
+# is its only source; hence the check skipped in the first line)
+ARG IMAGE_DEBIAN_TRIXIE
+FROM ${IMAGE_DEBIAN_TRIXIE}
 
 # Proxmox's archive key for trixie, checked against the sha256 Proxmox
 # publishes (wiki "Install Proxmox VE on Debian 13 Trixie").

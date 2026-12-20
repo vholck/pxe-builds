@@ -29,8 +29,10 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      # the build.env settings the Dockerfile takes as ARG (source pins)
+      # the build.env settings the Dockerfile takes as ARG (base image,
+      # source pins)
       args:
+        - IMAGE_UBUNTU_2204
         - PFTF_REF
         - RPI5_UEFI_REF
         - RPI5_TFA_TAG

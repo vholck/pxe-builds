@@ -1,8 +1,14 @@
+# check=skip=InvalidDefaultArgInFrom
 # NFS server (NFS_ENABLED=1) for root file systems of diskless machines.
 # User-space nfs-ganesha, so the host needs no kernel NFS server or module.
 # Built by .github/workflows/build-nfs.yml; by hand:
-#   docker build --build-context build-info=build-info -t local/pxe-nfs nfs-build
-FROM debian:trixie-slim
+#   set -a; . ./build.env; set +a; . build-info/settings.sh
+#   docker build $(settings_args nfs-build/Dockerfile | sed 's/^/--build-arg /') \
+#     --build-context build-info=build-info -t local/pxe-nfs nfs-build
+# Base image: name:tag@digest from build.env, without a default (build.env
+# is its only source; hence the check skipped in the first line)
+ARG IMAGE_DEBIAN_TRIXIE
+FROM ${IMAGE_DEBIAN_TRIXIE}
 
 # nfs-ganesha + its VFS back end (exports a local directory); rpcbind for
 # NFSv3; netbase for /etc/services (without it the RPC library cannot find

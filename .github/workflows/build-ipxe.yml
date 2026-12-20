@@ -68,35 +68,18 @@ jobs:
       # build.env also holds the settings of the other images. Editing those
       # triggers this workflow but changes nothing iPXE is built from, so skip
       # the build when an image for these inputs exists.
+      # Fingerprint: every file in the build context except documentation,
+      # record.sh and settings.sh (named build context), this workflow (it
+      # passes the build arguments), plus the build settings: every
+      # build.env setting the Dockerfile declares as ARG (base images
+      # included), the same list the build step passes
       - name: Check whether these inputs are already built
         id: inputs
-        env:
-          EVENT: ${{ github.event_name }}
-        run: |
-          set -eu
-          set -a
-          . ./build.env
-          set +a
-          . build-info/settings.sh
-          # Fingerprint: every file in the build context except documentation,
-          # record.sh and settings.sh (named build context), this workflow (it
-          # passes the build arguments), plus the build settings: every
-          # build.env setting the Dockerfile declares as ARG, the same list
-          # the build step passes
-          hash=$( {
-            git ls-files -s ipxe-build build-info/record.sh build-info/settings.sh .github/workflows/build-ipxe.yml | grep -v '\.md$'
-            for name in $(settings_args ipxe-build/Dockerfile); do
-              printf '%s=%s\n' "$name" "$(printenv "$name")"
-            done
-          } | sha256sum | cut -c1-20 )
-          echo "tag=inputs-${hash}" >> "$GITHUB_OUTPUT"
-          # A manual run always builds
-          if [ "$EVENT" = "push" ] && docker manifest inspect "${IMAGE_NAME}:inputs-${hash}" >/dev/null 2>&1; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "An image for these build inputs already exists (${IMAGE_NAME}:inputs-${hash}); nothing to build or pin." >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-          fi
+        uses: ./.github/actions/inputs-built
+        with:
+          image: ${{ env.IMAGE_NAME }}
+          files: ipxe-build build-info/record.sh build-info/settings.sh .github/workflows/build-ipxe.yml
+          dockerfiles: ipxe-build/Dockerfile
 
       - name: Build image (compiles iPXE)
         if: steps.inputs.outputs.skip != 'true'

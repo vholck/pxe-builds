@@ -17,8 +17,9 @@ on:
       - .github/workflows/build-coreos.yml
       - build-info/record.sh
       - build-info/settings.sh
-      # the keyring pin; a change to another image's setting leaves the
-      # content tag as it is, so nothing is pushed or pinned
+      # the keyring pin and the base images; a change to another image's
+      # setting leaves the content tag as it is, so nothing is pushed or
+      # pinned
       - build.env
       # documentation only: no rebuild, no pin, no redeploy
       - '!**.md'
@@ -92,7 +93,12 @@ jobs:
           set -a
           . ./build.env
           set +a
-          docker build -t coreos-build coreos-build
+          # the tool image's base image (IMAGE_FEDORA) from build.env; the
+          # tool image is not shipped, so it is not part of the content tag
+          . build-info/settings.sh
+          tool_args=()
+          for name in $(settings_args coreos-build/Dockerfile); do tool_args+=(--build-arg "$name"); done
+          docker build "${tool_args[@]}" -t coreos-build coreos-build
           bash coreos-build/assemble.sh store output | tee assemble.log
           grep -E '^(content|newest)=' assemble.log >> "$GITHUB_OUTPUT"
           # a record that does not fit the format fails the build

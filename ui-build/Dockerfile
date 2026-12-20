@@ -1,13 +1,18 @@
+# check=skip=InvalidDefaultArgInFrom
 # Web pages and JSON API that show a network-boot deployment (UI_ENABLED=1).
 # One static Go binary, standard library only. Built by
 # .github/workflows/build-ui.yml for linux/amd64 and linux/arm64; by hand:
-#   docker build -t local/pxe-ui ui-build
-#   docker buildx build --platform linux/amd64,linux/arm64 -t <name> ui-build
+#   set -a; . ./build.env; set +a; . build-info/settings.sh
+#   docker build $(settings_args ui-build/Dockerfile | sed 's/^/--build-arg /') -t local/pxe-ui ui-build
+#   docker buildx build --platform linux/amd64,linux/arm64 $(settings_args ui-build/Dockerfile | sed 's/^/--build-arg /') -t <name> ui-build
 #
 # The builder runs on the build machine's own architecture and cross-compiles
 # (Go needs no emulator for that); the final image has no RUN step, so a
 # multi-architecture build needs no QEMU either.
-FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.24 AS build
+# Base image: name:tag@digest from build.env, without a default (build.env
+# is its only source; hence the check skipped in the first line)
+ARG IMAGE_GO
+FROM --platform=$BUILDPLATFORM ${IMAGE_GO} AS build
 ARG TARGETOS=linux
 ARG TARGETARCH
 ARG VERSION=dev

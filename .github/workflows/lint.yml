@@ -75,6 +75,10 @@ jobs:
         run: |
           python3 .github/scripts/check-settings.py
 
+      - name: Base images pinned by digest, one digest per image
+        run: |
+          python3 .github/scripts/check-image-digests.py
+
       - name: MAC addresses only from the example range (README)
         run: |
           python3 .github/scripts/check-example-macs.py --self-test

@@ -25,7 +25,8 @@ nothing else carries a default of its own. This fails when:
    the default only lets the patched source build on its own.
 5. The "Pinned versions" table of UPSTREAM.md names a version for a setting
    of build.env (the tag or commit at the start of its "Pinned at" cell)
-   that is not the setting's value.
+   that is not the setting's value (a commit, and the digest of a base
+   image as name:tag@sha256:<12 or more hex digits>, may be abbreviated).
 
 Run from anywhere: python3 .github/scripts/check-settings.py. Needs git, sh
 and docker compose (for the compose files; "config" needs no daemon).
@@ -158,6 +159,11 @@ for image, (dockerfile, script, compose) in IMAGES.items():
             m = re.match(r"^\s*(?:-\s*)?(" + key_alt + r")\s*[:=]\s*\S", line)
             if m:
                 error(f"{compose}:{n}: {m.group(1)} has a value of its own; list it by name only, compose takes it from --env-file ../build.env")
+# The other images take build settings only as Dockerfile ARGs (their base
+# image); CI passes exactly those (settings_args)
+for rel in tracked:
+    if rel and pathlib.PurePosixPath(rel).name.startswith("Dockerfile"):
+        used |= set(helper("settings_args", rel))
 for name in sorted(keys - used):
     error(f"build.env: {name} is read by no image (no Dockerfile ARG, no require_settings)")
 
@@ -230,7 +236,12 @@ for n, line in enumerate((ROOT / "UPSTREAM.md").read_text(encoding="utf-8").spli
         error(f"UPSTREAM.md:{n}: the pin of {', '.join(named)} names no tag or commit in backticks at the start of its cell")
     for t in tokens:
         pins_checked += 1
-        ok = any(values[k] == t or (re.fullmatch(r"[0-9a-f]{7,40}", t) and values[k].startswith(t)) for k in named)
+        # a commit may be abbreviated (7+ hex digits), and so may the digest
+        # of an image (name:tag@sha256: and 12+ hex digits)
+        ok = any(values[k] == t
+                 or (re.fullmatch(r"[0-9a-f]{7,40}", t) and values[k].startswith(t))
+                 or (re.fullmatch(r"[^@\s]+@sha256:[0-9a-f]{12,64}", t) and values[k].startswith(t))
+                 for k in named)
         if not ok:
             error(f"UPSTREAM.md:{n}: `{t}` is not the value of {', '.join(named)} in build.env ({', '.join(values[k] for k in named)})")
 

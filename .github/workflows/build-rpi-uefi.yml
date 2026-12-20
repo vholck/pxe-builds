@@ -67,13 +67,30 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # build.env also holds the settings of the other images. Editing those
+      # triggers this workflow but changes nothing rpi-uefi is built from, so
+      # skip the build when an image for these inputs exists. Fingerprint:
+      # the files of the push trigger except documentation, plus the build
+      # settings the build passes (ARGs of both Dockerfiles, base images
+      # included, and the settings build.sh requires)
+      - name: Check whether these inputs are already built
+        id: inputs
+        uses: ./.github/actions/inputs-built
+        with:
+          image: ${{ env.IMAGE_NAME }}
+          files: rpi-uefi-build dts tfa build-info/record.sh build-info/settings.sh .github/workflows/build-rpi-uefi.yml
+          dockerfiles: rpi-uefi-build/Dockerfile rpi-uefi-build/Dockerfile.stage
+          scripts: rpi-uefi-build/build.sh
+
       - name: Free runner disk space
+        if: steps.inputs.outputs.skip != 'true'
         run: |
           # The EDK2 build image and workspace need more room than a stock runner has
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
           df -h /
 
       - name: Build UEFI firmware for Pi 3, Pi 4 and Pi 5
+        if: steps.inputs.outputs.skip != 'true'
         run: |
           set -eu
           # Settings are read from build.env, never from workflow inputs, and
@@ -139,8 +156,10 @@ jobs:
           sh build-info/check.sh "$@" output/build-info/rpi-uefi/build.json
 
       - name: Build and push stage image
+        if: steps.inputs.outputs.skip != 'true'
         env:
           SHA: ${{ steps.sha.outputs.sha }}
+          INPUTS_TAG: ${{ steps.inputs.outputs.tag }}
           TAG_LATEST: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.ref == '') }}
         run: |
           set -eu
@@ -152,21 +171,31 @@ jobs:
           cp -r output/build-info stage-context/tftp/build-info
           cp rpi-uefi-build/stage.sh stage-context/stage.sh
           cp build-info/record.sh stage-context/record.sh
-          docker build -f rpi-uefi-build/Dockerfile.stage -t "${IMAGE_NAME}:${SHA}" stage-context
+          set -a
+          . ./build.env
+          set +a
+          . build-info/settings.sh
+          stage_args=()
+          for name in $(settings_args rpi-uefi-build/Dockerfile.stage); do stage_args+=(--build-arg "$name"); done
+          docker build "${stage_args[@]}" -f rpi-uefi-build/Dockerfile.stage -t "${IMAGE_NAME}:${SHA}" stage-context
           docker push "${IMAGE_NAME}:${SHA}"
           if [ "${TAG_LATEST}" = "true" ]; then
+            # marks these build inputs as built (see the check step)
+            docker tag "${IMAGE_NAME}:${SHA}" "${IMAGE_NAME}:${INPUTS_TAG}"
+            docker push "${IMAGE_NAME}:${INPUTS_TAG}"
             docker tag "${IMAGE_NAME}:${SHA}" "${IMAGE_NAME}:latest"
             docker push "${IMAGE_NAME}:latest"
           fi
 
       - uses: actions/upload-artifact@v4
+        if: steps.inputs.outputs.skip != 'true'
         with:
           name: rpi-uefi-${{ steps.sha.outputs.sha }}
           path: stage-context/uefi/
           retention-days: 30
 
       - name: Pin the image in the stacks repository
-        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.ref == '')
+        if: steps.inputs.outputs.skip != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.ref == '')
         uses: ./.github/actions/pin-in-stacks
         with:
           key: RPI_UEFI_IMAGE_TAG

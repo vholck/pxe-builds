@@ -1,9 +1,15 @@
+# check=skip=InvalidDefaultArgInFrom
 # iSCSI target (ISCSI_ENABLED=1): one network disk per machine. User-space
 # tgt, so the host needs no kernel iSCSI target (LIO) or module, and the
 # container is not privileged.
 # Built by .github/workflows/build-iscsi.yml; by hand:
-#   docker build --build-context build-info=build-info -t local/pxe-iscsi iscsi-build
-FROM debian:trixie-slim
+#   set -a; . ./build.env; set +a; . build-info/settings.sh
+#   docker build $(settings_args iscsi-build/Dockerfile | sed 's/^/--build-arg /') \
+#     --build-context build-info=build-info -t local/pxe-iscsi iscsi-build
+# Base image: name:tag@digest from build.env, without a default (build.env
+# is its only source; hence the check skipped in the first line)
+ARG IMAGE_DEBIAN_TRIXIE
+FROM ${IMAGE_DEBIAN_TRIXIE}
 
 # tgt: the iSCSI target (tgtd) and its admin tool (tgtadm); qemu-utils for
 # qemu-img (empty disks; converting other image formats by hand); jq for the

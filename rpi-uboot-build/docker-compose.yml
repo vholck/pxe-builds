@@ -35,9 +35,10 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      # the build.env settings the Dockerfile takes as ARG (U-Boot, device
-      # tree sources, Trusted Firmware-A)
+      # the build.env settings the Dockerfile takes as ARG (base image,
+      # U-Boot, device tree sources, Trusted Firmware-A)
       args:
+        - IMAGE_UBUNTU_2404
         - UBOOT_TAG
         - UBOOT_COMMIT
         - RPI_DT_TAG

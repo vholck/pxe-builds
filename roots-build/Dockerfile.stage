@@ -1,10 +1,16 @@
+# check=skip=InvalidDefaultArgInFrom
 # Small generic stage image for the root file systems built by
 # .github/workflows/build-roots.yml: downloads one pinned root from the
 # release assets and unpacks it into the NFS server's ro/ directory
 # (stage.sh, README.md). Built in CI by the same workflow; by hand:
-#   docker build --build-context build-info=build-info \
+#   set -a; . ./build.env; set +a; . build-info/settings.sh
+#   docker build $(settings_args roots-build/Dockerfile.stage | sed 's/^/--build-arg /') \
+#     --build-context build-info=build-info \
 #     -f roots-build/Dockerfile.stage -t local/roots-stage roots-build
-FROM alpine:3.24
+# Base image: name:tag@digest from build.env, without a default (build.env
+# is its only source; hence the check skipped in the first line)
+ARG IMAGE_ALPINE
+FROM ${IMAGE_ALPINE}
 
 # GNU tar (busybox tar has no extended attributes, so file capabilities would
 # be lost), zstd, curl; jq for the image's records (README "Records")

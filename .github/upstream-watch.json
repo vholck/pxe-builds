@@ -1,5 +1,5 @@
 {
-  "_comment": "Watch list for .github/workflows/upstream-watch.yml. One entry per thing to follow; 'row' names the UPSTREAM-TRACKING.md row it belongs to. Types: patchwork-series, patchwork-search, github-item, github-search, github-branches (optional 'skip': regex on branch names to leave out), github-commits (every new commit with its full message; optional 'paths': regex on file paths, each commit names the files it changes that match), github-file, github-tags, github-releases (optional 'match': regex on the tag), web-index ('url' and 'match': every match of the regex on that page). Add an entry with every new tracker row.",
+  "_comment": "Watch list for .github/workflows/upstream-watch.yml. One entry per thing to follow; 'row' names the UPSTREAM-TRACKING.md row it belongs to. Types: patchwork-series, patchwork-search, github-item, github-search, github-branches (optional 'skip': regex on branch names to leave out), github-commits (every new commit with its full message; optional 'paths': regex on file paths, each commit names the files it changes that match), github-file, github-tags, github-releases (optional 'match': regex on the tag), web-index ('url' and 'match': every match of the regex on that page), registry-digest ('image': name:tag; the digest the registry gives for the tag, compared with the digest build.env pins, or the file named in optional 'pinned_in'). Add an entry with every new tracker row.",
   "watch": [
     { "id": "uboot-series-rpi5-pcie", "type": "patchwork-series", "server": "https://patchwork.ozlabs.org", "series": 506901, "row": "U-Boot rpi5 RP1 set" },
     { "id": "uboot-series-rpi5-almost-complete", "type": "patchwork-series", "server": "https://patchwork.ozlabs.org", "series": 525225, "row": "U-Boot rpi5 RP1 set" },
@@ -113,6 +113,15 @@
     { "id": "ubuntu-resolute-kernel-updates", "type": "web-index", "url": "https://api.launchpad.net/devel/ubuntu/+archive/primary?ws.op=getPublishedSources&source_name=linux-meta&exact_match=true&distro_series=https://api.launchpad.net/devel/ubuntu/resolute&pocket=Updates&status=Published", "match": "\"source_package_version\": \"[^\"]+\"", "row": "Ubuntu archive date pin (roots-local recipe ubuntu, ROOT_UBUNTU_AMD64_VERSION)" },
 
     { "id": "golang-releases", "type": "web-index", "url": "https://go.dev/dl/?mode=json", "match": "go1[.][0-9]+[.][0-9]+", "row": "Go builder image pin (ui-build)" },
+
+    { "id": "image-alpine", "type": "registry-digest", "image": "alpine:3.24", "row": "Base images pinned by digest" },
+    { "id": "image-debian-trixie", "type": "registry-digest", "image": "debian:trixie-slim", "row": "Base images pinned by digest" },
+    { "id": "image-debian-bookworm", "type": "registry-digest", "image": "debian:bookworm-slim", "row": "Base images pinned by digest" },
+    { "id": "image-ubuntu-2404", "type": "registry-digest", "image": "ubuntu:24.04", "row": "Base images pinned by digest" },
+    { "id": "image-ubuntu-2204", "type": "registry-digest", "image": "ubuntu:22.04", "row": "Base images pinned by digest" },
+    { "id": "image-fedora", "type": "registry-digest", "image": "registry.fedoraproject.org/fedora:43", "row": "Base images pinned by digest" },
+    { "id": "image-go", "type": "registry-digest", "image": "golang:1.27.5-alpine3.24", "row": "Base images pinned by digest" },
+    { "id": "image-binfmt", "type": "registry-digest", "image": "tonistiigi/binfmt:qemu-v10.2.3-68", "pinned_in": "roots-build/get-debian-root.sh", "row": "Base images pinned by digest" },
 
     { "id": "proxmox-ve-iso", "type": "web-index", "url": "https://download.proxmox.com/iso/SHA256SUMS", "match": "proxmox-ve_[0-9]+[.][0-9]+-[0-9]+[.]iso", "row": "Proxmox VE ISO (proxmox-build)" },
     { "id": "proxmox-auto-install-assistant", "type": "web-index", "url": "http://download.proxmox.com/debian/pve/dists/trixie/pve-no-subscription/binary-amd64/Packages", "match": "proxmox-auto-install-assistant_[^_/ ]+_amd64[.]deb", "row": "Proxmox VE ISO (proxmox-build)" },

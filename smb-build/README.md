@@ -2,7 +2,7 @@
 
 An SMB file server for installation media: one read-only share from which an installer started over the network reads its files. Made for Windows Setup run from Windows PE (booted with iPXE and wimboot), which cannot install from HTTP. It runs [Samba](https://www.samba.org/) (`smbd` only: no NetBIOS, no Active Directory, no printing).
 
-Image: `ghcr.io/vholck/pxe-builds/smb` (tags: the commit SHA and `latest`). Built by [build-smb.yml](../.github/workflows/build-smb.yml); by hand, from the top of the repository: `docker build --build-context build-info=build-info -t local/pxe-smb smb-build`.
+Image: `ghcr.io/vholck/pxe-builds/smb` (tags: the commit SHA and `latest`). Built by [build-smb.yml](../.github/workflows/build-smb.yml); by hand, from the top of the repository (the base image, `IMAGE_DEBIAN_TRIXIE`, comes from [build.env](../build.env)): `set -a; . ./build.env; set +a; . build-info/settings.sh`, then `docker build $(settings_args smb-build/Dockerfile | sed 's/^/--build-arg /') --build-context build-info=build-info -t local/pxe-smb smb-build`.
 
 ## The share
 

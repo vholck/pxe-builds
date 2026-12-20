@@ -2,7 +2,7 @@
 
 An iSCSI target for machines that boot from a network disk: one disk file per machine, served over iSCSI from a host directory. It runs [tgt](https://github.com/fujita/tgt), a user-space target, so the host needs no kernel iSCSI target (LIO) or module, and the container is not privileged. The image also has `iscsi-disk`, a tool that makes, copies and deletes the disks.
 
-Image: `ghcr.io/vholck/pxe-builds/iscsi` (tags: the commit SHA and `latest`). Built by [build-iscsi.yml](../.github/workflows/build-iscsi.yml); by hand, from the top of the repository: `docker build --build-context build-info=build-info -t local/pxe-iscsi iscsi-build`.
+Image: `ghcr.io/vholck/pxe-builds/iscsi` (tags: the commit SHA and `latest`). Built by [build-iscsi.yml](../.github/workflows/build-iscsi.yml); by hand, from the top of the repository (the base image, `IMAGE_DEBIAN_TRIXIE`, comes from [build.env](../build.env)): `set -a; . ./build.env; set +a; . build-info/settings.sh`, then `docker build $(settings_args iscsi-build/Dockerfile | sed 's/^/--build-arg /') --build-context build-info=build-info -t local/pxe-iscsi iscsi-build`.
 
 ## Disks and targets
 

@@ -1,6 +1,7 @@
 // Upstream watch: follows the entries of .github/upstream-watch.json (posted
 // patch series, Patchwork searches, GitHub PRs/issues/searches, fork branches,
-// master files, tags and releases, matches on other web pages) and reports what changed since the last run.
+// master files, tags and releases, matches on other web pages, the digest a
+// container image tag points to) and reports what changed since the last run.
 //
 // State lives in one GitHub issue labelled "upstream-watch" (a compressed
 // snapshot in an HTML comment of its body). A change is posted as a comment
@@ -250,7 +251,67 @@ async function webIndex(e) {
   return { value: Object.fromEntries(found.map((f) => [f, true])), link: e.url };
 }
 
+// A container image tag ('image': name:tag, as in build.env): the digest the
+// registry gives for it now (the multi-architecture index), asked with HEAD
+// and an anonymous token, so it counts as no pull. A registry moves a tag to
+// a new build (security updates) without a new tag name; the images here are
+// pinned by digest (build.env, "Base images"), so a move is reported with the
+// digest pinned now.
+const MANIFEST_TYPES = [
+  'application/vnd.oci.image.index.v1+json',
+  'application/vnd.docker.distribution.manifest.list.v2+json',
+  'application/vnd.oci.image.manifest.v1+json',
+  'application/vnd.docker.distribution.manifest.v2+json',
+].join(', ');
+
+function imageParts(image) {
+  const at = image.lastIndexOf(':');
+  const name = image.slice(0, at);
+  const tag = image.slice(at + 1);
+  const first = name.split('/')[0];
+  if (name.includes('/') && (first.includes('.') || first.includes(':') || first === 'localhost'))
+    return { registry: first, repo: name.slice(first.length + 1), tag };
+  return { registry: 'registry-1.docker.io', repo: name.includes('/') ? name : `library/${name}`, tag };
+}
+
+// the digest the repository pins the image to: in build.env, or in the file
+// the entry names as 'pinned_in' (an image only scripts run)
+function pinnedDigest(image, file) {
+  if (!fs.existsSync(file)) return null;
+  const quoted = image.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+  const m = fs.readFileSync(file, 'utf8').match(new RegExp(`(?:^|[=\\s"])${quoted}@(sha256:[0-9a-f]{64})`, 'm'));
+  return m ? m[1] : null;
+}
+
+async function registryDigest(e) {
+  const { registry, repo, tag } = imageParts(e.image);
+  const url = `https://${registry}/v2/${repo}/manifests/${encodeURIComponent(tag)}`;
+  const headers = { Accept: MANIFEST_TYPES, 'User-Agent': 'upstream-watch (github.com/' + (REPO || 'local') + ')' };
+  let res = await fetch(url, { method: 'HEAD', headers, signal: AbortSignal.timeout(60000) });
+  if (res.status === 401) {
+    // anonymous token: Bearer realm="...",service="...",scope="..."
+    const auth = res.headers.get('www-authenticate') || '';
+    const param = (k) => (auth.match(new RegExp(`${k}="([^"]*)"`)) || [])[1];
+    const realm = param('realm');
+    if (!realm) throw new Error(`HEAD ${url}: 401 without a token realm`);
+    const q = new URLSearchParams({ scope: param('scope') || `repository:${repo}:pull` });
+    if (param('service')) q.set('service', param('service'));
+    const tok = await http(`${realm}?${q}`);
+    res = await fetch(url, { method: 'HEAD', headers: { ...headers, Authorization: `Bearer ${tok.token || tok.access_token}` }, signal: AbortSignal.timeout(60000) });
+  }
+  if (res.status === 404) return { value: { missing: true }, label: e.image };
+  if (!res.ok) throw new Error(`HEAD ${url}: HTTP ${res.status}`);
+  const digest = res.headers.get('docker-content-digest');
+  if (!digest) throw new Error(`HEAD ${url}: no Docker-Content-Digest`);
+  const pinned = pinnedDigest(e.image, e.pinned_in || 'build.env');
+  return {
+    value: { digest },
+    label: `${e.image} at ${digest.slice(0, 19)}…${pinned ? (pinned === digest ? ' (the pinned digest)' : `; pinned: ${pinned.slice(0, 19)}…`) : ''}`,
+  };
+}
+
 const HANDLERS = {
+  'registry-digest': registryDigest,
   'patchwork-series': patchworkSeries,
   'patchwork-search': patchworkSearch,
   'github-item': githubItem,
@@ -303,6 +364,10 @@ function diff(e, old, now) {
       break;
     case 'github-commits':
       if (old.head !== v.head) lines.push(...commitLines(e, now));
+      break;
+    case 'registry-digest':
+      if (old.missing !== v.missing) lines.push(v.missing ? '**tag is gone** from the registry' : 'tag exists again');
+      else if (old.digest !== v.digest) lines.push(`**tag moved** to \`${v.digest}\` (was \`${old.digest}\`): take the new digest where the image is pinned (${e.pinned_in || 'build.env'}), which rebuilds the images built on it`);
       break;
     case 'github-file':
       if (old.missing !== v.missing) lines.push(v.missing ? 'file is gone' : 'file exists again');

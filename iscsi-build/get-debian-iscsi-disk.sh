@@ -41,6 +41,9 @@ DATA=${1:?usage: get-debian-iscsi-disk.sh <pxe data dir> <ssh public key file> [
 KEY=${2:?usage: get-debian-iscsi-disk.sh <pxe data dir> <ssh public key file> [name]}
 NAME=${3:-debian}
 SIZE=${DISK_SIZE:-4G}
+# Container the disk is prepared in: name:tag@digest, the value of
+# IMAGE_DEBIAN_TRIXIE in build.env (lint checks that the two agree)
+DEBIAN_IMAGE=debian:trixie-slim@sha256:353279db7fe205451ab3aaf24621c31ce51c344b72fc8a1e9e8003dc03833747
 
 [ -d "$DATA" ] || { echo "no directory $DATA" >&2; exit 1; }
 [ -f "$KEY" ] || { echo "no file $KEY" >&2; exit 1; }
@@ -53,7 +56,7 @@ KEY=$(cd "$(dirname "$KEY")" && pwd)/$(basename "$KEY")
 docker run --rm -i --privileged -v /dev:/dev -v "$DATA:/data" -v "$KEY:/key.pub:ro" \
   -e NAME="$NAME" -e SIZE="$SIZE" -e OWNER="$(id -u):$(id -g)" \
   -e ROOT_PASSWORD_HASH="${ROOT_PASSWORD_HASH:-}" \
-  debian:trixie-slim sh -eu <<'EOF'
+  "$DEBIAN_IMAGE" sh -eu <<'EOF'
 export DEBIAN_FRONTEND=noninteractive
 dir=/data/iscsi/base
 out=$dir/$NAME.raw

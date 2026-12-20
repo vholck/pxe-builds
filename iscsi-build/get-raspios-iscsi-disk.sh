@@ -46,6 +46,12 @@ NAME=${3:-raspios}
 SIZE=${DISK_SIZE:-8G}
 DISK_ID=${DISK_ID:-0x15c51005}
 URL=${RASPIOS_URL:-https://downloads.raspberrypi.com/raspios_lite_arm64_latest}
+# Container the disk is prepared in: name:tag@digest, the value of
+# IMAGE_DEBIAN_TRIXIE in build.env (lint checks that the two agree)
+DEBIAN_IMAGE=debian:trixie-slim@sha256:353279db7fe205451ab3aaf24621c31ce51c344b72fc8a1e9e8003dc03833747
+# Registers and removes QEMU user emulation: name:tag@digest (lint checks
+# that every copy of it in the repository agrees)
+BINFMT_IMAGE=tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
 
 [ -d "$DATA" ] || { echo "no directory $DATA" >&2; exit 1; }
 [ -f "$KEY" ] || { echo "no file $KEY" >&2; exit 1; }
@@ -79,7 +85,7 @@ if [ "$(uname -m)" != aarch64 ]; then
   mkdir -p "$QEMU_USERS"
   if [ ! -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]; then
     echo "registering QEMU for arm64 programs (removed again at the end)"
-    docker run --rm --privileged tonistiigi/binfmt:qemu-v10.2.3-68 --install arm64 >/dev/null
+    docker run --rm --privileged "$BINFMT_IMAGE" --install arm64 >/dev/null
     : > "$QEMU_USERS/registered"
   fi
   : > "$QEMU_USERS/$$"
@@ -98,7 +104,7 @@ cleanup() {
   done
   if [ "$others" = 0 ]; then
     if [ -e "$QEMU_USERS/registered" ]; then
-      docker run --rm --privileged tonistiigi/binfmt:qemu-v10.2.3-68 --uninstall qemu-aarch64 >/dev/null 2>&1 || true
+      docker run --rm --privileged "$BINFMT_IMAGE" --uninstall qemu-aarch64 >/dev/null 2>&1 || true
     fi
     rm -rf "$QEMU_USERS"
   fi
@@ -109,7 +115,7 @@ trap cleanup EXIT
 docker run --rm -i --privileged -v /dev:/dev -v "$DATA:/data" -v "$KEY:/key.pub:ro" \
   -e NAME="$NAME" -e SIZE="$SIZE" -e DISK_ID="$DISK_ID" -e URL="$URL" \
   -e OWNER="$(id -u):$(id -g)" -e ROOT_PASSWORD_HASH="${ROOT_PASSWORD_HASH:-}" \
-  debian:trixie-slim sh -eu <<'EOF'
+  "$DEBIAN_IMAGE" sh -eu <<'EOF'
 export DEBIAN_FRONTEND=noninteractive
 apt-get -q update >/dev/null
 apt-get -q -y --no-install-recommends install curl ca-certificates xz-utils qemu-utils fdisk e2fsprogs openssh-client >/dev/null

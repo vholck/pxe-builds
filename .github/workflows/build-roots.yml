@@ -17,6 +17,10 @@ on:
       - roots-build/**
       - .github/workflows/build-roots.yml
       - build-info/record.sh
+      # the stage image's base image (IMAGE_ALPINE): rebuilt only when that
+      # value changes ("What to build")
+      - build.env
+      - build-info/settings.sh
       # documentation only: no rebuild
       - '!**.md'
   schedule:
@@ -93,8 +97,16 @@ jobs:
                 changed=$(git diff --name-only "$BEFORE" HEAD)
                 echo "$changed"
                 if echo "$changed" | grep -qE '^(roots-build/(get-debian-root|check-root)\.sh|\.github/workflows/build-roots\.yml)$'; then roots=true; fi
-                if echo "$changed" | grep -qE '^(roots-build/(stage\.sh|lib\.sh|Dockerfile\.stage)|build-info/record\.sh|\.github/workflows/build-roots\.yml)$'; then stage=true; fi
+                if echo "$changed" | grep -qE '^(roots-build/(stage\.sh|lib\.sh|Dockerfile\.stage)|build-info/(record|settings)\.sh|\.github/workflows/build-roots\.yml)$'; then stage=true; fi
                 if echo "$changed" | grep -qE '^(roots-build/(local-run\.sh|lib\.sh|Dockerfile\.local|local/.*)|build-info/record\.sh|\.github/workflows/build-roots\.yml)$'; then local=true; fi
+                # build.env holds the settings of every image: the stage image
+                # is rebuilt only when one it declares as ARG changed
+                if echo "$changed" | grep -qx build.env; then
+                  . build-info/settings.sh
+                  for name in $(settings_args roots-build/Dockerfile.stage); do
+                    if [ "$(git show "$BEFORE:build.env" | grep "^$name=")" != "$(grep "^$name=" build.env)" ]; then stage=true; fi
+                  done
+                fi
               fi ;;
           esac
           echo "roots=$roots stage=$stage local=$local"
@@ -289,7 +301,16 @@ jobs:
           BUILT_BY_RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -eu
-          docker build --build-context build-info=build-info \
+          # build settings (the base image) from build.env: every build.env
+          # setting the Dockerfile declares as ARG, passed by name (docker
+          # takes the value from the environment)
+          set -a
+          . ./build.env
+          set +a
+          . build-info/settings.sh
+          settings=()
+          for name in $(settings_args roots-build/Dockerfile.stage); do settings+=(--build-arg "$name"); done
+          docker build "${settings[@]}" --build-context build-info=build-info \
             --build-arg BUILT_BY_REPOSITORY="$BUILT_BY_REPOSITORY" \
             --build-arg BUILT_BY_COMMIT="$SHA" \
             --build-arg BUILT_BY_RUN="$BUILT_BY_RUN" \
