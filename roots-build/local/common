@@ -1,0 +1,236 @@
+#!/bin/sh
+# Shared by the recipes of the roots-local image (local/<name>.sh): sourced by
+# a recipe, runs nothing by itself. A change here changes the recipe id of
+# every recipe that names this file on its "# recipe-files:" line, so their
+# roots are built again at the next start.
+#
+# local-run.sh has set, before a recipe runs: OUT, RO, WORK (the empty work
+# directory on the same file system as ro/), JOBS (parallel jobs that fit the
+# CPU limit), RECIPE_ID, and lib.sh's functions (log, die, ...).
+#
+# Functions:
+#   quiet CMD...            runs CMD; its output only when it fails (last 30
+#                           lines)
+#   fetch URL FILE          downloads URL to FILE (retries); dies naming URL
+#   fetch_text URL          prints URL's content (retries); non-zero on
+#                           failure (call it as x=$(fetch_text URL) || die)
+#   check_sha256 FILE SUM   dies unless FILE has the SHA-256 SUM
+#   check_sig KEYRING SIG FILE
+#                           dies unless SIG is a good signature of FILE by a
+#                           key in KEYRING (gpgv)
+#   image_copy IMG ROOT     copies the root partition (2) of the disk image
+#                           IMG into ROOT and its boot partition (1) into
+#                           ROOT/boot/firmware; detaches the image again
+#   chroot_up ROOT          mounts proc, sys, dev, dev/pts and a tmpfs on run
+#                           in ROOT, gives it this container's name servers
+#                           and stops package scripts from starting services
+#   chroot_down ROOT        undoes chroot_up (also safe when it half ran)
+#   in_root ROOT CMD...     runs CMD in ROOT with a clean environment (and,
+#                           when FK_MACHINE is set, FK_MACHINE and
+#                           FK_FORCE=yes for flash-kernel, which otherwise
+#                           does nothing in a container or chroot)
+#   apt_upgrade ROOT        apt-get update and full-upgrade in ROOT, then
+#                           checks that nothing is left to upgrade
+#   boot_files_readable ROOT FILE...
+#                           dies unless every FILE (relative to ROOT) is
+#                           readable by everyone
+#   finish_root ROOT        what every root gets at the end: the name server
+#                           link, an empty machine ID, no fixed hostname, no
+#                           SSH key for root; fails when an account has a
+#                           password or the root a key
+#   write_record ROOT KEY=VALUE...
+#                           writes /etc/pxe-root-build
+#   recipe_cleanup          unmounts and detaches what the functions above
+#                           left mounted or attached; local-run.sh calls it
+#                           when a recipe ends, also when it failed
+
+CURL="curl -fsSL --retry 3 --retry-delay 5 --connect-timeout 30"
+
+quiet() {
+  "$@" > "$WORK/step.log" 2>&1 || {
+    _q=$?
+    tail -n 30 "$WORK/step.log" >&2
+    rm -f "$WORK/step.log"
+    return "$_q"
+  }
+  rm -f "$WORK/step.log"
+}
+
+fetch() {
+  # shellcheck disable=SC2086 # CURL holds several words
+  $CURL -o "$2" "$1" || { rm -f "$2"; die "cannot download $1"; }
+}
+
+fetch_text() {
+  # shellcheck disable=SC2086 # CURL holds several words
+  $CURL "$1"
+}
+
+check_sha256() {
+  _cs=$(sha256sum "$1" | cut -d' ' -f1)
+  [ "$_cs" = "$2" ] || { rm -f "$1"; die "SHA-256 mismatch for ${1##*/}: published $2, downloaded $_cs; the download is deleted"; }
+}
+
+check_sig() {
+  gpgv --keyring "$1" "$2" "$3" > "$WORK/gpgv.log" 2>&1 || {
+    cat "$WORK/gpgv.log" >&2
+    rm -f "$3"
+    die "no good signature of ${3##*/} by a key in ${1##*/}; the download is deleted"
+  }
+  log "signature: $(sed -n 's/^gpgv: \(Good signature.*\)/\1/p' "$WORK/gpgv.log" | head -n 1) ($(sed -n 's/^gpgv: *using [A-Z]* key \([0-9A-F]*\)/key \1/p' "$WORK/gpgv.log" | head -n 1))"
+  rm -f "$WORK/gpgv.log"
+}
+
+# The loop device and mounts of image_copy, for recipe_cleanup
+IMG_LOOP=
+IMG_MNT=
+
+image_copy() {
+  IMG_MNT=$WORK/mnt
+  mkdir -p "$IMG_MNT/boot" "$IMG_MNT/root"
+  IMG_LOOP=$(losetup -fP --show -r "$1") || die "cannot attach ${1##*/} to a loop device (is the container privileged, with the host's /dev mounted?)"
+  # The partitions' device nodes appear in the host's /dev a moment later
+  _n=0
+  until [ -b "${IMG_LOOP}p2" ]; do
+    _n=$((_n + 1))
+    [ "$_n" -le 50 ] || die "${IMG_LOOP}p2 did not appear (the host's /dev must be mounted on /dev)"
+    sleep 0.2
+  done
+  mount -o ro "${IMG_LOOP}p1" "$IMG_MNT/boot"
+  mount -o ro "${IMG_LOOP}p2" "$IMG_MNT/root"
+  log "copying the image's root file system"
+  # -aH: owners (numeric), modes, links, devices. No -X/-A (extended
+  # attributes, ACLs), on purpose: an NFS client sees no extended attributes,
+  # file capabilities (security.capability) included, so a copy with them
+  # would differ from what the machines get. ping works without its
+  # capability (net.ipv4.ping_group_range); a program that needs one must
+  # run as root. Files that apt installs in the chroot afterwards keep theirs.
+  rsync -aH --numeric-ids "$IMG_MNT/root/" "$2/"
+  # The boot partition's files (kernels, initramfs, device trees) as plain
+  # files in /boot/firmware: iPXE loads kernel and initramfs from there over
+  # NFS, and the system's own hooks replace them at a kernel update.
+  mkdir -p "$2/boot/firmware"
+  rsync -rt "$IMG_MNT/boot/" "$2/boot/firmware/"
+  umount "$IMG_MNT/boot" "$IMG_MNT/root"
+  losetup -d "$IMG_LOOP"
+  IMG_LOOP=
+}
+
+chroot_up() {
+  mount -t proc proc "$1/proc"
+  mount -t sysfs sys "$1/sys"
+  mount --bind /dev "$1/dev"
+  mount -t devpts -o newinstance,ptmxmode=0666 devpts "$1/dev/pts"
+  mount -t tmpfs tmpfs "$1/run"
+  CHROOT=$1
+  # Name servers for apt: this container's, for the build only (finish_root
+  # points /etc/resolv.conf at systemd-resolved's stub again)
+  rm -f "$1/etc/resolv.conf"
+  cat /etc/resolv.conf > "$1/etc/resolv.conf"
+  mkdir -p "$1/run/systemd/resolve"
+  cat /etc/resolv.conf > "$1/run/systemd/resolve/stub-resolv.conf"
+  # No service starts from a package script inside the build
+  printf '#!/bin/sh\nexit 101\n' > "$1/usr/sbin/policy-rc.d"
+  chmod 755 "$1/usr/sbin/policy-rc.d"
+}
+
+chroot_down() {
+  rm -f "$1/usr/sbin/policy-rc.d"
+  for _m in boot/firmware run dev/pts dev sys proc; do
+    if mountpoint -q "$1/$_m" 2>/dev/null; then
+      umount "$1/$_m" || umount -l "$1/$_m"
+    fi
+  done
+  CHROOT=
+}
+
+CHROOT=
+recipe_cleanup() {
+  [ -z "$CHROOT" ] || chroot_down "$CHROOT"
+  if [ -n "$IMG_MNT" ]; then
+    umount "$IMG_MNT/boot" 2>/dev/null || true
+    umount "$IMG_MNT/root" 2>/dev/null || true
+  fi
+  [ -z "$IMG_LOOP" ] || losetup -d "$IMG_LOOP" 2>/dev/null || true
+}
+
+in_root() {
+  _r=$1
+  shift
+  if [ -n "${FK_MACHINE:-}" ]; then
+    chroot "$_r" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8 \
+      DEBIAN_FRONTEND=noninteractive FK_MACHINE="$FK_MACHINE" FK_FORCE=yes "$@"
+  else
+    chroot "$_r" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8 \
+      DEBIAN_FRONTEND=noninteractive "$@"
+  fi
+}
+
+# APT options of every install and upgrade: no questions about changed
+# configuration files (the image's own are kept), and Ubuntu's phased updates
+# taken at once (a build is not a machine that should wait its turn)
+APT_OPTS="-q -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -o APT::Get::Always-Include-Phased-Updates=true"
+
+apt_upgrade() {
+  log "apt-get update and full-upgrade inside the root"
+  quiet in_root "$1" apt-get -q update
+  # shellcheck disable=SC2086 # APT_OPTS holds several words
+  quiet in_root "$1" apt-get $APT_OPTS full-upgrade
+  # shellcheck disable=SC2086
+  _left=$(in_root "$1" apt-get $APT_OPTS -s full-upgrade | grep -c '^Inst ' || true)
+  [ "$_left" = 0 ] || die "after the full-upgrade, $_left packages could still be upgraded"
+}
+
+apt_install() {
+  _r=$1
+  shift
+  # shellcheck disable=SC2086 # APT_OPTS holds several words
+  quiet in_root "$_r" apt-get $APT_OPTS --no-install-recommends install "$@"
+}
+
+boot_files_readable() {
+  _b=$1
+  shift
+  for _f in "$@"; do
+    [ -n "$(find "$_b/$_f" -maxdepth 0 -perm -004 2>/dev/null)" ] \
+      || die "$_f is not readable by everyone: a boot loader that reads it over NFS without root's rights cannot load it"
+  done
+}
+
+finish_root() {
+  # Name servers from DHCP, through systemd-resolved
+  rm -f "$1/etc/resolv.conf"
+  ln -s ../run/systemd/resolve/stub-resolv.conf "$1/etc/resolv.conf"
+  # Empty machine ID: every machine makes its own at boot, and no boot counts
+  # as a "first boot" (which would apply systemd's presets on a shared root
+  # at every boot). D-Bus's copy goes too: with an empty /etc/machine-id
+  # systemd takes the ID from there, and every machine would have the same.
+  : > "$1/etc/machine-id"
+  rm -f "$1/var/lib/dbus/machine-id"
+  # No fixed hostname: it would win over the one from the kernel command line
+  # that names the machines on a shared root
+  rm -f "$1/etc/hostname"
+  # No key: the boot script hands one in as the systemd credential
+  # ssh.authorized_keys.root
+  rm -f "$1/root/.ssh/authorized_keys"
+  # No account may log in with a password, and none without one: a root
+  # built here is for many machines and holds nothing personal
+  _pw=$(awk -F: '$2 == "" || $2 ~ /^\$/ {print $1}' "$1/etc/shadow" | tr '\n' ' ')
+  [ -z "$_pw" ] || die "accounts with a password or an empty password field in the root: $_pw"
+  if ! grep -qs 'ssh\.authorized_keys\.root' "$1/usr/lib/tmpfiles.d/provision.conf"; then
+    log "WARNING: systemd in this root has no tmpfiles line for the credential ssh.authorized_keys.root: a key handed in at boot is not written"
+  fi
+}
+
+write_record() {
+  _wr=$1
+  shift
+  {
+    echo "# Written by the roots-local image when this root was built."
+    for _kv in "$@"; do echo "$_kv"; done
+    echo "RECIPE_ID=$RECIPE_ID"
+    echo "BUILDER_COMMIT=$(jq -r '.built_by.commit // "unknown"' /build-info/build.json 2>/dev/null || echo unknown)"
+    echo "BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  } > "$_wr/etc/pxe-root-build"
+  chmod 644 "$_wr/etc/pxe-root-build"
+}

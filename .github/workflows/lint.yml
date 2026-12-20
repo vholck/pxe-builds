@@ -88,6 +88,10 @@ jobs:
         run: |
           sh .github/scripts/test-roots-stage.sh
 
+      - name: Same initramfs script in the Debian roots and the raspios recipe
+        run: |
+          sh .github/scripts/check-bootif-copies.sh
+
       - name: Workflows (actionlint)
         run: |
           # pinned release: the download script and the binary of the same tag

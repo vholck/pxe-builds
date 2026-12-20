@@ -1,0 +1,62 @@
+#!/bin/sh
+# Put into a root's initramfs (scripts/nfs-top/bootif-final-name) by the
+# recipe raspios.sh of the roots-local image; the same script as the one
+# get-debian-root.sh writes into the Debian roots: change both (the lint's
+# .github/scripts/check-bootif-copies.sh compares them).
+# Waits until the card named by BOOTIF= has the name udev gives it, before
+# initramfs-tools' configure_networking looks it up by its MAC address and
+# keeps the name it finds.
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "${1-}" in prereqs) prereqs; exit 0 ;; esac
+
+[ -n "${BOOTIF-}" ] || exit 0
+# An interface named in ip= (sixth field) is taken by that name: no lookup.
+# shellcheck disable=SC2086 # split at the colons on purpose
+field6() ( IFS=:; set -f; set -- ${IP-}; echo "${6-}" )
+[ -z "$(field6)" ] || exit 0
+
+# shellcheck source=/dev/null # the initramfs's own file
+. /scripts/functions
+
+# 01-aa-bb-cc-dd-ee-ff to aa:bb:cc:dd:ee:ff, as configure_networking does
+mac=
+IFS=-
+# shellcheck disable=SC2086 # split at the dashes on purpose
+for x in ${BOOTIF#*-}; do mac="${mac:+$mac:}$x"; done
+unset IFS
+by_mac() {
+	for d in /sys/class/net/*; do
+		if [ -f "$d/address" ] && [ "$(cat "$d/address")" = "$mac" ]; then
+			echo "${d##*/}"
+			return 0
+		fi
+	done
+	return 1
+}
+uptime_s() { read -r u _ < /proc/uptime; echo "${u%.*}"; }
+nap() { sleep 0.2 2>/dev/null || sleep 1; }
+
+# The card: up to 60 s (configure_networking keeps waiting after that).
+end=$(( $(uptime_s) + 60 ))
+until first=$(by_mac); do
+	[ "$(uptime_s)" -lt "$end" ] || exit 0
+	nap
+done
+# udev is done with the card when its event queue is empty: the rename, if
+# any, has happened then. The pause covers the moment between the card's
+# appearance in /sys and the kernel's event for it.
+nap
+end=$(( $(uptime_s) + 60 ))
+until wait_for_udev 10; do
+	if [ "$(uptime_s)" -ge "$end" ]; then
+		log_warning_msg "boot interface $mac: udev still busy after 60 s; going on as $(by_mac)"
+		exit 0
+	fi
+done
+now=$(by_mac)
+if [ "$now" != "$first" ]; then
+	log_success_msg "boot interface $mac: $first is now $now (renamed by udev before the network is set up)"
+else
+	log_success_msg "boot interface $mac: $now"
+fi

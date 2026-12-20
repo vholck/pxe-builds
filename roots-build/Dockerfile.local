@@ -1,10 +1,36 @@
 # Local build image: builds root file systems on the host where it runs,
 # from the distributor's own download, into an NFS server's ro/ directory
-# (local-run.sh, lib.sh, README.md "Local build image"). Built in CI by
-# .github/workflows/build-roots.yml for linux/amd64 and linux/arm64; by
-# hand, from the top of the repository:
+# (local-run.sh, lib.sh, the recipes in local/, README.md "Local build
+# image"). Built in CI by .github/workflows/build-roots.yml for linux/amd64
+# and linux/arm64; by hand, from the top of the repository:
 #   docker build --build-context build-info=build-info \
 #     -f roots-build/Dockerfile.local -t local/roots-local roots-build
+
+# The keys the recipes check downloads with, each pinned by its fingerprint;
+# the build fails when a key file holds another key or misses one.
+FROM debian:trixie-slim AS keys
+RUN apt-get -q update \
+ && apt-get -q -y install --no-install-recommends ca-certificates curl gpg gpg-agent \
+ && rm -rf /var/lib/apt/lists/*
+# fingerprints FILE: the primary key fingerprints in a key file, sorted
+RUN printf '%s\n' '#!/bin/sh' \
+      'gpg --show-keys --with-colons "$1" | awk -F: '"'"'$1 == "pub" { p = 1; next } $1 == "fpr" && p { print $10; p = 0 }'"'"' | sort | tr "\n" " "' \
+      > /usr/local/bin/fingerprints \
+ && chmod 755 /usr/local/bin/fingerprints
+RUN mkdir /keys
+# Raspberry Pi Downloads Signing Key: F4AADD86... (made 2025-11-24, signs the
+# images since 2025-11-24) and 54C3DD61... (2017, the images before). Not in
+# any distribution's package: fetched from keyserver.ubuntu.com by
+# fingerprint, and the fingerprints checked.
+RUN export GNUPGHOME="$(mktemp -d)" \
+ && for f in F4AADD86C4687D69AE04543E796C114AD12B2292 54C3DD610D9D1B4AF82A37758738CD6B956F460C; do \
+      curl -fsSL --retry 3 "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x$f" | gpg -q --import; \
+    done \
+ && gpg -q --export --export-options export-minimal \
+      F4AADD86C4687D69AE04543E796C114AD12B2292 54C3DD610D9D1B4AF82A37758738CD6B956F460C > /keys/raspberrypi-downloads.gpg \
+ && [ "$(fingerprints /keys/raspberrypi-downloads.gpg)" = "54C3DD610D9D1B4AF82A37758738CD6B956F460C F4AADD86C4687D69AE04543E796C114AD12B2292 " ] \
+ && rm -rf "$GNUPGHOME"
+
 FROM debian:trixie-slim
 
 # QEMU user emulation (static binaries) for a root of another architecture
@@ -13,7 +39,9 @@ FROM debian:trixie-slim
 # registers under its own name. Of the 40 architectures qemu-user ships only
 # the two the roots are for are kept (dpkg path filters: about 30 MB instead
 # of 600 MB); each image has the other one's (an amd64 image has no
-# qemu-x86_64.conf). jq for the records.
+# qemu-x86_64.conf). jq for the records. For the recipes: curl and
+# ca-certificates (downloads), gpgv (signatures), xz-utils, rsync (copy of
+# an image's partitions).
 RUN printf '%s\n' \
       'path-exclude=/usr/bin/qemu-*' \
       'path-include=/usr/bin/qemu-aarch64' \
@@ -27,11 +55,23 @@ RUN printf '%s\n' \
       > /etc/dpkg/dpkg.cfg.d/roots-local-qemu \
  && apt-get -q update \
  && apt-get -q -y install --no-install-recommends jq qemu-user qemu-user-binfmt \
+      ca-certificates curl gpgv xz-utils rsync \
  && rm -rf /var/lib/apt/lists/* \
  && case "$(uname -m)" in x86_64) other=aarch64 ;; aarch64) other=x86_64 ;; *) echo "no build for $(uname -m)" >&2; exit 1 ;; esac \
  && conf=/usr/lib/binfmt.d/qemu-$other.conf \
  && case "$(cut -d: -f8 "$conf")" in *F*) ;; *) echo "$conf has no F flag" >&2; exit 1 ;; esac \
  && "$(cut -d: -f7 "$conf")" --version | head -n 1
+
+# local-run.sh sources lib.sh from its own directory and finds the recipes,
+# their files and the keys in local/ beside it; each recipe's id (a hash of
+# its files) is written now, as local/<name>.id
+COPY lib.sh local-run.sh /roots-local/
+COPY local/ /roots-local/local/
+COPY --from=keys /keys/ /roots-local/local/keys/
+# (modes as in git whatever the checkout gave: a build from a Windows
+# checkout copies every file as 777)
+RUN chmod -R u=rwX,go=rX /roots-local \
+ && sh /roots-local/local-run.sh --recipe-ids
 
 # What the image was built from (/build-info/build.json; local-run.sh copies
 # it next to the NFS data). The three arguments come from the CI workflow.
@@ -44,11 +84,13 @@ RUN . /record.sh \
  && record_component "QEMU user emulation (Debian package qemu-user)" \
       source=https://packages.debian.org/trixie/qemu-user \
       version="$(dpkg-query -W -f '${Version}' qemu-user)" \
+ && record_component "Raspberry Pi Downloads Signing Keys" \
+      source="https://keyserver.ubuntu.com/pks/lookup?op=index&search=0xF4AADD86C4687D69AE04543E796C114AD12B2292" \
+      version="F4AADD86C4687D69AE04543E796C114AD12B2292 54C3DD610D9D1B4AF82A37758738CD6B956F460C" \
+ && for id in /roots-local/local/*.id; do \
+      n=${id##*/}; n=${n%.id}; \
+      record_component "recipe $n" source="roots-build/local/$n.sh" version="$(cat "$id")" || exit 1; \
+    done \
  && record_write_build /build-info
-
-# local-run.sh sources lib.sh from its own directory and finds the recipes
-# in local/ beside it
-COPY lib.sh local-run.sh /roots-local/
-RUN mkdir /roots-local/local
 
 ENTRYPOINT ["/bin/sh", "/roots-local/local-run.sh"]

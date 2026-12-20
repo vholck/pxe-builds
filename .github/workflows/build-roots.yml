@@ -341,7 +341,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build, check and push the local build image (${{ matrix.arch }})
+      - name: Build and check the local build image (${{ matrix.arch }})
         env:
           SHA: ${{ steps.sha.outputs.sha }}
           ARCH: ${{ matrix.arch }}
@@ -364,8 +364,61 @@ jobs:
           if docker run --rm --privileged -v "$out:/out" -e ROOTS_LOCAL=no-such-root "$img"; then
             echo "an unknown root did not fail" >&2; exit 1
           fi
+          # a recipe without its version setting: exit 1, the effect says why
+          if docker run --rm --privileged -v "$out:/out" -e ROOTS_LOCAL=raspios "$img"; then
+            echo "raspios without ROOT_RASPIOS_VERSION did not fail" >&2; exit 1
+          fi
+          jq -e '.settings[] | select(.name == "ROOT_RASPIOS_VERSION") | .effect | startswith("error")' \
+            "$out/build-info/roots-local/settings.json" > /dev/null
           sudo rm -rf "$out"
-          docker push "$img"
+
+      - name: Build the runner's own roots as a test (not published)
+        env:
+          SHA: ${{ steps.sha.outputs.sha }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          # Each recipe whose root has the runner's architecture builds once
+          # for real, without emulation, into a scratch directory that is
+          # deleted afterwards: nothing of a root leaves the runner. A second
+          # start must find the version in place and only move @current.
+          # The versions are test values (old ones stay downloadable;
+          # roots-build/README.md, "Local build image").
+          set -euo pipefail
+          img="${LOCAL_IMAGE}:${SHA}-${ARCH}"
+          case "$ARCH" in
+            amd64) set -- ;;  # no recipe for amd64 roots yet
+            arm64) set -- "raspios ROOT_RASPIOS_VERSION=2026-12-18" ;;
+          esac
+          out="$RUNNER_TEMP/out"
+          for test in "$@"; do
+            name=${test%% *}
+            setting=${test#* }
+            mkdir -p "$out"
+            start=$(date +%s)
+            docker run --rm --privileged -v "$out:/out" -v /dev:/dev \
+              -e ROOTS_LOCAL="$name" -e "$setting" -e ROOT_ACTIVATE=0 "$img"
+            took=$(( $(date +%s) - start ))
+            dir=$(sudo find "$out/ro" -maxdepth 1 -name "$name@*" -type d | head -n 1)
+            ver=${dir##*/}
+            sudo test -f "$out/ro/.$ver.complete"
+            if sudo test -e "$out/ro/$name@current"; then echo "ROOT_ACTIVATE=0 moved $name@current" >&2; exit 1; fi
+            [ "$(sudo stat -c %s "$dir/etc/machine-id")" = 0 ]
+            if sudo find "$dir/root" "$dir/home" -name authorized_keys | grep -q .; then echo "$ver has an SSH key" >&2; exit 1; fi
+            docker run --rm --privileged -v "$out:/out" -v /dev:/dev \
+              -e ROOTS_LOCAL="$name" -e "$setting" "$img" | tee "$RUNNER_TEMP/second.log"
+            grep -q "$ver is in place" "$RUNNER_TEMP/second.log"
+            [ "$(sudo readlink "$out/ro/$name@current")" = "$ver" ]
+            echo "$ver: built in $took s, $(sudo du -sh "$dir" | cut -f1); second start: in place, @current moved" | tee -a "$GITHUB_STEP_SUMMARY"
+            sudo cat "$dir/etc/pxe-root-build"
+            sudo rm -rf "$out"
+          done
+
+      - name: Push the local build image (${{ matrix.arch }})
+        env:
+          SHA: ${{ steps.sha.outputs.sha }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          docker push "${LOCAL_IMAGE}:${SHA}-${ARCH}"
 
   local-image-manifest:
     needs: local-image

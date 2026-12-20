@@ -64,6 +64,7 @@ What is per individual board is decided at run time, not at build time:
 | [netboot.xyz](https://netboot.xyz) | not pinned: the menu is loaded from `boot.netboot.xyz` at boot | [netbootxyz.ipxe](ipxe-build/tftp/ipxe/netbootxyz.ipxe) |
 | [shellcheck](https://github.com/koalaman/shellcheck) and [actionlint](https://github.com/rhysd/actionlint) (the lint every build runs first; not part of any image) | shellcheck `v0.11.0` (release archive, sha256 checked) and actionlint `v1.7.12`, not the runner image's shellcheck: each shellcheck release adds or drops checks (0.11.0 dropped SC2002 from the defaults, 0.12.0 of 2026-12-02 adds SC2336 and SC2337, which six script lines and eight workflow steps here trip), so an image update could stop every build. A bump fixes what the new version reports in the same commit | [.github/workflows/lint.yml](.github/workflows/lint.yml) |
 | [binfmt](https://github.com/tonistiigi/binfmt) (image `tonistiigi/binfmt`, run `--privileged` by two scripts on a host of another architecture, to register QEMU user emulation and to remove it again; not part of any image, and not used by the builds here, which run on native runners) | `qemu-v10.2.3-68` (QEMU 10.2.3; the image `latest` pointed to on 2026-12-11) | [roots-build/get-debian-root.sh](roots-build/get-debian-root.sh), [iscsi-build/get-raspios-iscsi-disk.sh](iscsi-build/get-raspios-iscsi-disk.sh) |
+| [Raspberry Pi OS](https://www.raspberrypi.com/software/operating-systems/) Lite (64-bit), source of the `roots-local` recipe `raspios` | chosen at run time: `ROOT_RASPIOS_VERSION`, the date of an image directory (`2026-12-18`, the newest on 2026-12-20, in the README and the CI test); then upgraded to the archive of the build day. The signing keys are pinned by fingerprint in the image | [roots-build/local/raspios.sh](roots-build/local/raspios.sh), keys in [roots-build/Dockerfile.local](roots-build/Dockerfile.local), test value in [build-roots.yml](.github/workflows/build-roots.yml) |
 | [QEMU](https://www.qemu.org/) user emulation in the `roots-local` image (for a root of another architecture than the host's; only `aarch64` and `x86_64` are kept) | not pinned: Debian trixie's `qemu-user` and `qemu-user-binfmt` when the image is built (1:10.0.13+ds-0+deb13u1 on 2026-12-20), on the image `debian:trixie-slim` by tag like the other Debian-based images; the version is in the image's `build.json` | [roots-build/Dockerfile.local](roots-build/Dockerfile.local) |
 
 ## iPXE (ipxe-build)
@@ -295,12 +296,32 @@ Debian 13 installed with debootstrap from Debian's archive, unmodified packages;
 
 ## Local build image (roots-local)
 
-No root recipe yet; QEMU is Debian's package, unchanged. What [local-run.sh](roots-build/local-run.sh) does differently from Debian's own registration:
+QEMU is Debian's package, unchanged. The recipes change the distributors' systems for a root on NFS as listed below; [roots-build/README.md](roots-build/README.md#local-build-image) has what every root gets. What [local-run.sh](roots-build/local-run.sh) does differently from Debian's own registration:
 
 | What differs | Why | How |
 |---|---|---|
 | QEMU registered under the name `roots-local-qemu-<machine>-<random>` (Debian's `qemu-user-binfmt` line, flags `OPF`, only the name changed), only when the host has no enabled registration for that architecture other than another run's of this image, and removed again at the end; a marker in the data directory names it so that the next start removes one a killed run left | Debian registers `qemu-<machine>` for good through `systemd-binfmt`; a container that runs now and then must leave the host as it found it. Under a shared name, another program (or a second deployment of this image with its own data directory and lock) that finds `qemu-<machine>` would take the registration for its own and lose it when its owner removes it at the end | `local-run.sh` |
 | The build's CPU and memory limits are set from inside the container, on a cgroup below its own, as a share of the host (half its CPUs and memory) unless set | Compose and Docker take fixed limits only, and one image runs on hosts of any size; a container cannot change its own cgroup's limits (`nsdelegate`), only those of a cgroup below it | `local-run.sh` |
+
+Changes in every recipe's root ([roots-build/local/common](roots-build/local/common)):
+
+| What differs | Why | How |
+|---|---|---|
+| `apt-get full-upgrade` at the build, phased updates included, configuration files kept (`confdef`, `confold`); the build fails when anything is left to upgrade | A distributor's image is weeks or months old; a root many machines boot should start with the security updates of the build day. Phased updates (Ubuntu) hold an update back from some machines for days; a build is not such a machine | `apt_upgrade` |
+| Empty `/etc/machine-id`, no `/var/lib/dbus/machine-id`, no `/etc/hostname`, no `/root/.ssh/authorized_keys`; the build fails when an account has a password hash or an empty password field | Many machines share one root: each makes its own ID and takes its name from the kernel command line; the key comes at boot as the systemd credential `ssh.authorized_keys.root`. Raspberry Pi OS's image has the machine ID `uninitialized`, which makes every boot a "first boot" (below) | `finish_root` |
+| `/etc/resolv.conf` points at systemd-resolved's stub | Name servers from DHCP; the image's file would hold the build container's | `finish_root` |
+| Extended attributes (file capabilities) of the image's files are not copied | An NFS client sees none (NFSv3 has no extended attributes), so a copy with them would differ from what the machines get; `ping` works without its capability through `net.ipv4.ping_group_range`. Files apt installs or upgrades in the build keep theirs | `image_copy` (`rsync -aH`, no `-X`) |
+
+`raspios` ([roots-build/local/raspios.sh](roots-build/local/raspios.sh)), from Raspberry Pi OS Lite (64-bit):
+
+| What differs | Why | How |
+|---|---|---|
+| The boot partition's files as plain files in `/boot/firmware/` of the root; `fstab` without the SD card lines; `systemd-growfs-root` masked | No SD card: iPXE loads kernel and initramfs from `/boot/firmware/` over NFS, the system's own hook (`raspi-firmware`'s `z50-raspi-firmware`) replaces them at a kernel update, in the build (a chroot) and on the running machine (`/boot/firmware` on NFS) alike: it asks for a mount point only otherwise | Recipe; checked: the four boot files are the newest kernels of the `rpi-v8` and `rpi-2712` flavours and their initramfs |
+| `MODULES=most` in `initramfs.conf`; `scripts/nfs-top/bootif-final-name` in the initramfs | The image's `dep` looks for the root's block device and fails on an NFS root, which breaks every kernel update; the script is the Debian roots' ([Debian roots](#debian-roots-roots-build)): Raspberry Pi OS's initramfs-tools 0.148.4+rpt2 has the same race | Recipe; [roots-build/local/bootif-final-name](roots-build/local/bootif-final-name), kept the same as the Debian roots' copy by the lint |
+| The wired interfaces by systemd-networkd (`KeepConfiguration=yes`, `ClientIdentifier=mac`), NetworkManager only for the rest (`unmanaged-devices=type:ethernet`); `systemd-network-generator` masked; `wait-online --any` | NetworkManager cannot take over an address it did not set: it leaves the lease the boot loader got to run out, or drops the address and the root with it. The generator would give the `ip=` address to every other interface too | Recipe |
+| `userconfig.service` (first-boot user dialog) masked, a login prompt on `tty1`, cloud-init off, SSH on with host keys made at the build | The dialog waits on the console and holds the boot back; the image starts no login prompt until it has run; the service that makes host keys expects the SD card layout | Recipe |
+| Swap in compressed RAM only (`/etc/rpi/swap.conf.d/50-nfs-root.conf`) | The default adds a 2 GB swap file in `/var`: slow on NFS, impossible on a read-only root | Recipe |
+| `libnss-myhostname`, `overlayroot`, `systemd-resolved` installed | The machine's own name resolves; `overlayroot=tmpfs` for the shared mode; name servers from DHCP | Recipe |
 
 ## Fedora CoreOS (coreos-stage)
 

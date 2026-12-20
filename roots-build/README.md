@@ -136,9 +136,23 @@ Clients always mount `ro/<name>`. The NFS server mounts the target of `<name>@cu
 
 Some distributions allow changes to their images for your own use but not passing changed images on. Roots of those are not published here. Instead, `ghcr.io/vholck/pxe-builds/roots-local` (tags: the commit SHA and `latest`; `linux/amd64` and `linux/arm64`) builds such a root **on your own host**, from the distributor's own download, into the NFS server's `ro/` directory, with the same layout as the stage image (version directory, marker, `<name>@current`; [lib.sh](lib.sh) is shared by both). Nothing it builds leaves your host, and this repository does not redistribute it.
 
-**This version builds no root yet**: the recipes will follow. What it already does is everything around them: the lock, CPU emulation, the limits and the records. `ROOTS_LOCAL` must be empty or name a recipe the image has; an unknown name fails.
+Raspberry Pi is a trademark of Raspberry Pi Ltd. This repository is not affiliated with it. The image holds no part of their systems: only the steps (recipes) that download the distributor's image or packages and change them for a root on NFS, on your host, for your own use.
 
-From [Dockerfile.local](Dockerfile.local) and [local-run.sh](local-run.sh): Debian 13 (trixie) with Debian's QEMU user emulation (`qemu-user`, only `aarch64` and `x86_64`) and jq. To build it yourself, from the top of the repository:
+| Recipe (`ROOTS_LOCAL`) | Architecture | Built from | Version setting | For |
+|---|---|---|---|---|
+| `raspios` ([local/raspios.sh](local/raspios.sh)) | arm64 | Raspberry Pi OS Lite (64-bit): the image of `downloads.raspberrypi.com`, checked against Raspberry Pi's signature (`.sig`) and its SHA-256 | `ROOT_RASPIOS_VERSION`: the date of an image directory, e.g. `2026-12-18` (the one `raspios_lite_arm64_latest` redirects to is the newest) | Raspberry Pi 3, 4 and 5 with Raspberry Pi's kernel |
+
+Every root, whatever the recipe:
+
+- Every package upgraded to the newest in the distributor's archive on the day of the build (`apt-get full-upgrade`); the build fails when anything is left to upgrade. A newer kernel reaches the files the boot script loads, through the system's own hooks as on a machine with a disk: `boot/firmware/kernel8.img` and `initramfs8` (Pi 3 and Pi 4) and `kernel_2712.img` and `initramfs_2712` (Pi 5) in `raspios`. The build checks that they are the newest kernel and its initramfs.
+- An initramfs that mounts an NFS root on any machine of the root's kind: initramfs-tools with all drivers (`MODULES=most`) and the script `bootif-final-name` ([above](#what-is-in-a-root)). `overlayroot` for the shared read-only mode (`overlayroot=tmpfs`).
+- The wired network keeps the address the initramfs set and renews that lease by DHCP with the MAC address as client identity: systemd-networkd (NetworkManager keeps Wi-Fi only).
+- SSH on, host keys made at the build (machines on one shared root share them, as on the published roots). **No SSH key and no password**: the build fails when an account has a password or an empty password field; the key comes at boot ([Personal settings at boot](#personal-settings-at-boot)). An empty `/etc/machine-id`, no D-Bus machine ID, no `/etc/hostname`. No SD card or disk lines in `fstab`; first-boot dialogs, partition resizing and cloud-init off.
+- `/etc/pxe-root-build`: recipe, upstream version, the image's URL and SHA-256, kernel version, recipe id, the commit of the image that built it, build date.
+
+The changes per recipe and the reason for each are in [UPSTREAM.md](../UPSTREAM.md#local-build-image-roots-local) and in each recipe's header.
+
+From [Dockerfile.local](Dockerfile.local) and [local-run.sh](local-run.sh): Debian 13 (trixie) with Debian's QEMU user emulation (`qemu-user`, only `aarch64` and `x86_64`), jq, curl, gpgv, xz-utils and rsync, the recipes in [local/](local/), and the keys the recipe checks downloads with: the Raspberry Pi Downloads Signing Keys from `keyserver.ubuntu.com`; the image build fails unless each key file holds exactly the keys with the fingerprints named in the Dockerfile. To build it yourself, from the top of the repository:
 
 ```sh
 docker build --build-context build-info=build-info -f roots-build/Dockerfile.local -t local/roots-local roots-build
@@ -149,6 +163,9 @@ docker build --build-context build-info=build-info -f roots-build/Dockerfile.loc
 | `ROOTS_LOCAL` | empty | The roots to build, separated by spaces or commas, one after the other. Empty: nothing is built; the container writes its records and exits 0 |
 | `ROOTS_LOCAL_CPUS` | empty | CPU limit of the build, e.g. `2` or `1.5`. Empty: half of the CPUs the container may use |
 | `ROOTS_LOCAL_MEMORY` | empty | Memory limit of the build, in bytes or with `k`, `m`, `g` (1024-based), e.g. `3g`. Empty: half of the host's memory |
+| `ROOT_ACTIVATE` | `1` | `1`: point `<name>@current` at each version built or found. `0`: build only and leave `<name>@current` as it is, to test the new version on `ro/<name>@<version>` first ([Moving to a new version](#moving-to-a-new-version)) |
+| `ROOT_RASPIOS_VERSION` | empty | Version of `raspios`: the date of an image directory, `YYYY-MM-DD`. Required when `ROOTS_LOCAL` lists `raspios` |
+| `ROOTS_LOCAL_RASPIOS_URL` | empty | Where the Raspberry Pi OS Lite (64-bit) image directories are (a mirror with the same layout). Empty: `https://downloads.raspberrypi.com/raspios_lite_arm64/images` |
 | `PUID`, `PGID` | `500` | Owner of what it creates outside a root (`ro/`, links, markers, records) |
 
 | Mount | What |
@@ -164,7 +181,25 @@ What it does at every start:
 2. Removes a CPU emulation registration that a run killed before its end left behind (below).
 3. Limits itself (below).
 4. Writes its records.
-5. Builds each listed root. A root that fails does not stop the next one; the container then exits 1. Logs start with `[roots-local]`.
+5. Builds each listed root (below). A root that fails does not stop the next one; the container then exits 1. Logs start with `[roots-local]`.
+
+### Versions and rebuilds
+
+A root's version directory is `ro/<name>@<upstream version>-<recipe id>`, e.g. `ro/raspios@2026-12-18-1a2b3c4`, with the marker `.<name>@<...>.complete` beside it (the upstream version, the recipe id, the size and the build time) and `<name>@current` as with the stage image ([The `@current` contract](#the-current-contract)). The **recipe id** is the first seven hex digits of the SHA-256 over the recipe's files (the recipe and the files it names on its `# recipe-files:` line), written when the image is built; it is in the image's `build.json`. So:
+
+- a start with the same version and the same image finds the root in place and does nothing but move `@current` (seconds);
+- a new upstream version, or an image whose recipe changed, builds a new version directory next to the old one; machines keep using the old one until `@current` moves, and old versions are removed with the NFS server's tool (`nfs-root prune <name>`), never by this image.
+
+A build runs in `ro/<name>@<...>.partial`, with its downloads in `/out/.roots-local/work/`; the free-space check before it wants the root's expected size (the largest earlier build of that root, else the recipe's own figure) plus the downloads and other work files, plus 10 %. On a failure the partial root and the work files are removed; a killed run's are removed at the next start (a loop device it left attached is detached first). The old versions of Raspberry Pi OS stay downloadable (Raspberry Pi keeps every image directory since 2020), so a pinned version can be built again on a new host.
+
+Measured on an x86-64 PC (WSL 2, 8 CPUs and 16 GiB given to the build, a fast connection), 2026-12-20:
+
+| Recipe | Version | Download | Build time | Root | Peak disk use |
+|---|---|---|---|---|---|
+| `raspios` (emulated) | `2026-12-18` | 531 MiB | 3 min 25 s to 4 min 15 s | 1963 MiB | 3.7 GiB |
+| `raspios` (emulated), from an older image | `2025-10-02` (the upgrade brings kernel 6.12 to 6.18 and 14 months of updates) | 475 MiB | 18 min | 2153 MiB | 3.3 GiB |
+
+The build's processes used at most 2.7 GiB of memory (outside the page cache), while `xz` unpacked the Raspberry Pi OS image with 8 threads; xz holds its threads to a share of the host's memory, and the rest of a build needed less than 300 MiB. A host with fewer CPUs, or a version further behind the archive, takes longer.
 
 ### CPU emulation
 
@@ -192,7 +227,7 @@ Without cgroup v2, or not privileged, the image cannot make the cgroup: it then 
 
 ### Records
 
-`/out/build-info/roots-local/build.json` (written when the image is built: the QEMU package and its version) and `settings.json` (this run's settings; the `effect` of `ROOTS_LOCAL_CPUS` and `ROOTS_LOCAL_MEMORY` gives the limit that was set, or why none was), at every start, also when `ROOTS_LOCAL` is empty.
+`/out/build-info/roots-local/build.json` (written when the image is built: the version of QEMU, the fingerprints of the Raspberry Pi keys, and each recipe's id) and `settings.json` (this run's settings; the `effect` of `ROOTS_LOCAL_CPUS` and `ROOTS_LOCAL_MEMORY` gives the limit that was set, or why none was; that of a version setting the directory it builds, `not built` when its recipe is not listed, or the error), at every start, also when `ROOTS_LOCAL` is empty. Each root also has its own record, `/etc/pxe-root-build`.
 
 Example service (Docker Compose):
 
@@ -203,7 +238,9 @@ Example service (Docker Compose):
     privileged: true
     cpu_shares: 128
     environment:
-      ROOTS_LOCAL: ""
+      ROOTS_LOCAL: "raspios"
+      ROOT_RASPIOS_VERSION: "2026-12-18"
+      ROOT_ACTIVATE: "1"
       PUID: "500"
       PGID: "500"
     volumes:
