@@ -47,12 +47,6 @@ Publishes the UEFI variable `FdtFile` (vendor GUID `eedf58fc-1b9b-4ab0-8b6b-954d
 
 The variable is set in `FdtDxe` at ReadyToBoot (variable services are certainly up by then) and in every system table mode, also ACPI only, where `FdtDxe` otherwise does nothing. Boards without an upstream tree (Pi 1 and 2, unknown revision codes) get no variable. The patch uses only what both source trees share (the firmware protocol's `GetModelRevision`, the runtime services from the entry point), so one patch applies to both.
 
-### `rpi4/0001-rpi4-mac-fallback-from-genet.patch`
-
-Safety net for a Pi 4 whose VideoCore mailbox returns an all-zero MAC address (reported for some board revisions). When that happens the firmware reads the address back from the GENET network controller, where the Raspberry Pi firmware has already programmed it for its own network boot.
-
-It does nothing on a board that reports its MAC correctly. Verified on a Pi 4 by forcing the mailbox result to zero in a test build: without the patch PXE fails with "Server response timeout"; with it the Pi boots with its real MAC.
-
 ### `rpi4/0002-rpi4-fdt-size-128k.patch`
 
 Sets `PcdFdtSize` to 128 KB (0x3e0000 to 0x400000) in `RPi4.dsc`, as the Pi 5 port does in `RPi5.dsc`. Upstream leaves the Pi 4 at the 64 KB default of `RaspberryPi.dec`, while pftf/RPi4's `config.txt` and the memory comment in `RPi4.dsc` give the device tree 128 KB (`device_tree_end=0x400000`). EDK2 maps only `PcdFdtSize` bytes and `FdtDxe` reads the tree from there, so a tree larger than 64 KB would be read partly from unmapped memory. The Pi 4 tree is 56 KB before the firmware adds its overlays and `/chosen` (2026-11-22), so the 64 KB window was close to full. The range 0x3f0000 to 0x400000 is used by nothing else (RAM starts at 0x400000). `build.sh` reads the size from the `.dsc`, so `config.txt` now ends the tree at 0x400000, as upstream's does.
