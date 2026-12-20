@@ -1,0 +1,185 @@
+#!/bin/sh
+# Recipe of the roots-local image (local-run.sh): Ubuntu Server for PCs
+# (x86-64) as a clean root for diskless machines that mount it over NFS
+# (BIOS and UEFI), installed with debootstrap from Ubuntu's archive on the
+# host that runs the image. Sourced by local-run.sh; see README.md, "Local
+# build image".
+#
+# Version: ROOT_UBUNTU_AMD64_VERSION, <release>-<YYYYMMDD>, e.g.
+# 26.04-20261220. The release chooses the suite; the date names the build:
+# the archive is taken as it is on the day the root is built (packages
+# checked against Ubuntu's archive key from Debian's ubuntu-keyring), so a
+# new date is how a rebuild with the newest updates is asked for.
+#
+# In the root:
+#   - Ubuntu's generic kernel and an initrd (dracut, with dracut-network)
+#     that mounts an NFS root on any machine
+#   - every package at the newest version in <suite>, <suite>-updates and
+#     <suite>-security (apt-get full-upgrade, phased updates included)
+#   - boot/netboot/vmlinuz and boot/netboot/initrd.img: the newest kernel and
+#     initrd under fixed names, kept current by a hook at every kernel or
+#     initrd update; the boot script loads them from there over NFS
+#   - SSH on; no key and no password: the boot script hands the key in as the
+#     systemd credential ssh.authorized_keys.root
+#   - netplan: DHCP on the wired interfaces with the MAC address as client
+#     identity and the address never dropped (critical), so the lease the
+#     boot loader got and passed on as a static ip= is the one renewed
+#   - the package overlayroot, for the read-only shared mode
+#     ("overlayroot=tmpfs" on the kernel command line)
+#   - an empty machine ID, no D-Bus machine ID, no fixed hostname
+#   - no package lists (run apt-get update before the first install)
+#   - /etc/pxe-root-build: what was built
+# recipe-files: common
+
+# shellcheck disable=SC2034 # both read by local-run.sh
+ROOT_ARCH=amd64
+ROOT_VERSION_SETTING=ROOT_UBUNTU_AMD64_VERSION
+
+# shellcheck source=roots-build/local/common
+. "$RECIPES/common"
+
+UBUNTU_MIRROR=${ROOTS_LOCAL_UBUNTU_MIRROR:-http://archive.ubuntu.com/ubuntu}
+UBUNTU_MIRROR=${UBUNTU_MIRROR%/}
+
+# suite_of RELEASE: the archive's name for a release this recipe was made for
+suite_of() {
+  case "$1" in
+    26.04) echo resolute ;;
+    *) return 1 ;;
+  esac
+}
+
+recipe_check() {
+  case "$1" in
+    [0-9][0-9].[01][0-9]-20[0-9][0-9][01][0-9][0-3][0-9]) ;;
+    *) die "ROOT_UBUNTU_AMD64_VERSION '$1': <release>-<YYYYMMDD>, e.g. 26.04-$(date -u +%Y%m%d)" ;;
+  esac
+  suite_of "${1%-*}" > /dev/null || die "ROOT_UBUNTU_AMD64_VERSION '$1': this recipe builds Ubuntu 26.04 (another release needs its own check of the recipe)"
+}
+
+# Bytes of work files and of the root, for the free-space check, from 26.04
+# on 2026-12-20: a root of 1477 MiB, and up to 1300 MiB more while the
+# downloaded packages are in the root's apt cache (no work files outside it)
+recipe_space() {
+  echo "$(( 1300 * 1048576 )) $(( 1600 * 1048576 ))"
+}
+
+recipe_settings() {
+  record_setting ROOT_UBUNTU_AMD64_VERSION "${ROOT_UBUNTU_AMD64_VERSION:-}" "" "$1"
+  record_setting ROOTS_LOCAL_UBUNTU_MIRROR "${ROOTS_LOCAL_UBUNTU_MIRROR:-}" "" "archive $UBUNTU_MIRROR"
+}
+
+recipe_build() {
+  r=$1
+  ver=$2
+
+  rel=${ver%-*}
+  suite=$(suite_of "$rel")
+  if [ "${ver#*-}" != "$(date -u +%Y%m%d)" ]; then
+    log "the archive is taken as it is today ($(date -u +%Y-%m-%d)); the date ${ver#*-} in ROOT_UBUNTU_AMD64_VERSION only names this build"
+  fi
+
+  log "installing Ubuntu $rel ($suite, amd64) with debootstrap from $UBUNTU_MIRROR"
+  # Debian's debootstrap may not know the newest Ubuntu suites by name; all
+  # Ubuntu suites use its script "gutsy". The archive's Release file is
+  # checked against Ubuntu's archive keys (Debian's ubuntu-keyring).
+  quiet debootstrap --arch=amd64 --components=main,universe \
+    --keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg \
+    --include=systemd-sysv,dbus,openssh-server,netplan.io,systemd-resolved,libnss-myhostname,ca-certificates,zstd,less,nano \
+    "$suite" "$r" "$UBUNTU_MIRROR" /usr/share/debootstrap/scripts/gutsy
+  # shellcheck disable=SC1091 # the root's own file
+  got=$(. "$r/etc/os-release" && echo "$VERSION_ID")
+  [ "$got" = "$rel" ] || die "the suite $suite installed Ubuntu $got, not $rel"
+
+  cat > "$r/etc/apt/sources.list" <<SOURCES
+deb $UBUNTU_MIRROR $suite main universe
+deb $UBUNTU_MIRROR $suite-updates main universe
+deb $UBUNTU_MIRROR $suite-security main universe
+SOURCES
+
+  # dracut: every initrd it builds can mount an NFS root on any machine
+  mkdir -p "$r/etc/dracut.conf.d"
+  cat > "$r/etc/dracut.conf.d/50-nfs-root.conf" <<'DRACUT'
+# Written by the roots-local image (ubuntu): the root file system is on NFS.
+hostonly="no"
+add_dracutmodules+=" nfs network "
+DRACUT
+
+  # The newest kernel and initrd under fixed names, for the boot script. Run
+  # by the kernel packages and by initrd updates.
+  mkdir -p "$r/boot/netboot" "$r/etc/kernel/postinst.d" "$r/etc/kernel/postrm.d" "$r/etc/initramfs/post-update.d"
+  cat > "$r/etc/kernel/postinst.d/zz-netboot" <<'HOOK'
+#!/bin/sh
+# Written by the roots-local image (ubuntu): boot/netboot/ holds the newest
+# kernel and its initrd under fixed names; the boot script loads them from
+# there over NFS.
+set -e
+k=$(ls /boot/vmlinuz-* 2>/dev/null | sed 's|^/boot/vmlinuz-||' | sort -V | tail -n 1)
+[ -n "$k" ] && [ -f "/boot/initrd.img-$k" ] || exit 0
+mkdir -p /boot/netboot
+cp "/boot/vmlinuz-$k" /boot/netboot/vmlinuz.new
+cp "/boot/initrd.img-$k" /boot/netboot/initrd.img.new
+chmod 644 /boot/netboot/vmlinuz.new /boot/netboot/initrd.img.new
+mv /boot/netboot/vmlinuz.new /boot/netboot/vmlinuz
+mv /boot/netboot/initrd.img.new /boot/netboot/initrd.img
+echo "$k" > /boot/netboot/version
+HOOK
+  chmod 755 "$r/etc/kernel/postinst.d/zz-netboot"
+  cp "$r/etc/kernel/postinst.d/zz-netboot" "$r/etc/kernel/postrm.d/zz-netboot"
+  cp "$r/etc/kernel/postinst.d/zz-netboot" "$r/etc/initramfs/post-update.d/zz-netboot"
+
+  chroot_up "$r"
+  apt_upgrade "$r"
+  # dracut-network holds dracut's nfs and network modules (only suggested by
+  # dracut, so not installed without it); without it dracut stops with
+  # "Module 'nfs' cannot be found" and the kernel package fails to install.
+  log "installing dracut, nfs-common, overlayroot and the generic kernel inside the root"
+  apt_install "$r" dracut dracut-network nfs-common overlayroot
+  apt_install "$r" linux-image-generic
+  for m in "$r"/lib/modules/*; do
+    k=${m##*/}
+    [ -f "$r/boot/vmlinuz-$k" ] || continue
+    [ -f "$r/boot/initrd.img-$k" ] || quiet in_root "$r" dracut -q --force "/boot/initrd.img-$k" "$k"
+  done
+  in_root "$r" /etc/kernel/postinst.d/zz-netboot
+  # the newest after the full-upgrade: nothing left to upgrade with the
+  # kernel installed
+  # shellcheck disable=SC2086 # APT_OPTS holds several words
+  left=$(in_root "$r" apt-get $APT_OPTS -s full-upgrade | grep -c '^Inst ' || true)
+  [ "$left" = 0 ] || die "$left packages could still be upgraded"
+  quiet in_root "$r" apt-get -q clean
+  chroot_down "$r"
+  [ -f "$r/boot/netboot/vmlinuz" ] && [ -f "$r/boot/netboot/initrd.img" ] || die "no kernel or initrd in boot/netboot"
+  k=$(cat "$r/boot/netboot/version")
+  cmp -s "$r/boot/vmlinuz-$k" "$r/boot/netboot/vmlinuz" || die "boot/netboot/vmlinuz is not the newest kernel ($k)"
+  cmp -s "$r/boot/initrd.img-$k" "$r/boot/netboot/initrd.img" || die "boot/netboot/initrd.img is not the initrd of the newest kernel ($k)"
+  boot_files_readable "$r" boot/netboot/vmlinuz boot/netboot/initrd.img
+
+  # No disk: the root comes from the kernel command line
+  echo "# The root file system is on NFS and comes from the kernel command line." > "$r/etc/fstab"
+  # Network: DHCP on the wired interfaces, and never drop the address while
+  # the system runs (the root file system depends on it). The MAC address as
+  # client identity is what the boot loader uses, whose lease the initrd got
+  # as a static ip=; the default (made from the machine ID) would take a
+  # second address from the DHCP server, and on a shared root a new one at
+  # every boot.
+  mkdir -p "$r/etc/netplan"
+  cat > "$r/etc/netplan/50-nfs-root.yaml" <<'NETPLAN'
+network:
+  version: 2
+  ethernets:
+    nfsroot:
+      match:
+        name: "e*"
+      dhcp4: true
+      dhcp-identifier: mac
+      critical: true
+NETPLAN
+  chmod 600 "$r/etc/netplan/50-nfs-root.yaml"
+  rm -rf "$r/var/lib/apt/lists"/* "$r/var/cache/apt"/*.bin
+
+  finish_root "$r"
+  write_record "$r" "NAME=ubuntu" "DISTRIBUTION=Ubuntu Server" "UPSTREAM_VERSION=$ver" "SUITE=$suite" \
+    "ARCH=amd64" "SOURCE=$UBUNTU_MIRROR" "KERNEL_VERSION=$k"
+  log "kernel: $k"
+}

@@ -386,7 +386,7 @@ jobs:
           set -euo pipefail
           img="${LOCAL_IMAGE}:${SHA}-${ARCH}"
           case "$ARCH" in
-            amd64) set -- ;;  # no recipe for amd64 roots yet
+            amd64) set -- "ubuntu ROOT_UBUNTU_AMD64_VERSION=26.04-$(date -u +%Y%m%d)" ;;
             arm64) set -- "raspios ROOT_RASPIOS_VERSION=2026-12-18" "ubuntu-rpi ROOT_UBUNTU_RPI_VERSION=26.04.1" ;;
           esac
           out="$RUNNER_TEMP/out"

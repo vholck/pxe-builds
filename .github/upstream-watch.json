@@ -110,6 +110,7 @@
     { "id": "roots-releases", "type": "github-releases", "repo": "vholck/pxe-builds", "match": "^root-", "row": "Debian roots (roots-build): new builds of this repository's own roots, to test and pin (roots-build/README.md, Tested releases)" },
     { "id": "raspios-lite-arm64-images", "type": "web-index", "url": "https://downloads.raspberrypi.com/raspios_lite_arm64/images/", "match": "raspios_lite_arm64-[0-9]{4}-[0-9]{2}-[0-9]{2}", "row": "Raspberry Pi OS image pin (roots-local recipe raspios, ROOT_RASPIOS_VERSION)" },
     { "id": "ubuntu-raspi-point-releases", "type": "web-index", "url": "https://cdimage.ubuntu.com/ubuntu/releases/26.04/release/SHA256SUMS", "match": "ubuntu-26[.]04[.][0-9]+-preinstalled-server-arm64[+]raspi[.]img[.]xz", "row": "Ubuntu for the Raspberry Pi image pin (roots-local recipe ubuntu-rpi, ROOT_UBUNTU_RPI_VERSION)" },
+    { "id": "ubuntu-resolute-kernel-updates", "type": "web-index", "url": "https://api.launchpad.net/devel/ubuntu/+archive/primary?ws.op=getPublishedSources&source_name=linux-meta&exact_match=true&distro_series=https://api.launchpad.net/devel/ubuntu/resolute&pocket=Updates&status=Published", "match": "\"source_package_version\": \"[^\"]+\"", "row": "Ubuntu archive date pin (roots-local recipe ubuntu, ROOT_UBUNTU_AMD64_VERSION)" },
 
     { "id": "golang-releases", "type": "web-index", "url": "https://go.dev/dl/?mode=json", "match": "go1[.][0-9]+[.][0-9]+", "row": "Go builder image pin (ui-build)" },
 

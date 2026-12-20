@@ -49,7 +49,8 @@ FROM debian:trixie-slim
 # of 600 MB); each image has the other one's (an amd64 image has no
 # qemu-x86_64.conf). jq for the records. For the recipes: curl and
 # ca-certificates (downloads), gpgv (signatures), xz-utils, rsync (copy of
-# an image's partitions).
+# an image's partitions), debootstrap and ubuntu-keyring (Ubuntu's archive
+# keys) for Ubuntu installed from its archive.
 RUN printf '%s\n' \
       'path-exclude=/usr/bin/qemu-*' \
       'path-include=/usr/bin/qemu-aarch64' \
@@ -63,7 +64,7 @@ RUN printf '%s\n' \
       > /etc/dpkg/dpkg.cfg.d/roots-local-qemu \
  && apt-get -q update \
  && apt-get -q -y install --no-install-recommends jq qemu-user qemu-user-binfmt \
-      ca-certificates curl gpgv xz-utils rsync \
+      ca-certificates curl gpgv xz-utils rsync debootstrap ubuntu-keyring \
  && rm -rf /var/lib/apt/lists/* \
  && case "$(uname -m)" in x86_64) other=aarch64 ;; aarch64) other=x86_64 ;; *) echo "no build for $(uname -m)" >&2; exit 1 ;; esac \
  && conf=/usr/lib/binfmt.d/qemu-$other.conf \
@@ -92,9 +93,12 @@ RUN . /record.sh \
  && record_component "QEMU user emulation (Debian package qemu-user)" \
       source=https://packages.debian.org/trixie/qemu-user \
       version="$(dpkg-query -W -f '${Version}' qemu-user)" \
- && record_component "Ubuntu CD Image key (from Debian package ubuntu-keyring)" \
+ && record_component "debootstrap (Debian package)" \
+      source=https://packages.debian.org/trixie/debootstrap \
+      version="$(dpkg-query -W -f '${Version}' debootstrap)" \
+ && record_component "Ubuntu archive and CD image keys (Debian package ubuntu-keyring)" \
       source=https://packages.debian.org/trixie/ubuntu-keyring \
-      version=843938DF228D22F7B3742BC0D94AA3F0EFE21092 \
+      version="$(dpkg-query -W -f '${Version}' ubuntu-keyring)" \
  && record_component "Raspberry Pi Downloads Signing Keys" \
       source="https://keyserver.ubuntu.com/pks/lookup?op=index&search=0xF4AADD86C4687D69AE04543E796C114AD12B2292" \
       version="F4AADD86C4687D69AE04543E796C114AD12B2292 54C3DD610D9D1B4AF82A37758738CD6B956F460C" \
