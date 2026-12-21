@@ -41,10 +41,23 @@
 #   boot_files_readable ROOT FILE...
 #                           dies unless every FILE (relative to ROOT) is
 #                           readable by everyone
+#   host_keys_at_boot ROOT [unit|ssh-service]
+#                           removes the SSH host keys and has every machine
+#                           make its own at boot: unit (the default) with a
+#                           drop-in for the distribution's sshd-keygen.service,
+#                           ssh-service with ssh-keygen -A before sshd in
+#                           ssh.service; dies when the unit is missing or
+#                           nothing enabled pulls it in. Call it after the
+#                           last package installation (openssh-server's
+#                           package script makes keys again)
+#   host_keys_check ROOT    dies when the root holds an SSH host key or
+#                           nothing makes the keys at boot
 #   finish_root ROOT        what every root gets at the end: the name server
 #                           link, an empty machine ID, no fixed hostname, no
 #                           SSH key for root, no apt package lists; fails
-#                           when an account has a password or the root a key
+#                           when an account has a password, the root a key,
+#                           an SSH host key, or nothing that makes the host
+#                           keys at boot (host_keys_check)
 #   write_record ROOT KEY=VALUE...
 #                           writes /etc/pxe-root-build, which a shell can
 #                           read with "."
@@ -243,6 +256,93 @@ boot_files_readable() {
   done
 }
 
+# SSH host keys. A clean root has none: every machine makes its own at boot,
+# so no two machines share a key (on a shared root it is made in the RAM
+# layer, a new one at every boot; on a machine's own root once, and kept).
+# Debian's and Ubuntu's sshd-keygen.service runs ssh-keygen -A before
+# ssh.service and ssh.socket, but only on systemd's "first boot", which a
+# root with an empty machine ID never has (a forced first boot would also run
+# systemd-firstboot and apply the presets at every boot of a shared root).
+# The drop-in lets it run at every boot; ssh-keygen -A makes only the keys
+# that are missing. An empty Condition line resets all of the unit's
+# conditions, so the two of the distribution's unit that still apply are
+# stated again. Where that unit is missing or not pulled in, ssh.service
+# runs ssh-keygen -A itself (ssh-service), before its own "sshd -t", which
+# fails without keys.
+KEYGEN_DROPIN=etc/systemd/system/sshd-keygen.service.d/every-boot.conf
+SSH_DROPIN=etc/systemd/system/ssh.service.d/hostkeys.conf
+
+# _hk_enabled ROOT UNIT: UNIT is started by a target ("systemctl enable")
+_hk_enabled() { ls "$1"/etc/systemd/system/*.target.wants/"$2" > /dev/null 2>&1; }
+# _hk_wants ROOT UNIT: UNIT pulls in sshd-keygen.service
+_hk_wants() {
+  [ -L "$1/etc/systemd/system/$2.wants/sshd-keygen.service" ] \
+    || [ -e "$1/usr/lib/systemd/system/$2.wants/sshd-keygen.service" ]
+}
+
+host_keys_at_boot() {
+  _hk=$1
+  rm -f "$_hk"/etc/ssh/ssh_host_*
+  case "${2:-unit}" in
+    unit)
+      mkdir -p "$_hk/${KEYGEN_DROPIN%/*}"
+      cat > "$_hk/$KEYGEN_DROPIN" <<'KEYGEN'
+# Written by the roots-local image: the root has no SSH host keys; make the
+# missing ones at every boot, not only on systemd's first boot. The empty
+# ConditionFirstBoot= resets all conditions; the unit's other two are restated.
+[Unit]
+ConditionFirstBoot=
+ConditionPathIsReadWrite=/etc/ssh
+ConditionPathIsSymbolicLink=!/etc/ssh
+KEYGEN
+      ;;
+    ssh-service)
+      mkdir -p "$_hk/${SSH_DROPIN%/*}"
+      cat > "$_hk/$SSH_DROPIN" <<'SSHD'
+# Written by the roots-local image: the root has no SSH host keys; make the
+# missing ones before sshd starts. The empty ExecStartPre= drops the unit's
+# own "sshd -t", which would run first and fail without keys.
+[Service]
+ExecStartPre=
+ExecStartPre=/usr/bin/ssh-keygen -A
+ExecStartPre=/usr/sbin/sshd -t
+SSHD
+      ;;
+    *) die "host_keys_at_boot: '$2' is neither unit nor ssh-service" ;;
+  esac
+  host_keys_check "$_hk"
+  log "SSH host keys: none in the root, made at every boot by $(host_keys_how "$_hk")"
+}
+
+# host_keys_how ROOT: what makes the host keys at boot
+host_keys_how() {
+  if [ -f "$1/$KEYGEN_DROPIN" ]; then echo "sshd-keygen.service (drop-in ${KEYGEN_DROPIN#etc/systemd/system/})"
+  else echo "ssh.service (drop-in ${SSH_DROPIN#etc/systemd/system/})"; fi
+}
+
+host_keys_check() {
+  _hc=$1
+  _hc_keys=$(cd "$_hc/etc/ssh" 2> /dev/null && ls -d ssh_host_* 2> /dev/null | tr '\n' ' ' || true)
+  [ -z "$_hc_keys" ] || die "SSH host keys in the root: ${_hc_keys% } (every machine on the root would have them; host_keys_at_boot removes them, after the last package installation)"
+  if [ -f "$_hc/$KEYGEN_DROPIN" ]; then
+    [ -f "$_hc/usr/lib/systemd/system/sshd-keygen.service" ] \
+      || die "the root has no sshd-keygen.service: nothing makes the SSH host keys at boot (host_keys_at_boot ROOT ssh-service instead)"
+    for _hc_l in 'ConditionFirstBoot=' 'ConditionPathIsReadWrite=/etc/ssh' 'ConditionPathIsSymbolicLink=!/etc/ssh'; do
+      grep -qxF "$_hc_l" "$_hc/$KEYGEN_DROPIN" || die "/$KEYGEN_DROPIN lacks the line $_hc_l"
+    done
+    _hc_by=
+    for _hc_u in ssh.service ssh.socket; do
+      if _hk_enabled "$_hc" "$_hc_u" && _hk_wants "$_hc" "$_hc_u"; then _hc_by=yes; fi
+    done
+    [ -n "$_hc_by" ] || die "sshd-keygen.service is not wanted by an enabled ssh.service or ssh.socket in the root: nothing makes the SSH host keys at boot (host_keys_at_boot ROOT ssh-service instead)"
+  elif [ -f "$_hc/$SSH_DROPIN" ]; then
+    grep -qx 'ExecStartPre=/usr/bin/ssh-keygen -A' "$_hc/$SSH_DROPIN" || die "/$SSH_DROPIN does not run ssh-keygen -A"
+    _hk_enabled "$_hc" ssh.service || die "ssh.service is not enabled in the root"
+  else
+    die "nothing makes the SSH host keys at boot (no /$KEYGEN_DROPIN, no /$SSH_DROPIN): host_keys_at_boot was not run"
+  fi
+}
+
 finish_root() {
   # Name servers from DHCP, through systemd-resolved
   rm -f "$1/etc/resolv.conf"
@@ -266,6 +366,8 @@ finish_root() {
   # built here is for many machines and holds nothing personal
   _pw=$(awk -F: '$2 == "" || $2 ~ /^\$/ {print $1}' "$1/etc/shadow" | tr '\n' ' ')
   [ -z "$_pw" ] || die "accounts with a password or an empty password field in the root: $_pw"
+  # No SSH host key, and the keys are made at boot (host_keys_at_boot)
+  host_keys_check "$1"
   if ! grep -qs 'ssh\.authorized_keys\.root' "$1/usr/lib/tmpfiles.d/provision.conf"; then
     log "WARNING: systemd in this root has no tmpfiles line for the credential ssh.authorized_keys.root: a key handed in at boot is not written"
   fi

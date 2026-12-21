@@ -48,7 +48,10 @@
 #   - boot/netboot/vmlinuz and boot/netboot/initrd.img: copies of the newest
 #     kernel and initramfs under fixed names, kept up to date by a hook at
 #     every kernel or initramfs update; iPXE loads them from there over NFS
-#   - SSH on, without a key unless SSH_KEY_FILE is given
+#   - SSH on, without a key unless SSH_KEY_FILE is given, and without host
+#     keys: each machine makes its own at boot (Debian's sshd-keygen.service,
+#     with a drop-in that lets it run at every boot, not only on systemd's
+#     first boot). On a shared root that is a new key at every boot
 #   - systemd-networkd and systemd-resolved: networkd keeps the address the
 #     initramfs set (iPXE's lease, passed on the kernel command line as ip=)
 #     and renews that lease by DHCP (NetworkManager cannot: it leaves the
@@ -413,6 +416,32 @@ fi
 rm -f "$r/var/lib/dbus/machine-id"
 rm -f "$r/etc/hostname"
 rm -rf "$r/var/lib/apt/lists"/* "$r/var/cache/apt"/*.bin
+# No SSH host keys (openssh-server's package script made them): every machine
+# makes its own when it boots, so no two machines share a key and no key is
+# in a published root. On a shared root they are made in the RAM layer at
+# every boot; on a machine's own root once, and kept. Debian's
+# sshd-keygen.service (ssh-keygen -A, before ssh.service and ssh.socket) does
+# it, but only on systemd's "first boot", which a root with an empty machine
+# ID never has (forcing one would also run systemd-firstboot and apply the
+# presets at every boot of a shared root). The drop-in lets it run at every
+# boot; ssh-keygen -A makes only the keys that are missing. An empty
+# Condition line resets all of the unit's conditions, so the two of Debian's
+# that still apply are stated again.
+rm -f "$r"/etc/ssh/ssh_host_*
+[ -f "$r/usr/lib/systemd/system/sshd-keygen.service" ] || { echo "no sshd-keygen.service in the root: nothing would make the SSH host keys at boot" >&2; exit 1; }
+ls "$r"/etc/systemd/system/*.target.wants/ssh.service >/dev/null 2>&1 && [ -L "$r/etc/systemd/system/ssh.service.wants/sshd-keygen.service" ] \
+  || { echo "sshd-keygen.service is not wanted by an enabled ssh.service: nothing would make the SSH host keys at boot" >&2; exit 1; }
+mkdir -p "$r/etc/systemd/system/sshd-keygen.service.d"
+cat > "$r/etc/systemd/system/sshd-keygen.service.d/every-boot.conf" <<'KEYGEN'
+# Written by get-debian-root.sh: the root has no SSH host keys; make the
+# missing ones at every boot, not only on systemd's first boot. The empty
+# ConditionFirstBoot= resets all conditions; Debian's other two are restated.
+[Unit]
+ConditionFirstBoot=
+ConditionPathIsReadWrite=/etc/ssh
+ConditionPathIsSymbolicLink=!/etc/ssh
+KEYGEN
+if ls "$r"/etc/ssh/ssh_host_* >/dev/null 2>&1; then echo "SSH host keys left in the root" >&2; exit 1; fi
 
 # What was built, for anyone who finds the root later
 cat > "$r/etc/pxe-root-build" <<INFO

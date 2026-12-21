@@ -27,8 +27,10 @@
 #   - boot/netboot/vmlinuz and boot/netboot/initrd.img: the newest kernel and
 #     initrd under fixed names, kept current by a hook at every kernel or
 #     initrd update; the boot script loads them from there over NFS
-#   - SSH on; no key and no password: the boot script hands the key in as the
-#     systemd credential ssh.authorized_keys.root
+#   - SSH on, no host keys (openssh-server's package script makes them; they
+#     are removed): each machine makes its own at boot (on a shared root a
+#     new one at every boot); no key and no password: the boot script hands
+#     the key in as the systemd credential ssh.authorized_keys.root
 #   - netplan: DHCP on the wired interfaces with the MAC address as client
 #     identity and the address never dropped (critical), so the lease the
 #     boot loader got and passed on as a static ip= is the one renewed
@@ -216,6 +218,7 @@ deb $UBUNTU_MIRROR $suite-updates main universe
 deb $UBUNTU_MIRROR $suite-security main universe
 SOURCES
 
+  host_keys_at_boot "$r"
   finish_root "$r"
   write_record "$r" "NAME=ubuntu" "DISTRIBUTION=Ubuntu Server" "UPSTREAM_VERSION=$ver" "SUITE=$suite" \
     "ARCH=amd64" "SOURCE=$snap" "ARCHIVE_DATE=$archive_date" "KERNEL_VERSION=$k"

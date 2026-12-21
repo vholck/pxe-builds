@@ -118,6 +118,8 @@
     { "id": "proxmox-auto-install-assistant", "type": "web-index", "url": "http://download.proxmox.com/debian/pve/dists/trixie/pve-no-subscription/binary-amd64/Packages", "match": "proxmox-auto-install-assistant_[^_/ ]+_amd64[.]deb", "row": "Proxmox VE ISO (proxmox-build)" },
     { "id": "proxmox-ve-iscsi-disk", "type": "web-index", "url": "http://download.proxmox.com/debian/pve/dists/trixie/pve-no-subscription/binary-amd64/Packages", "match": "pve-manager_[0-9]+[.][0-9]+", "row": "Proxmox VE on an iSCSI disk (iscsi-build)" },
     { "id": "initramfs-tools-configure-networking", "type": "web-index", "url": "https://salsa.debian.org/kernel-team/initramfs-tools/-/raw/debian/latest/scripts/functions", "match": "log_begin_msg \"Waiting up to \\$\\{netdevwait\\}[^]*?for ROUNDTTT", "row": "Debian roots (roots-build): initramfs script scripts/nfs-top/bootif-final-name" },
-    { "id": "initramfs-tools-versions", "type": "web-index", "url": "https://sources.debian.org/api/src/initramfs-tools/", "match": "\"version\":\"[0-9][^\"]*\"", "row": "Debian roots (roots-build): initramfs script scripts/nfs-top/bootif-final-name" }
+    { "id": "initramfs-tools-versions", "type": "web-index", "url": "https://sources.debian.org/api/src/initramfs-tools/", "match": "\"version\":\"[0-9][^\"]*\"", "row": "Debian roots (roots-build): initramfs script scripts/nfs-top/bootif-final-name" },
+    { "id": "debian-openssh-sshd-keygen", "type": "web-index", "url": "https://salsa.debian.org/ssh-team/openssh/-/raw/master/debian/systemd/sshd-keygen.service", "match": "(Condition[A-Za-z]+|ExecStart)=[^\\n]*", "row": "SSH host keys made at every boot" },
+    { "id": "debian-openssh-mr11", "type": "web-index", "url": "https://salsa.debian.org/api/v4/projects/ssh-team%2Fopenssh/merge_requests/11", "match": "\"state\":\"[a-z]+\"", "row": "SSH host keys made at every boot" }
   ]
 }

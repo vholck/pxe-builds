@@ -17,6 +17,11 @@
 #     without a battery-backed one)
 #   - /etc/machine-id is empty, /var/lib/dbus/machine-id and /etc/hostname
 #     do not exist, and there is no /root/.ssh/authorized_keys
+#   - no SSH host key (/etc/ssh/ssh_host_*), and the keys are made at boot:
+#     sshd-keygen.service is there, its drop-in every-boot.conf resets the
+#     first-boot condition and restates Debian's other two, and an enabled
+#     ssh.service or ssh.socket wants it; or an ssh.service drop-in runs
+#     ssh-keygen -A before sshd and ssh.service is enabled
 # The initramfs is listed with lsinitramfs: the host's when it has one,
 # otherwise the root's own in a chroot (needs a host of the root's
 # architecture, or QEMU registered for it).
@@ -113,6 +118,35 @@ else fail "/etc/machine-id missing or not empty"; fi
 for f in var/lib/dbus/machine-id etc/hostname root/.ssh/authorized_keys; do
   if [ -e "$ROOT/$f" ] || [ -L "$ROOT/$f" ]; then fail "/$f exists"; else ok "no /$f"; fi
 done
+
+# SSH host keys: none in the root, and something that makes them at boot
+keys=$(cd "$ROOT/etc/ssh" 2>/dev/null && ls -d ssh_host_* 2>/dev/null | tr '\n' ' ' || true)
+if [ -z "$keys" ]; then ok "no SSH host keys in /etc/ssh"
+else fail "SSH host keys in the root (every machine on it would have them): $keys"; fi
+# enabled UNIT: started by a target ("systemctl enable")
+enabled() { ls "$ROOT"/etc/systemd/system/*.target.wants/"$1" >/dev/null 2>&1; }
+# wants UNIT: UNIT pulls in sshd-keygen.service
+wants() { [ -L "$ROOT/etc/systemd/system/$1.wants/sshd-keygen.service" ] || [ -e "$ROOT/usr/lib/systemd/system/$1.wants/sshd-keygen.service" ]; }
+dropin=$ROOT/etc/systemd/system/sshd-keygen.service.d/every-boot.conf
+if [ -f "$dropin" ]; then
+  if [ -f "$ROOT/usr/lib/systemd/system/sshd-keygen.service" ]; then ok "sshd-keygen.service present"
+  else fail "sshd-keygen.service missing (its drop-in is there): no host keys at boot"; fi
+  for line in 'ConditionFirstBoot=' 'ConditionPathIsReadWrite=/etc/ssh' 'ConditionPathIsSymbolicLink=!/etc/ssh'; do
+    if grep -qxF "$line" "$dropin"; then ok "sshd-keygen.service drop-in: $line"
+    else fail "sshd-keygen.service drop-in lacks the line $line"; fi
+  done
+  by=
+  for u in ssh.service ssh.socket; do
+    if enabled "$u" && wants "$u"; then by="$by $u"; fi
+  done
+  if [ -n "$by" ]; then ok "sshd-keygen.service wanted by enabled$by"
+  else fail "sshd-keygen.service is not wanted by an enabled ssh.service or ssh.socket: no host keys at boot"; fi
+elif grep -qs '^ExecStartPre=.*ssh-keygen -A' "$ROOT"/etc/systemd/system/ssh.service.d/*.conf; then
+  ok "ssh.service runs ssh-keygen -A before sshd (drop-in)"
+  if enabled ssh.service; then ok "ssh.service enabled"; else fail "ssh.service not enabled"; fi
+else
+  fail "nothing makes the SSH host keys at boot (no sshd-keygen.service drop-in every-boot.conf, no ssh-keygen in an ssh.service drop-in)"
+fi
 
 if [ -n "$failed" ]; then
   echo "check-root: $ROOT ($ARCH) FAILED:$failed" >&2

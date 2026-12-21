@@ -19,8 +19,9 @@
 #     kernel's files reach /boot/firmware/current/, where the boot script
 #     loads vmlinuz and initrd.img; the build checks they are the newest
 #   - no SD card lines in fstab
-#   - SSH host keys made; no key and no password: the boot script hands the
-#     key in as the systemd credential ssh.authorized_keys.root
+#   - no SSH host keys: each machine makes its own at boot (on a shared root
+#     a new one at every boot); no key and no password: the boot script hands
+#     the key in as the systemd credential ssh.authorized_keys.root
 #   - cloud-init off (it would wait for a data source and make the user
 #     "ubuntu" with a password that must be changed on the console)
 #   - netplan: DHCP on the wired interfaces with the MAC address as client
@@ -220,7 +221,6 @@ DRACUT
   netboot_assets "$r" > /dev/null
   rm -rf "$r/boot/firmware/old"
   FK_MACHINE=
-  quiet in_root "$r" ssh-keygen -q -A
   quiet in_root "$r" apt-get -q clean
   chroot_down "$r"
   one_kernel "$r"
@@ -228,6 +228,7 @@ DRACUT
   cmp -s "$r/boot/initrd.img-$k" "$r/boot/firmware/current/initrd.img" || die "/boot/firmware/current/initrd.img is not the initrd of the newest kernel ($k)"
   boot_files_readable "$r" boot/firmware/current/vmlinuz boot/firmware/current/initrd.img
 
+  host_keys_at_boot "$r"
   finish_root "$r"
   write_record "$r" "NAME=ubuntu-rpi" "DISTRIBUTION=Ubuntu Server for Raspberry Pi" "UPSTREAM_VERSION=$ver" \
     "ARCH=arm64" "SOURCE=$base/$img" "SOURCE_SHA256=$sum" "KERNEL_VERSION=$k"

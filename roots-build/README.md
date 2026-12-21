@@ -19,7 +19,7 @@ Built by [get-debian-root.sh](get-debian-root.sh) with debootstrap from Debian's
 - systemd-networkd keeps the address the initramfs set (the boot loader's lease, passed as `ip=` on the kernel command line) and renews that lease by DHCP, with the MAC address as client identity.
 - `systemd-timesyncd`, on: the clock is set from the NTP servers the DHCP lease names, otherwise from Debian's pool (`0.debian.pool.ntp.org` to `3.debian.pool.ntp.org`, which needs a way out to the internet). A machine without a battery-backed clock (a Raspberry Pi 3 or 4, a Pi 5 without the battery) otherwise starts with a time that is hours or years off, and `apt` and TLS refuse to work. On a network with neither, name a server in `/etc/systemd/timesyncd.conf.d/`.
 - `overlayroot`: with `overlayroot=tmpfs` on the kernel command line, a RAM layer goes over the read-only root (shared mode).
-- SSH server on. **No SSH key and no password**: these are handed in at boot (below).
+- SSH server on. **No SSH key and no password**: these are handed in at boot (below). **No SSH host keys**: every machine makes its own when it boots ([SSH host keys](#ssh-host-keys)).
 - An empty machine ID and no `/etc/hostname`, so every machine on a shared root gets its own ID and its name from the kernel command line.
 - Wi-Fi tools: `iw`, `wpasupplicant` and `wireless-regdb`; arm64 also has the Raspberry Pi Wi-Fi firmware (`firmware-brcm80211`). No network is configured: to join one, write `/etc/wpa_supplicant/wpa_supplicant-wlan0.conf` and a systemd-networkd `.network` file for `wlan0`, and enable `wpa_supplicant@wlan0.service`.
 - `/etc/pxe-root-build`: suite, architecture, kernel source and version, build date (UTC) and the source commit.
@@ -39,7 +39,7 @@ Download URL: `https://github.com/vholck/pxe-builds/releases/download/root-<name
 
 Builds run on a push to `main` that changes the build scripts, every Monday (Debian point releases and security updates), and by hand ([build-roots.yml](../.github/workflows/build-roots.yml), with an optional `ref`). Native runners: arm64 roots on arm64, amd64 roots on x86. A second run on the same day and commit publishes nothing new.
 
-Before a root is published, [check-root.sh](check-root.sh) tests it: kernel and initramfs in `boot/netboot/`; the initramfs holds `nfs`, `nfsv3`, `overlay` and the network drivers (arm64: `genet` for the Pi 4 (the module of the bcmgenet driver), `smsc95xx` and `lan78xx` for the Pi 3, `macb`, `rp1_pci` and `irq_bcm2712_mip` (the MSI controller of its PCIe link to the RP1) for the Pi 5 when the kernel has them; amd64: `e1000`, `e1000e`, `r8169`, `igb`, `virtio_net`), a driver built into the kernel counts; the initramfs holds `scripts/nfs-top/bootif-final-name`; `iw`, `wpa_supplicant` and `regulatory.db` present; empty `/etc/machine-id`, and no `/var/lib/dbus/machine-id`, `/etc/hostname` or `/root/.ssh/authorized_keys`. It runs by hand as well: `sudo sh check-root.sh <root dir> <arch>`.
+Before a root is published, [check-root.sh](check-root.sh) tests it: kernel and initramfs in `boot/netboot/`; the initramfs holds `nfs`, `nfsv3`, `overlay` and the network drivers (arm64: `genet` for the Pi 4 (the module of the bcmgenet driver), `smsc95xx` and `lan78xx` for the Pi 3, `macb`, `rp1_pci` and `irq_bcm2712_mip` (the MSI controller of its PCIe link to the RP1) for the Pi 5 when the kernel has them; amd64: `e1000`, `e1000e`, `r8169`, `igb`, `virtio_net`), a driver built into the kernel counts; the initramfs holds `scripts/nfs-top/bootif-final-name`; `iw`, `wpa_supplicant` and `regulatory.db` present; empty `/etc/machine-id`, and no `/var/lib/dbus/machine-id`, `/etc/hostname` or `/root/.ssh/authorized_keys`; no SSH host key in `/etc/ssh`, and something that makes the keys at boot: `sshd-keygen.service` with its drop-in `every-boot.conf` (the three condition lines of [SSH host keys](#ssh-host-keys)), wanted by an enabled `ssh.service` or `ssh.socket`, or an `ssh.service` drop-in that runs `ssh-keygen -A` before sshd. It runs by hand as well: `sudo sh check-root.sh <root dir> <arch>`.
 
 ## Tested releases and retention
 
@@ -150,7 +150,7 @@ Every root, whatever the recipe:
 - One kernel (`raspios`: one for the Pi 3 and Pi 4, one for the Pi 5): `apt-get autoremove` takes the older kernels the upgrade leaves behind, and every other package nothing depends on any more; the build names what it removed and fails when more than the newest kernel is left. No apt package lists (50 to 250 MB, out of date at the first boot): run `apt-get update` on the machine before the first install. A newer kernel reaches the files the boot script loads, through the system's own hooks as on a machine with a disk: `boot/firmware/kernel8.img` and `initramfs8` (Pi 3 and Pi 4) and `kernel_2712.img` and `initramfs_2712` (Pi 5) in `raspios`; `boot/firmware/current/vmlinuz` and `initrd.img` in `ubuntu-rpi`; `boot/netboot/vmlinuz` and `initrd.img` in `ubuntu`. The build checks that they are the newest kernel and its initramfs.
 - An initramfs that mounts an NFS root on any machine of the root's kind: initramfs-tools with all drivers (`MODULES=most`) and the script `bootif-final-name` ([above](#what-is-in-a-root)) in `raspios`; dracut with its NFS and network modules (`hostonly="no"`) in the Ubuntu roots. `overlayroot` for the shared read-only mode (`overlayroot=tmpfs`).
 - The wired network keeps the address the initramfs set and renews that lease by DHCP with the MAC address as client identity: systemd-networkd in `raspios` (NetworkManager keeps Wi-Fi only), netplan with `critical: true` in the Ubuntu roots.
-- SSH on, host keys made at the build (machines on one shared root share them, as on the published roots). **No SSH key and no password**: the build fails when an account has a password or an empty password field; the key comes at boot ([Personal settings at boot](#personal-settings-at-boot)). An empty `/etc/machine-id`, no D-Bus machine ID, no `/etc/hostname`. No SD card or disk lines in `fstab`; first-boot dialogs, partition resizing and cloud-init off.
+- SSH on, **no SSH host keys**: every machine makes its own at boot, as in the published roots ([SSH host keys](#ssh-host-keys)); the build fails when a host key is left, when the distribution's `sshd-keygen.service` is missing, or when no enabled `ssh.service` or `ssh.socket` pulls it in. **No SSH key and no password**: the build fails when an account has a password or an empty password field; the key comes at boot ([Personal settings at boot](#personal-settings-at-boot)). An empty `/etc/machine-id`, no D-Bus machine ID, no `/etc/hostname`. No SD card or disk lines in `fstab`; first-boot dialogs, partition resizing and cloud-init off.
 - `/etc/pxe-root-build`: recipe, upstream version, the image's URL and SHA-256 (`ubuntu`: the snapshot's URL and the date of its newest Release file), kernel version, recipe id, the commit of the image that built it, build date. `KEY=value` lines a shell can read with `.`; a value with a space or bracket in it is in single quotes.
 
 The changes per recipe and the reason for each are in [UPSTREAM.md](../UPSTREAM.md#local-build-image-roots-local) and in each recipe's header.
@@ -274,6 +274,29 @@ The published roots hold no key and no password; the boot script hands them in.
   ```
 
 - **Console login**: off. Root has no password, so the login prompt on the display and the serial console admits no one. A password hash on the kernel command line would be readable by every local user (`/proc/cmdline`); if you need a console password, build your own root with `ROOT_PASSWORD_HASH` (below).
+
+## SSH host keys
+
+The roots hold **no SSH host keys**: every machine makes its own when it boots, so no two machines present the same key and nobody who has the root (a published one can be downloaded by anyone) has a machine's private key.
+
+The distribution's own `sshd-keygen.service` (Debian, Ubuntu; it runs `ssh-keygen -A` before `ssh.service`) makes them. That unit runs only on systemd's "first boot", which a root with an empty `/etc/machine-id` never has, so each root carries a drop-in, `/etc/systemd/system/sshd-keygen.service.d/every-boot.conf`:
+
+```
+[Unit]
+ConditionFirstBoot=
+ConditionPathIsReadWrite=/etc/ssh
+ConditionPathIsSymbolicLink=!/etc/ssh
+```
+
+The empty line resets all of the unit's conditions; the other two are the unit's own, stated again. `ssh-keygen -A` makes only the keys that are missing. The first boot is not forced (`/etc/machine-id` stays empty): that would also run `systemd-firstboot` and apply the unit presets at every boot of a shared root. A recipe whose system lacks that unit has `ssh.service` run `ssh-keygen -A` before its `sshd -t` instead (`/etc/systemd/system/ssh.service.d/hostkeys.conf`).
+
+What this means for the machines:
+
+- **Shared root** (`overlayroot=tmpfs`): the keys are made in the RAM layer, so the machine presents **a new host key at every boot**. An SSH client that has seen the machine before warns ("REMOTE HOST IDENTIFICATION HAS CHANGED") and refuses until the old key is removed from its `known_hosts` (`ssh-keygen -R <host>`). For machines you connect to often, give them a root of their own, or tell the client not to store or check keys for them, knowing that this also accepts any impostor: `ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null`.
+- **A machine's own root** (a copy or a layered root made by the nfs image's `nfs-root create`, or an iSCSI disk): the keys are made at its first boot and kept; later boots make none.
+- Generating the keys takes a moment at boot (RSA 3072, ECDSA and Ed25519; under a second on a PC, longer on a Raspberry Pi 3).
+
+**Earlier releases carry host keys.** Every `root-debian-*` release built before this change (tags up to `20261221-fc119b2`) contains the private host keys `/etc/ssh/ssh_host_*_key` made at its build, and so do roots built by the local build image before it. Those keys are public now: anyone could download them. A machine that boots such a root presents a key others hold; move it to a newer root. Clients that stored one of those keys can mark it as revoked in `known_hosts` (`@revoked * <key>`).
 
 ## Building a root by hand
 

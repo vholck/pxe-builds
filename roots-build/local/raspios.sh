@@ -17,8 +17,9 @@
 #     Pi 4, kernel_2712.img and initramfs_2712 for the Pi 5) through the
 #     system's own hooks, as on a Pi; the build checks they are the newest
 #   - no SD card lines in fstab, no partition resizing
-#   - SSH on, host keys made; no key and no password: the boot script hands
-#     the key in as the systemd credential ssh.authorized_keys.root
+#   - SSH on, no host keys: each machine makes its own at boot (on a shared
+#     root a new one at every boot); no key and no password: the boot script
+#     hands the key in as the systemd credential ssh.authorized_keys.root
 #   - first-boot user dialog and cloud-init off; a login prompt on the display
 #   - an empty machine ID (the image's "uninitialized" made every boot a
 #     "first boot": systemd then applied its presets, which turned on
@@ -103,8 +104,10 @@ recipe_build() {
   # No SD card: the root comes from the kernel command line, /boot/firmware is
   # part of it
   sed -i 's/^\(PARTUUID=\)/#\1/' "$r/etc/fstab"
-  # SSH on; the host keys are made below (the first-boot service that makes
-  # them expects the SD card layout)
+  # SSH on (the image has it off until the boot partition holds a file "ssh").
+  # Its host keys are made at boot (host_keys_at_boot below): the image's
+  # regenerate_ssh_host_keys.service runs only on systemd's first boot, which
+  # a root with an empty machine ID never has.
   mkdir -p "$r/etc/systemd/system/multi-user.target.wants"
   ln -sf /usr/lib/systemd/system/ssh.service "$r/etc/systemd/system/multi-user.target.wants/ssh.service"
   # First-boot user dialog (waits on the console and holds the boot back),
@@ -176,7 +179,6 @@ NET
   log "installing overlayroot, libnss-myhostname and systemd-resolved inside the root (rebuilds the initramfs)"
   apt_install "$r" overlayroot libnss-myhostname systemd-resolved
   in_root "$r" systemctl enable systemd-networkd.service systemd-resolved.service > /dev/null 2>&1
-  quiet in_root "$r" ssh-keygen -q -A
   apt_autoremove "$r"
   quiet in_root "$r" apt-get -q clean
   # The kernels iPXE loads are the newest ones of the root
@@ -197,6 +199,7 @@ NET
   [ -L "$r/etc/systemd/system/multi-user.target.wants/systemd-networkd.service" ] \
     || die "systemd-networkd is not enabled in the root"
 
+  host_keys_at_boot "$r"
   finish_root "$r"
   write_record "$r" "NAME=raspios" "DISTRIBUTION=Raspberry Pi OS Lite (64-bit)" "UPSTREAM_VERSION=$ver" \
     "ARCH=arm64" "SOURCE=$dir/$img" "SOURCE_SHA256=$sum" "KERNEL_VERSION=$kernels"
