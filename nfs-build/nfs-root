@@ -44,7 +44,10 @@
 #
 # A copy gets its own identity: /etc/hostname = <name> (if the clean root has
 # /etc), an empty /etc/machine-id (systemd makes a new one at the first
-# boot), and new SSH host keys if the clean root has host keys.
+# boot), and SSH host keys of its own: made at its first boot when the clean
+# root makes missing keys at boot (the roots images' clean roots have none
+# and do), else made here (new ones if the clean root has keys).
+# save leaves the machine's host keys out of the new clean root.
 # Power the machine off before reset or delete: its root disappears under it.
 #
 # A layered root is an overlay mount made in this container (clean root below,
@@ -87,10 +90,34 @@ identity() {
   if [ -f "$r/var/lib/dbus/machine-id" ] && [ ! -L "$r/var/lib/dbus/machine-id" ]; then
     rm -f "$r/var/lib/dbus/machine-id"
   fi
+  # SSH host keys of its own. A clean root that makes them at boot has none,
+  # and the machine makes its own at its first boot and keeps them. A clean
+  # root with keys (one built before that, or saved by hand) gets new ones
+  # here, and so does one without keys whose ssh.service would not start
+  # without them (Debian's, Ubuntu's, Raspberry Pi OS's) when nothing in it
+  # makes them at boot. Other systems (Alpine's sshd, Fedora's
+  # sshd-keygen@.service) make missing keys by themselves.
   if ls "$r"/etc/ssh/ssh_host_*_key >/dev/null 2>&1; then
     rm -f "$r"/etc/ssh/ssh_host_*_key "$r"/etc/ssh/ssh_host_*_key.pub
     ssh-keygen -q -A -f "$r"
+  elif debian_sshd "$r" && ! keys_at_boot "$r"; then
+    ssh-keygen -q -A -f "$r"
   fi
+}
+
+# debian_sshd ROOT: the root has the ssh.service of Debian's openssh-server
+# (also Ubuntu's and Raspberry Pi OS's), which does not make missing host keys
+debian_sshd() {
+  [ -f "$1/etc/ssh/sshd_config" ] && { [ -f "$1/usr/lib/systemd/system/ssh.service" ] || [ -f "$1/lib/systemd/system/ssh.service" ]; }
+}
+
+# keys_at_boot ROOT: the root makes missing SSH host keys at every boot, as the
+# clean roots of the roots images do: a drop-in that lets the distribution's
+# sshd-keygen.service run at every boot (it resets ConditionFirstBoot), or
+# one that runs ssh-keygen -A before sshd in ssh.service
+keys_at_boot() {
+  grep -qsx 'ConditionFirstBoot=' "$1"/etc/systemd/system/sshd-keygen.service.d/*.conf ||
+    grep -qs '^ExecStartPre=.*ssh-keygen -A' "$1"/etc/systemd/system/ssh.service.d/*.conf
 }
 
 # A clean root may also be named with its version: <clean>@<version>
@@ -642,6 +669,12 @@ case "$cmd" in
     if [ -f "$dst.partial/etc/machine-id" ]; then : > "$dst.partial/etc/machine-id"; fi
     if [ -f "$dst.partial/var/lib/dbus/machine-id" ] && [ ! -L "$dst.partial/var/lib/dbus/machine-id" ]; then
       rm -f "$dst.partial/var/lib/dbus/machine-id"
+    fi
+    # Nor the machine's SSH host keys: every machine that boots the clean root
+    # or a copy of it would present them
+    rm -f "$dst.partial"/etc/ssh/ssh_host_*
+    if debian_sshd "$dst.partial" && ! keys_at_boot "$dst.partial"; then
+      echo "nfs-root: warning: /ro/$2 has no SSH host keys and nothing that makes them at boot: sshd does not start on a machine that boots it shared (machine roots made from it get keys from create and reset). See the nfs image's README, \"nfs-root: one root per machine\"." >&2
     fi
     mv "$dst.partial" "$dst"
     echo "nfs-root: /ro/$2 ready ($(du -sh "$dst" | cut -f1))" ;;

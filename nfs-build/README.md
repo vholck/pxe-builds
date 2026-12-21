@@ -124,14 +124,14 @@ docker exec <container> nfs-root <command> ...
 | `create --layered <clean> <name>` | Makes `/rw/<name>` without a copy: an overlay of the clean root and a layer that holds only this machine's changes. |
 | `reset <clean> <name>` | Deletes `/rw/<name>` and makes it again from `/ro/<clean>`, as a copy or layered as it was. |
 | `delete <name>` | Deletes `/rw/<name>`. A clean root in `/ro` is not deleted by this command; delete it on the host once no layered root uses it. |
-| `save <name> <clean>` | Copies `/rw/<name>` to `/ro/<clean>` as a new clean root (fails if it exists), with an empty machine ID. |
+| `save <name> <clean>` | Copies `/rw/<name>` to `/ro/<clean>` as a new clean root (fails if it exists), with an empty machine ID and without the machine's SSH host keys. It warns when the root has Debian's `ssh.service` (Debian, Ubuntu, Raspberry Pi OS) and nothing that makes host keys at boot: machines that boot such a clean root shared get no SSH server. |
 | `rebase <clean> <name>...` | Moves machine roots to the clean root `/ro/<clean>`, typically a newer version of the system, and keeps each machine's data and identity (see below). A copy stays a copy, a layered root stays layered. |
 | `versions` | Lists the versioned clean roots: each version, which one is current, and what still uses the others. |
 | `prune <clean> [<keep>]` | Deletes old versions of a versioned clean root (see [Versioned clean roots](#versioned-clean-roots)). |
 
 A typical cycle: boot a machine from its own copy, install and set up what you want, power it off, `save` it as a new clean root.
 
-- **Identity:** a new root gets `/etc/hostname` = `<name>` (if the clean root has `/etc`), the `127.0.1.1` line in `/etc/hosts` set to `<name>` (if it has one), an empty `/etc/machine-id` (systemd makes a new one at the first boot; a second copy in `/var/lib/dbus/machine-id` is removed), and new SSH host keys if the clean root has host keys.
+- **Identity:** a new root gets `/etc/hostname` = `<name>` (if the clean root has `/etc`), the `127.0.1.1` line in `/etc/hosts` set to `<name>` (if it has one), an empty `/etc/machine-id` (systemd makes a new one at the first boot; a second copy in `/var/lib/dbus/machine-id` is removed), and SSH host keys of its own. A clean root of the [roots images](../roots-build/README.md) has no host keys and makes missing ones at every boot, so the machine makes its own at its first boot and keeps them on its root. A clean root that has host keys (an older one, or one saved by hand) gets new ones at `create` and `reset`, and so does one with Debian's `ssh.service` that has no keys and nothing that makes them at boot (Debian's `sshd-keygen.service` runs only on systemd's first boot, which an empty machine ID is not).
 - **Names:** a plain directory name of letters, digits, `.`, `_` and `-`, not starting with a dot.
 - **Copies** use `cp -a --reflink=auto`: instant on a host file system with reflinks (Btrfs, XFS), a full copy elsewhere.
 - **Layered roots** cost only the space of the changes and are made or reset at once. Their clean root must not change or go away while they use it: to update, save a new clean root under a new name, or use [versioned clean roots](#versioned-clean-roots).
