@@ -47,7 +47,9 @@
 # boot), and SSH host keys of its own: made at its first boot when the clean
 # root makes missing keys at boot (the roots images' clean roots have none
 # and do), else made here (new ones if the clean root has keys).
-# save leaves the machine's host keys out of the new clean root.
+# save leaves the machine's host keys out of the new clean root and, where
+# Debian's ssh.service has nothing else to make them, adds the drop-in the
+# roots images use, so each machine makes its own at boot.
 # Power the machine off before reset or delete: its root disappears under it.
 #
 # A layered root is an overlay mount made in this container (clean root below,
@@ -118,6 +120,49 @@ debian_sshd() {
 keys_at_boot() {
   grep -qsx 'ConditionFirstBoot=' "$1"/etc/systemd/system/sshd-keygen.service.d/*.conf ||
     grep -qs '^ExecStartPre=.*ssh-keygen -A' "$1"/etc/systemd/system/ssh.service.d/*.conf
+}
+
+# add_keys_at_boot ROOT: for save, which leaves the host keys out of a root
+# with Debian's ssh.service that has nothing to make them at boot (a clean
+# root built with keys, as the roots images were before they left them out).
+# Writes the drop-in the roots images use and prints which one: for the
+# distribution's sshd-keygen.service when an enabled ssh.service or
+# ssh.socket pulls it in, else ssh-keygen -A before "sshd -t" in ssh.service
+# (which ssh.socket also starts). Fails when neither is enabled.
+add_keys_at_boot() {
+  _ak=$1 _ak_unit='' _ak_on=''
+  for _ak_u in ssh.service ssh.socket; do
+    ls "$_ak"/etc/systemd/system/*.target.wants/"$_ak_u" > /dev/null 2>&1 || continue
+    _ak_on=yes
+    if [ -L "$_ak/etc/systemd/system/$_ak_u.wants/sshd-keygen.service" ] \
+      || [ -e "$_ak/usr/lib/systemd/system/$_ak_u.wants/sshd-keygen.service" ]; then _ak_unit=yes; fi
+  done
+  [ -n "$_ak_on" ] || return 1
+  if [ -n "$_ak_unit" ] && { [ -f "$_ak/usr/lib/systemd/system/sshd-keygen.service" ] || [ -f "$_ak/lib/systemd/system/sshd-keygen.service" ]; }; then
+    mkdir -p "$_ak/etc/systemd/system/sshd-keygen.service.d"
+    cat > "$_ak/etc/systemd/system/sshd-keygen.service.d/every-boot.conf" <<'KEYGEN'
+# Written by nfs-root save: the root has no SSH host keys; make the missing
+# ones at every boot, not only on systemd's first boot. The empty
+# ConditionFirstBoot= resets all conditions; the unit's other two are restated.
+[Unit]
+ConditionFirstBoot=
+ConditionPathIsReadWrite=/etc/ssh
+ConditionPathIsSymbolicLink=!/etc/ssh
+KEYGEN
+    echo "sshd-keygen.service (drop-in sshd-keygen.service.d/every-boot.conf written)"
+  else
+    mkdir -p "$_ak/etc/systemd/system/ssh.service.d"
+    cat > "$_ak/etc/systemd/system/ssh.service.d/hostkeys.conf" <<'SSHD'
+# Written by nfs-root save: the root has no SSH host keys; make the missing
+# ones before sshd starts. The empty ExecStartPre= drops the unit's own
+# "sshd -t", which would run first and fail without keys.
+[Service]
+ExecStartPre=
+ExecStartPre=/usr/bin/ssh-keygen -A
+ExecStartPre=/usr/sbin/sshd -t
+SSHD
+    echo "ssh.service (drop-in ssh.service.d/hostkeys.conf written)"
+  fi
 }
 
 # A clean root may also be named with its version: <clean>@<version>
@@ -674,7 +719,11 @@ case "$cmd" in
     # or a copy of it would present them
     rm -f "$dst.partial"/etc/ssh/ssh_host_*
     if debian_sshd "$dst.partial" && ! keys_at_boot "$dst.partial"; then
-      echo "nfs-root: warning: /ro/$2 has no SSH host keys and nothing that makes them at boot: sshd does not start on a machine that boots it shared (machine roots made from it get keys from create and reset). See the nfs image's README, \"nfs-root: one root per machine\"." >&2
+      if how=$(add_keys_at_boot "$dst.partial"); then
+        echo "nfs-root: /ro/$2 makes its SSH host keys at boot: $how"
+      else
+        echo "nfs-root: warning: /ro/$2 has no SSH host keys and nothing that makes them at boot (neither ssh.service nor ssh.socket is enabled): sshd does not start on a machine that boots it shared (machine roots made from it get keys from create and reset). See the nfs image's README, \"nfs-root: one root per machine\"." >&2
+      fi
     fi
     mv "$dst.partial" "$dst"
     echo "nfs-root: /ro/$2 ready ($(du -sh "$dst" | cut -f1))" ;;
