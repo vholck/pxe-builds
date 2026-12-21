@@ -1,0 +1,32 @@
+Subject: [PATCH] rpi: pass the system node through to the OS devicetree
+
+The Pi firmware adds a /system node to the tree it loads, with the
+board's revision code (linux,revision) and serial number (linux,serial).
+No Linux tree has it, so a tree U-Boot loads itself lacked it. Raspberry
+Pi's kernel prints "Revision" in /proc/cpuinfo only from
+/system/linux,revision, and Raspberry Pi's tools identify the board by
+it (rpi-eeprom-update failed with an empty revision code).
+
+Copy the node with all its properties, as the bootloader node is
+copied. Nothing is added when the firmware's tree has no /system; a tree
+that already has the same node is left byte for byte as it was.
+---
+diff --git a/board/raspberrypi/rpi/rpi.c b/board/raspberrypi/rpi/rpi.c
+index ab7d2138..c091dda0 100644
+--- a/board/raspberrypi/rpi/rpi.c
++++ b/board/raspberrypi/rpi/rpi.c
+@@ -854,6 +854,14 @@ void  update_fdt_from_fw(void *fdt, void *fw_fdt)
+ 	/* The firmware provides a more precise model; so copy that */
+ 	copy_property(fdt, fw_fdt, "/", "model");
+ 
++	/*
++	 * Board revision code and serial number, which the firmware adds as
++	 * /system (linux,revision, linux,serial). Raspberry Pi's kernel shows
++	 * the revision in /proc/cpuinfo, and Raspberry Pi's tools identify
++	 * the board by it.
++	 */
++	copy_node_all_properties(fdt, fw_fdt, "/", "system");
++
+ 	/* memory reserve as suggested by the firmware */
+ 	copy_property(fdt, fw_fdt, "/", "memreserve");
+ 

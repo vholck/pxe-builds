@@ -18,51 +18,13 @@ printed only on a change. Trees that already use PSCI (Pi 5) and firmware
 trees without it are not touched.
 ---
 diff --git a/board/raspberrypi/rpi/rpi.c b/board/raspberrypi/rpi/rpi.c
-index b1d564bb..c7ac40b9 100644
+index 20804c9c..ab7d2138 100644
 --- a/board/raspberrypi/rpi/rpi.c
 +++ b/board/raspberrypi/rpi/rpi.c
-@@ -626,6 +626,226 @@ int copy_property(void *dst, void *src, char *path, char *property)
+@@ -659,6 +659,188 @@ int copy_property(void *dst, void *src, char *path, char *property)
  	return fdt_setprop(dst, dst_offset, property, prop, len);
  }
  
-+/*
-+ * Copy a node with all its properties from one dtb to the other. The same
-+ * function as upstream's dad867ba2715 ("rpi: pass the bootloader node through
-+ * to the OS devicetree", in v2027.01); drop this copy with that release.
-+ */
-+int copy_node_all_properties(void *dst, void *src, const char *path, const char *node)
-+{
-+	int src_parent, dst_parent;
-+	int src_node, dst_node;
-+	int prop;
-+	int len;
-+
-+	src_parent = fdt_path_offset(src, path);
-+	dst_parent = fdt_path_offset(dst, path);
-+	if (src_parent < 0 || dst_parent < 0)
-+		return -1;
-+
-+	src_node = fdt_subnode_offset(src, src_parent, node);
-+	if (src_node < 0)
-+		return -1;
-+
-+	dst_node = fdt_find_or_add_subnode(dst, dst_parent, node);
-+	if (dst_node < 0)
-+		return -1;
-+
-+	fdt_for_each_property_offset(prop, src, src_node) {
-+		const char *name;
-+		const void *value = fdt_getprop_by_offset(src, prop, &name, &len);
-+
-+		if (!value || !name)
-+			continue;
-+
-+		fdt_setprop(dst, dst_node, name, value, len);
-+	}
-+
-+	return 0;
-+}
-+
 +/*
 + * Carry the CPU start method of the firmware's tree over to a loaded tree.
 + *
@@ -248,7 +210,7 @@ index b1d564bb..c7ac40b9 100644
  /* Copy tweaks from the firmware dtb to the loaded dtb */
  void  update_fdt_from_fw(void *fdt, void *fw_fdt)
  {
-@@ -633,6 +853,9 @@ void  update_fdt_from_fw(void *fdt, void *fw_fdt)
+@@ -666,6 +848,9 @@ void  update_fdt_from_fw(void *fdt, void *fw_fdt)
  	if (fdt == fw_fdt)
  		return;
  

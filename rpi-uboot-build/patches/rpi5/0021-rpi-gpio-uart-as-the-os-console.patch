@@ -24,11 +24,11 @@ The test for the firmware's UART0 moves into rpi5_fw_gpio_uart_enabled(),
 shared with the GPIO console of U-Boot itself.
 ---
 diff --git a/board/raspberrypi/rpi/rpi.c b/board/raspberrypi/rpi/rpi.c
-index d851c65f..aa3b07f3 100644
+index 0e229fb2..a74a2acf 100644
 --- a/board/raspberrypi/rpi/rpi.c
 +++ b/board/raspberrypi/rpi/rpi.c
-@@ -713,6 +713,104 @@ void  update_fdt_from_fw(void *fdt, void *fw_fdt)
- 	copy_property(fdt, fw_fdt, "/clocks/clk-uart", "clock-frequency");
+@@ -965,6 +965,104 @@ void  update_fdt_from_fw(void *fdt, void *fw_fdt)
+ 	copy_node_all_properties(fdt, fw_fdt, "/chosen", "bootloader");
  }
  
 +#ifdef CONFIG_BCM2712
@@ -132,7 +132,7 @@ index d851c65f..aa3b07f3 100644
  /*
   * Main console of the operating system, the same rule on every Pi.
   *
-@@ -764,6 +862,10 @@ int ft_board_setup(void *blob, struct bd_info *bd)
+@@ -1016,6 +1114,10 @@ int ft_board_setup(void *blob, struct bd_info *bd)
  			fdt_simplefb_enable_and_mem_rsv(blob);
  	}
  
@@ -143,7 +143,7 @@ index d851c65f..aa3b07f3 100644
  	rpi_fdt_console_main(blob);
  
  #ifdef CONFIG_EFI_LOADER
-@@ -872,14 +974,10 @@ static void rpi5_gpio_uart_console(struct udevice *rp1)
+@@ -1124,14 +1226,10 @@ static void rpi5_gpio_uart_console(struct udevice *rp1)
  {
  	void __iomem *base;
  	struct udevice *dev;
