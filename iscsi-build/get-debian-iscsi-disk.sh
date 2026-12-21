@@ -159,16 +159,20 @@ systemctl enable systemd-networkd.service >/dev/null 2>&1
 # sshd-keygen.service runs only on systemd's "first boot" (machine ID missing
 # or "uninitialized"); an empty machine ID is not one, and without keys ssh
 # fails. The drop-in lets it run at every boot (ssh-keygen -A makes only
-# missing keys). Not "uninitialized": that would also start
-# systemd-firstboot (installed, with --prompt-*), which can ask on the console.
+# missing keys). An empty Condition line resets all of the unit's conditions,
+# so Debian's other two (/etc/ssh writable, not a symbolic link) are stated
+# again. Not "uninitialized": that would also start systemd-firstboot
+# (installed, with --prompt-*), which can ask on the console.
 [ -f /usr/lib/systemd/system/sshd-keygen.service ] || { echo "no sshd-keygen.service in this image" >&2; exit 1; }
 mkdir -p /etc/systemd/system/sshd-keygen.service.d
 cat > /etc/systemd/system/sshd-keygen.service.d/every-boot.conf <<'KEYGEN'
 # Written by get-debian-iscsi-disk.sh: make missing host keys at every boot,
-# not only on systemd's first boot (the empty condition resets all of them).
+# not only on systemd's first boot. The empty ConditionFirstBoot= resets all
+# conditions; Debian's other two are restated.
 [Unit]
 ConditionFirstBoot=
 ConditionPathIsReadWrite=/etc/ssh
+ConditionPathIsSymbolicLink=!/etc/ssh
 KEYGEN
 rm -f /etc/ssh/ssh_host_*
 echo "GenerateName=yes" > /etc/iscsi/initiatorname.iscsi

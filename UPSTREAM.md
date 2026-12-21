@@ -256,7 +256,14 @@ No patches; Debian's package, no `targets.conf`: [iscsi-disk](iscsi-build/iscsi-
 | `/etc/hosts` line with the node's name and address, rewritten at every boot before `pve-cluster` | Proxmox needs the node name to resolve to its address; every copy has its own name (from its disk) and address | `pve-iscsi-node.service` |
 | `grub-install` again (EFI directory `proxmox` and the removable path `EFI/BOOT`) and `update-grub` after `proxmox-ve` | The packages installed GRUB under the Debian name before `proxmox-ve` set `GRUB_DISTRIBUTOR`; Proxmox's signed `grubx64.efi` reads `EFI/proxmox/grub.cfg` and stopped at the grub prompt under UEFI. The menu still listed the purged Debian kernel (tested 2026-12-03) | the script |
 | Enterprise repositories off (`Enabled: no`) | Without a subscription `apt update` fails on them | the script |
-| No node state in the base (cluster database, certificates, SSH keys, machine ID, hostname removed) | Every copy becomes its own node at its first boot | the script |
+| No node state in the base (cluster database, certificates, SSH keys, machine ID, hostname removed) | Every copy becomes its own node at its first boot. The SSH host keys are made by the Debian base disk's `sshd-keygen.service` drop-in ([below](#debian-and-raspberry-pi-os-iscsi-disks-iscsi-build)), before `ssh.service`, which `pveproxy.service` (whose `pvecm updatecerts` reads the host key) wants and starts after | the script |
+
+## Debian and Raspberry Pi OS iSCSI disks (iscsi-build)
+
+| What differs | Why | How |
+|---|---|---|
+| Debian disk: no SSH host keys in the base; drop-in `sshd-keygen.service.d/every-boot.conf` for Debian's `sshd-keygen.service`: `ConditionFirstBoot=` (empty: resets all of the unit's conditions), `ConditionPathIsReadWrite=/etc/ssh`, `ConditionPathIsSymbolicLink=!/etc/ssh` | Every copy makes its own keys at its first boot and keeps them. Debian's unit runs only on systemd's first boot, which the base's empty machine ID is not (`uninitialized` would also start `systemd-firstboot`, which can ask on the console); the two conditions are Debian's own, stated again because the empty line drops them | [get-debian-iscsi-disk.sh](iscsi-build/get-debian-iscsi-disk.sh); the build fails without `sshd-keygen.service` |
+| Raspberry Pi OS disk: no SSH host keys in the base; drop-in `ssh.service.d/hostkeys.conf`: `ExecStartPre=`, `ExecStartPre=/usr/bin/ssh-keygen -A`, `ExecStartPre=/usr/sbin/sshd -t` | `ssh.service` failed without keys (2026-11-28); the image's `regenerate_ssh_host_keys.service` runs only on systemd's first boot | [get-raspios-iscsi-disk.sh](iscsi-build/get-raspios-iscsi-disk.sh) |
 
 ## Samba (smb service)
 

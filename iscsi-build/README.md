@@ -209,7 +209,7 @@ It downloads Debian's generic cloud image (`debian-13-generic-amd64` from cloud.
 - open-iscsi in the initramfs takes over the connection iPXE made, from the firmware table iPXE leaves (iBFT). The initramfs does no DHCP of its own; it keeps the address iPXE got.
 - systemd-networkd keeps that address and renews it by DHCP with the MAC address as client ID, as iPXE did. The boot waits for one network link, not all.
 - cloud-init is off.
-- SSH for root with your key only. Host keys and the machine ID are made at the first boot, so every copy gets its own.
+- SSH for root with your key only. Host keys and the machine ID are made at the first boot, so every copy gets its own. The keys come from Debian's `sshd-keygen.service`, which runs only on systemd's first boot; a drop-in (`sshd-keygen.service.d/every-boot.conf`: `ConditionFirstBoot=` empty, which resets the unit's conditions, and Debian's other two restated, `ConditionPathIsReadWrite=/etc/ssh` and `ConditionPathIsSymbolicLink=!/etc/ssh`) lets it make missing keys at every boot.
 - No fixed hostname: the initramfs names the machine after its disk (the part of the target name after the last `:`). A name set in the machine (`hostnamectl set-hostname`) wins.
 
 | Variable | Default | Meaning |
@@ -264,7 +264,7 @@ It writes `<data dir>/iscsi/base/<name>.raw` (default `proxmox`). This is Proxmo
 | `DISK_SIZE` | `32G` | Size of the disk (sparse). VMs, containers and ISOs on the storage `local` (`/var/lib/vz`) are on it too, unless the machine has a local disk or other storage. |
 | `ROOT_PASSWORD_HASH` | _(empty)_ | Root's password, a hash from `openssl passwd -6`: for the web interface (`https://<machine>:8006`, realm "Linux PAM") and the console. Without it, log in with SSH and run `passwd` first. SSH stays key-only. |
 
-The disk holds nothing of a node: no cluster database, certificates, SSH host keys, machine ID or hostname. Each copy becomes its own node at its first boot, named after its disk like the Debian disk (`proxmox-02-00-00-00-00-01`), with its own keys and certificates. The base takes about 5.6 GB on the host; copies share its blocks where the host file system has reflinks.
+The disk holds nothing of a node: no cluster database, certificates, SSH host keys, machine ID or hostname. Each copy becomes its own node at its first boot, named after its disk like the Debian disk (`proxmox-02-00-00-00-00-01`), with its own keys and certificates. The SSH host keys are made by the Debian base disk's `sshd-keygen.service` drop-in (above), before `ssh.service`; `pveproxy.service`, whose `pvecm updatecerts` reads the host key, wants `ssh.service` and starts after it. The base takes about 5.6 GB on the host; copies share its blocks where the host file system has reflinks.
 
 **The network.** The root disk is reached through the network card, so the card must never lose its address. Proxmox's usual bridge, `vmbr0` in `/etc/network/interfaces` with the card as its port, does exactly that while ifupdown2 sets it up (at boot and at "Apply Configuration"), and the root disk goes with it. The disk therefore has:
 
