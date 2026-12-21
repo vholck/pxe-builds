@@ -1,0 +1,27 @@
+Subject: [PATCH] RPi5: RpiRtcLib: take the build time from SOURCE_DATE_EPOCH
+
+RpiRtcLib sets the clock to the build time when the firmware finds no
+valid time (a Pi 5 without an RTC battery). It compiled that time in
+with -DBUILD_EPOCH=`date +%s`, so every build gave a different
+RealTimeClock.efi and a different RPI_EFI.fd, even from the same sources
+with the same SOURCE_DATE_EPOCH.
+
+Take it from SOURCE_DATE_EPOCH, as EmbeddedPkg's VirtualRealTimeClockLib
+(used by the Pi 3 and Pi 4) does since edk2 commit fe5210821190
+("EmbeddedPkg/VirtualRealTimeClockLib: Use SOURCE_DATE_EPOCH"). When it
+is not set, BaseTools' build.py sets it to the time the build starts
+(edk2 commit fcc568ca6e82, in the port's EDK2), so a build without it
+still starts the clock at its build time.
+
+diff --git a/Platform/RaspberryPi/Library/RpiRtcLib/RpiRtcLib.inf b/Platform/RaspberryPi/Library/RpiRtcLib/RpiRtcLib.inf
+index eb36605..5f29823 100644
+--- a/Platform/RaspberryPi/Library/RpiRtcLib/RpiRtcLib.inf
++++ b/Platform/RaspberryPi/Library/RpiRtcLib/RpiRtcLib.inf
+@@ -38,6 +38,5 @@
+ [Depex]
+   gRaspberryPiFirmwareProtocolGuid
+ 
+-# Current usage of this library expects GCC in a UNIX-like shell environment with the date command
+ [BuildOptions]
+-  GCC:*_*_*_CC_FLAGS = -DBUILD_EPOCH=`date +%s`
++  *_*_*_CC_FLAGS = -DBUILD_EPOCH=$(SOURCE_DATE_EPOCH)

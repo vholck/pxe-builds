@@ -65,6 +65,7 @@
     { "id": "rpi5-uefi-issue17", "type": "github-item", "repo": "NumberOneGit/rpi5-uefi", "number": 17, "row": "EDK2 rpi5/0006 (Pi 5 fan)" },
     { "id": "rpi5-uefi-issue33", "type": "github-item", "repo": "NumberOneGit/rpi5-uefi", "number": 33, "row": "EDK2 rpi5/0006 (Pi 5 fan)" },
     { "id": "rpi5-uefi-edk2-platforms-branches", "type": "github-branches", "repo": "NumberOneGit/edk2-platforms", "row": "EDK2 rpi5/0006 (Pi 5 fan)" },
+    { "id": "rpi5-uefi-rtc-build-epoch", "type": "github-file", "repo": "NumberOneGit/edk2-platforms", "path": "Platform/RaspberryPi/Library/RpiRtcLib/RpiRtcLib.inf", "pattern": "BUILD_EPOCH=`date \\+%s`", "while_matching": "the port's RpiRtcLib still compiles in the output of date: our rpi5/0007 is still needed", "row": "EDK2 rpi5/0007 (Pi 5 RTC build time)" },
     { "id": "siderolabs-branches", "type": "github-branches", "repo": "siderolabs/sbc-raspberrypi", "skip": "^renovate/", "row": "U-Boot rpi5 RP1 set" },
     { "id": "pftf-master", "type": "github-commits", "repo": "pftf/RPi4", "branch": "master", "row": "EDK2 Pi 3/4 rows" },
 

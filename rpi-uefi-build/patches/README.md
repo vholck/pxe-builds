@@ -122,6 +122,12 @@ The fork's `experimental-dwc2` branch (unreleased) goes another way: a fixed dut
 
 Tested on a Pi 5 B with the active cooler, no serial or HDMI cable (2026-12-10, CI build, `ramp` with the defaults): after ten minutes waiting in iPXE, Raspberry Pi OS found 55.7 °C at 15 s uptime and its fan driver took over (1700 rpm); Fedora CoreOS 45, which has no fan driver, boots as before (running, no failed units) and finds GPIO 45 an output that reads low. The duty and the fan speed while the firmware waits were not read under UEFI (under U-Boot they were, with the same register values). Not tested: `on` and `firmware` under UEFI, a CM5, a Pi 500.
 
+### `rpi5/0007-rpi5-rtc-build-time-from-source-date-epoch.patch`
+
+Ours, after EDK2's own change to `VirtualRealTimeClockLib` (the Pi 3's and Pi 4's clock library). When the firmware finds no valid time (a Pi 5 without an RTC battery), the port's `RpiRtcLib` sets the clock to a time compiled in as `BUILD_EPOCH`. The port takes it from ``date +%s``, so every build gave a different `RealTimeClock.efi`, and with it a different `RPI_EFI.fd`, from the same sources. The patch takes it from `SOURCE_DATE_EPOCH`, as `VirtualRealTimeClockLib` does since EDK2 commit `fe5210821190`; when that variable is not set, EDK2's `build` sets it to the time the build starts (commit `fcc568ca6e82`, in the port's EDK2), so the clock still starts at the build time. With the same `SOURCE_DATE_EPOCH`, two builds give the same `RPI_EFI.fd`.
+
+Tested by building only, not on a Pi 5: see [UPSTREAM-TRACKING.md](../../UPSTREAM-TRACKING.md) for the existing work.
+
 ### `rpi5-tfa/0001-rpi5-record-boot-messages-for-the-gpio-console.patch` and `rpi5/0004-rpi5-keep-the-record-started-by-tf-a.patch`
 
 Put the boot messages of Trusted Firmware-A (BL31) on the GPIO console too. BL31 is the first code of the firmware image; it prints its version lines on the debug UART and then starts the UEFI firmware. It has its own console code, so `rpi5/0003` did not see those lines.
