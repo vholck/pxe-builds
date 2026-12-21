@@ -221,6 +221,18 @@ work_clean() {
 }
 work_clean
 
+# Partial roots a stopped run left, of every root this image builds: a root
+# that was taken out of ROOTS_LOCAL since is not prepared again further down,
+# and its partial root would stay. Only names of this image's recipes, and
+# only under the lock, so nothing of a stage container or a running build.
+for name in $(recipes_known); do
+  for _lp in "$RO/$name@"*.partial "$RO/.$name@current."*; do
+    [ -e "$_lp" ] || [ -L "$_lp" ] || continue
+    log "removing leftover $(basename "$_lp"), left by a run that was stopped before its end"
+    rm -rf --one-file-system "$_lp"
+  done
+done
+
 ADDED=
 # emulation ARCH: programs of ARCH can run (native, a registration that is
 # there, or one added now)
@@ -287,10 +299,31 @@ emulation() {
   log "registered QEMU $(dpkg-query -W -f '${Version}' qemu-user 2>/dev/null) for $1 programs as $_e (removed again at the end)"
 }
 
+# below PID: every process under PID
+below() {
+  for _b in /proc/[0-9]*; do
+    [ "$(sed -n 's/^PPid:[[:space:]]*//p' "$_b/status" 2>/dev/null)" = "$1" ] || continue
+    echo "${_b#/proc/}"
+    below "${_b#/proc/}"
+  done
+}
+
+# A stop: the build's subshell runs its own end (end_build: unmount, remove
+# the partial root and the work files) only after the command it is waiting
+# for has ended, so that command and everything under it get the signal too,
+# and this script waits for the subshell. As PID 1 of the container, leaving
+# before that would kill the subshell in the middle of its cleanup.
 child=
 cleanup() {
   st=$?
-  [ -z "$child" ] || kill "$child" 2>/dev/null || true
+  if [ -n "$child" ]; then
+    _under=$(below "$child")
+    kill "$child" 2>/dev/null || true
+    # shellcheck disable=SC2086 # a list of process ids
+    [ -z "$_under" ] || kill $_under 2>/dev/null || true
+    wait "$child" 2>/dev/null || true
+    child=
+  fi
   for a in $ADDED; do
     unregister "${a#*:}" "$STATE/binfmt-added-${a%%:*}" && log "removed the QEMU registration ${a#*:}" || st=1
   done
