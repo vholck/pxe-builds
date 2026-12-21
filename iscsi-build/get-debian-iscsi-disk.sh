@@ -164,6 +164,17 @@ systemctl enable systemd-networkd.service >/dev/null 2>&1
 # again. Not "uninitialized": that would also start systemd-firstboot
 # (installed, with --prompt-*), which can ask on the console.
 [ -f /usr/lib/systemd/system/sshd-keygen.service ] || { echo "no sshd-keygen.service in this image" >&2; exit 1; }
+# ...and something must pull it in: an enabled ssh.service or ssh.socket
+# that wants it (openssh-server's package script makes the links)
+keygen_by=
+for u in ssh.service ssh.socket; do
+  if ls /etc/systemd/system/*.target.wants/$u >/dev/null 2>&1 \
+    && { [ -L /etc/systemd/system/$u.wants/sshd-keygen.service ] || [ -e /usr/lib/systemd/system/$u.wants/sshd-keygen.service ]; }; then
+    keygen_by="$keygen_by $u"
+  fi
+done
+[ -n "$keygen_by" ] || { echo "sshd-keygen.service is not wanted by an enabled ssh.service or ssh.socket: nothing would make the SSH host keys at boot" >&2; exit 1; }
+echo "[get-debian-iscsi-disk] SSH host keys made at boot by sshd-keygen.service, wanted by$keygen_by"
 mkdir -p /etc/systemd/system/sshd-keygen.service.d
 cat > /etc/systemd/system/sshd-keygen.service.d/every-boot.conf <<'KEYGEN'
 # Written by get-debian-iscsi-disk.sh: make missing host keys at every boot,
@@ -175,6 +186,7 @@ ConditionPathIsReadWrite=/etc/ssh
 ConditionPathIsSymbolicLink=!/etc/ssh
 KEYGEN
 rm -f /etc/ssh/ssh_host_*
+if ls /etc/ssh/ssh_host_* >/dev/null 2>&1; then echo "SSH host keys left in the disk" >&2; exit 1; fi
 echo "GenerateName=yes" > /etc/iscsi/initiatorname.iscsi
 if [ -f /etc/machine-id ]; then : > /etc/machine-id; fi
 
