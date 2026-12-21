@@ -66,9 +66,14 @@ recipe_check() {
 }
 
 # Bytes of work files (compressed and unpacked image) and of the root, for
-# the free-space check: measured with 26.04.1
+# the free-space check. Measured with 26.04.1: the whole build took 5.0 to
+# 6.1 GiB at its peak (README, "Measured"), while the image, 1457 MiB
+# compressed and sparse when unpacked, and the copy of its root are on disk
+# together; after that the root alone, 3682 MiB at most while packages are
+# installed and 2721 MiB when done. The two figures add up to a little more
+# than that peak (the check adds 10 %)
 recipe_space() {
-  echo "$(( (1500 + 4100) * 1048576 )) $(( 3900 * 1048576 ))"
+  echo "$(( 3000 * 1048576 )) $(( 3700 * 1048576 ))"
 }
 
 recipe_settings() {
