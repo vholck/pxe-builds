@@ -46,7 +46,8 @@
 #                           SSH key for root, no apt package lists; fails
 #                           when an account has a password or the root a key
 #   write_record ROOT KEY=VALUE...
-#                           writes /etc/pxe-root-build
+#                           writes /etc/pxe-root-build, which a shell can
+#                           read with "."
 #   recipe_cleanup          unmounts and detaches what the functions above
 #                           left mounted or attached; local-run.sh calls it
 #                           when a recipe ends, also when it failed
@@ -275,7 +276,17 @@ write_record() {
   shift
   {
     echo "# Written by the roots-local image when this root was built."
-    for _kv in "$@"; do echo "$_kv"; done
+    # A shell can read the file (". /etc/pxe-root-build"), as it can
+    # /etc/os-release: a value with anything but letters, digits and
+    # . _ : / @ % + , - in it is written in single quotes
+    for _kv in "$@"; do
+      _k=${_kv%%=*}
+      _v=${_kv#*=}
+      case "$_v" in
+        *[!A-Za-z0-9._:/@%+,-]*) printf "%s='%s'\n" "$_k" "$(printf '%s' "$_v" | sed "s/'/'\\\\''/g")" ;;
+        *) printf '%s=%s\n' "$_k" "$_v" ;;
+      esac
+    done
     echo "RECIPE_ID=$RECIPE_ID"
     echo "BUILDER_COMMIT=$(jq -r '.built_by.commit // "unknown"' /build-info/build.json 2>/dev/null || echo unknown)"
     echo "BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
