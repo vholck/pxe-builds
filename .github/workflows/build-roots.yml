@@ -458,5 +458,15 @@ jobs:
           docker buildx imagetools create $tags "${LOCAL_IMAGE}:${SHA}-amd64" "${LOCAL_IMAGE}:${SHA}-arm64"
           docker buildx imagetools inspect "${LOCAL_IMAGE}:${SHA}" | tee -a "$GITHUB_STEP_SUMMARY"
 
-      # No pin here yet: the image is pinned (key ROOTS_LOCAL_IMAGE_TAG) once
-      # it builds a root, from main only.
+      # The image is pinned only after both architectures built every recipe
+      # as a test (job local-image) and the common tag exists. The key must
+      # already be in the stacks repository's .env.override (an empty line
+      # until the first pin): the pin action refuses a key it does not find.
+      - name: Pin the image in the stacks repository
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.ref == '')
+        uses: ./.github/actions/pin-in-stacks
+        with:
+          key: ROOTS_LOCAL_IMAGE_TAG
+          value: "${{ steps.sha.outputs.sha }}"
+          message: "chore(pxe): pin roots-local image to ${{ steps.sha.outputs.sha }}"
+          ssh-key: ${{ secrets.STACKS_DEPLOY_KEY }}
