@@ -402,12 +402,13 @@ Who may ask is decided by `UI_CLIENTS`, as for the pages. The script names syste
 
 ## Differences from upstream
 
-The program is this repository's own. The Go builder image is pinned (`golang:1.27.5-alpine3.24` in the [Dockerfile](Dockerfile) and in [build-ui.yml](../.github/workflows/build-ui.yml)); see [UPSTREAM.md](../UPSTREAM.md#pinned-versions).
+The program is this repository's own. The Go builder image is pinned by digest (`IMAGE_GO` in [build.env](../build.env), used by the [Dockerfile](Dockerfile) and by [build-ui.yml](../.github/workflows/build-ui.yml)); see [UPSTREAM.md](../UPSTREAM.md#pinned-versions).
 
 ## Tests
 
 ```sh
-docker run --rm -v "$PWD/ui-build:/src" -w /src golang:1.27.5-alpine3.24 go test ./...
+. ./build.env   # from the top of the repository: IMAGE_GO, the pinned Go image
+docker run --rm -v "$PWD/ui-build:/src" -w /src "$IMAGE_GO" go test ./...
 ```
 
 The tests use invented MAC addresses, serials and addresses. They cover the parsing of both kinds of dnsmasq lines and of Matchbox's log, the year of syslog times, both kinds of log rotation, joining requests to MACs (neighbour table, port 4011, file names, Pi serials, time, an ambiguous time, a reused address), boots and stages of an x86 BIOS, an x86-64 UEFI, a Pi 4 under U-Boot, a Pi 5 under UEFI and a Pi 3, a Pi's model (from its firmware stage, kept through a boot without one, a file name only as a guess the menu does not use, another host's reads in the firmware stage of a Pi 3, Pi 4 and Pi 5 at its first boot, before and among the board's own files, with the log read at once and as it is written), Matchbox's group rule, the boot menu (which offers each of x86 BIOS, x86-64 UEFI, Pi 3, Pi 4 and Pi 5 under U-Boot and under UEFI and an arm64 machine that is not a Pi gets, the reason for each offer left out, the script, a boot through an entry in the logs), the name form, `UI_CLIENTS`, `UI_HIDE_MACS`, and that the program never writes to the deployment (a check of the code, and a run of every page that compares every file before and after).
