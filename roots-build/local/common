@@ -259,9 +259,11 @@ boot_files_readable() {
 # SSH host keys. A clean root has none: every machine makes its own at boot,
 # so no two machines share a key (on a shared root it is made in the RAM
 # layer, a new one at every boot; on a machine's own root once, and kept).
-# Debian's and Ubuntu's sshd-keygen.service runs ssh-keygen -A before
-# ssh.service and ssh.socket, but only on systemd's "first boot", which a
-# root with an empty machine ID never has (a forced first boot would also run
+# Debian's and Ubuntu's sshd-keygen.service runs ssh-keygen -A, ordered
+# before ssh.service (not before ssh.socket: Ubuntu's socket may listen
+# before the keys exist, but the ssh.service a connection starts waits for
+# the keygen job), but only on systemd's "first boot", which a root with an
+# empty machine ID never has (a forced first boot would also run
 # systemd-firstboot and apply the presets at every boot of a shared root).
 # The drop-in lets it run at every boot; ssh-keygen -A makes only the keys
 # that are missing. An empty Condition line resets all of the unit's

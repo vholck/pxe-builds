@@ -420,10 +420,10 @@ rm -rf "$r/var/lib/apt/lists"/* "$r/var/cache/apt"/*.bin
 # makes its own when it boots, so no two machines share a key and no key is
 # in a published root. On a shared root they are made in the RAM layer at
 # every boot; on a machine's own root once, and kept. Debian's
-# sshd-keygen.service (ssh-keygen -A, before ssh.service and ssh.socket) does
-# it, but only on systemd's "first boot", which a root with an empty machine
-# ID never has (forcing one would also run systemd-firstboot and apply the
-# presets at every boot of a shared root). The drop-in lets it run at every
+# sshd-keygen.service (ssh-keygen -A; ssh.service pulls it in and is ordered
+# after it) does it, but only on systemd's "first boot", which a root with
+# an empty machine ID never has (forcing one would also run
+# systemd-firstboot and apply the presets at every boot of a shared root). The drop-in lets it run at every
 # boot; ssh-keygen -A makes only the keys that are missing. An empty
 # Condition line resets all of the unit's conditions, so the two of Debian's
 # that still apply are stated again.
