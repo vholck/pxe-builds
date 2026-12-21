@@ -17,8 +17,9 @@ on:
       - roots-build/**
       - .github/workflows/build-roots.yml
       - build-info/record.sh
-      # the stage image's base image (IMAGE_ALPINE): rebuilt only when that
-      # value changes ("What to build")
+      # the base images of the stage image (IMAGE_ALPINE) and the local build
+      # image (IMAGE_DEBIAN_TRIXIE): each rebuilt only when its value changes
+      # ("What to build")
       - build.env
       - build-info/settings.sh
       # documentation only: no rebuild
@@ -98,13 +99,17 @@ jobs:
                 echo "$changed"
                 if echo "$changed" | grep -qE '^(roots-build/(get-debian-root|check-root)\.sh|\.github/workflows/build-roots\.yml)$'; then roots=true; fi
                 if echo "$changed" | grep -qE '^(roots-build/(stage\.sh|lib\.sh|Dockerfile\.stage)|build-info/(record|settings)\.sh|\.github/workflows/build-roots\.yml)$'; then stage=true; fi
-                if echo "$changed" | grep -qE '^(roots-build/(local-run\.sh|lib\.sh|Dockerfile\.local|local/.*)|build-info/record\.sh|\.github/workflows/build-roots\.yml)$'; then local=true; fi
-                # build.env holds the settings of every image: the stage image
-                # is rebuilt only when one it declares as ARG changed
+                if echo "$changed" | grep -qE '^(roots-build/(local-run\.sh|lib\.sh|Dockerfile\.local|local/.*)|build-info/(record|settings)\.sh|\.github/workflows/build-roots\.yml)$'; then local=true; fi
+                # build.env holds the settings of every image: the stage and
+                # the local build image are each rebuilt only when one their
+                # Dockerfile declares as ARG changed
                 if echo "$changed" | grep -qx build.env; then
                   . build-info/settings.sh
                   for name in $(settings_args roots-build/Dockerfile.stage); do
                     if [ "$(git show "$BEFORE:build.env" | grep "^$name=")" != "$(grep "^$name=" build.env)" ]; then stage=true; fi
+                  done
+                  for name in $(settings_args roots-build/Dockerfile.local); do
+                    if [ "$(git show "$BEFORE:build.env" | grep "^$name=")" != "$(grep "^$name=" build.env)" ]; then local=true; fi
                   done
                 fi
               fi ;;
@@ -348,7 +353,7 @@ jobs:
       packages: write
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.sha }}
 
@@ -356,7 +361,7 @@ jobs:
         id: sha
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      - uses: docker/login-action@v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -371,7 +376,16 @@ jobs:
         run: |
           set -eu
           img="${LOCAL_IMAGE}:${SHA}-${ARCH}"
-          docker build --build-context build-info=build-info \
+          # build settings (the base image) from build.env: every build.env
+          # setting the Dockerfile declares as ARG, passed by name (docker
+          # takes the value from the environment)
+          set -a
+          . ./build.env
+          set +a
+          . build-info/settings.sh
+          settings=()
+          for name in $(settings_args roots-build/Dockerfile.local); do settings+=(--build-arg "$name"); done
+          docker build "${settings[@]}" --build-context build-info=build-info \
             --build-arg BUILT_BY_REPOSITORY="$BUILT_BY_REPOSITORY" \
             --build-arg BUILT_BY_COMMIT="$SHA" \
             --build-arg BUILT_BY_RUN="$BUILT_BY_RUN" \
@@ -449,7 +463,7 @@ jobs:
       packages: write
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.sha }}
 
@@ -457,13 +471,13 @@ jobs:
         id: sha
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      - uses: docker/login-action@v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: One tag for both architectures
         env:

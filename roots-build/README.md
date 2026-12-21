@@ -160,7 +160,9 @@ The changes per recipe and the reason for each are in [UPSTREAM.md](../UPSTREAM.
 From [Dockerfile.local](Dockerfile.local) and [local-run.sh](local-run.sh): Debian 13 (trixie) with Debian's QEMU user emulation (`qemu-user`, only `aarch64` and `x86_64`), jq, curl, gpgv, xz-utils, rsync, debootstrap and Debian's `ubuntu-keyring`, the recipes in [local/](local/), and the keys the recipes check downloads with: Ubuntu's CD image key from Debian's `ubuntu-keyring`, the Raspberry Pi Downloads Signing Keys from `keyserver.ubuntu.com`; the image build fails unless each key file holds exactly the keys with the fingerprints named in the Dockerfile. To build it yourself, from the top of the repository:
 
 ```sh
-docker build --build-context build-info=build-info -f roots-build/Dockerfile.local -t local/roots-local roots-build
+set -a; . ./build.env; set +a; . build-info/settings.sh   # the base image, IMAGE_DEBIAN_TRIXIE
+docker build $(settings_args roots-build/Dockerfile.local | sed 's/^/--build-arg /') \
+  --build-context build-info=build-info -f roots-build/Dockerfile.local -t local/roots-local roots-build
 ```
 
 | Variable | Default | Meaning |

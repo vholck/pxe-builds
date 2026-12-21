@@ -1,14 +1,22 @@
+# check=skip=InvalidDefaultArgInFrom
 # Local build image: builds root file systems on the host where it runs,
 # from the distributor's own download, into an NFS server's ro/ directory
 # (local-run.sh, lib.sh, the recipes in local/, README.md "Local build
 # image"). Built in CI by .github/workflows/build-roots.yml for linux/amd64
-# and linux/arm64; by hand, from the top of the repository:
-#   docker build --build-context build-info=build-info \
+# and linux/arm64; by hand, from the top of the repository (the settings
+# come from build.env):
+#   set -a; . ./build.env; set +a; . build-info/settings.sh
+#   docker build $(settings_args roots-build/Dockerfile.local | sed 's/^/--build-arg /') \
+#     --build-context build-info=build-info \
 #     -f roots-build/Dockerfile.local -t local/roots-local roots-build
+
+# Base image: name:tag@digest from build.env, without a default (build.env
+# is its only source; hence the check skipped in the first line)
+ARG IMAGE_DEBIAN_TRIXIE
 
 # The keys the recipes check downloads with, each pinned by its fingerprint;
 # the build fails when a key file holds another key or misses one.
-FROM debian:trixie-slim AS keys
+FROM ${IMAGE_DEBIAN_TRIXIE} AS keys
 RUN apt-get -q update \
  && apt-get -q -y install --no-install-recommends ca-certificates curl gpg gpg-agent ubuntu-keyring \
  && rm -rf /var/lib/apt/lists/*
@@ -39,7 +47,7 @@ RUN export GNUPGHOME="$(mktemp -d)" \
  && [ "$(fingerprints /keys/raspberrypi-downloads.gpg)" = "54C3DD610D9D1B4AF82A37758738CD6B956F460C F4AADD86C4687D69AE04543E796C114AD12B2292 " ] \
  && rm -rf "$GNUPGHOME"
 
-FROM debian:trixie-slim
+FROM ${IMAGE_DEBIAN_TRIXIE}
 
 # QEMU user emulation (static binaries) for a root of another architecture
 # than the host's, and Debian's binfmt_misc lines for it
