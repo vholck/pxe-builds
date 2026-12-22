@@ -126,7 +126,9 @@ Tested on a Pi 5 B with the active cooler, no serial or HDMI cable (2026-12-10, 
 
 Ours, after EDK2's own change to `VirtualRealTimeClockLib` (the Pi 3's and Pi 4's clock library). When the firmware finds no valid time (a Pi 5 without an RTC battery), the port's `RpiRtcLib` sets the clock to a time compiled in as `BUILD_EPOCH`. The port takes it from ``date +%s``, so every build gave a different `RealTimeClock.efi`, and with it a different `RPI_EFI.fd`, from the same sources. The patch takes it from `SOURCE_DATE_EPOCH`, as `VirtualRealTimeClockLib` does since EDK2 commit `fe5210821190`; when that variable is not set, EDK2's `build` sets it to the time the build starts (commit `fcc568ca6e82`, in the port's EDK2), so the clock still starts at the build time. With the same `SOURCE_DATE_EPOCH`, two builds give the same `RPI_EFI.fd`.
 
-Tested by building only, not on a Pi 5: see [UPSTREAM-TRACKING.md](../../UPSTREAM-TRACKING.md) for the existing work.
+With another `SOURCE_DATE_EPOCH` two more modules differ, because GCC takes `__DATE__` and `__TIME__` from it: `PeilessSec.efi` (prints both) and `PlatformSmbiosDxe.efi` (its BIOS release date is `__DATE__`, so it changes with the day only).
+
+Tested by building only, not on a Pi 5: with the variable set (twice the same value, once another) and without it (two builds; each has its own start time in `RealTimeClock.efi`). See [UPSTREAM-TRACKING.md](../../UPSTREAM-TRACKING.md) for the existing work.
 
 ### `rpi5-tfa/0001-rpi5-record-boot-messages-for-the-gpio-console.patch` and `rpi5/0004-rpi5-keep-the-record-started-by-tf-a.patch`
 
