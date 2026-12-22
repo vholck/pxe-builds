@@ -500,17 +500,54 @@ BUILT=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   fi
   roots_activate "$RO" "$name" "$VER" "$ACTIVATE"
 }
-# end_build STATUS: unmounts what the recipe left, removes a partial root
-# (never one with anything still mounted below it) and the work files
+# build_users: the processes that still use the partial root or the work
+# files: root directory (chroot), current directory, program or an open file
+# there
+build_users() {
+  for _u in /proc/[0-9]*; do
+    # shellcheck disable=SC2010 # not file names: ls prints where the links point
+    if ls -l "$_u/root" "$_u/cwd" "$_u/exe" "$_u/fd" 2>/dev/null | grep -qF -e "-> $partial" -e "-> $WORK/"; then
+      echo "${_u#/proc/}"
+    fi
+  done
+}
+# end_users: ends them. The command the build was waiting for is gone, but
+# not everything it had started: a process that outlives it (a package
+# script's child, a daemon) would go on writing into the root while that is
+# removed, and rm then fails ("Directory not empty").
+end_users() {
+  for _sig in TERM KILL; do
+    _n=0
+    while [ "$_n" -lt 25 ]; do
+      _us=$(build_users | tr '\n' ' ')
+      [ -n "$_us" ] || return 0
+      # shellcheck disable=SC2086 # a list of process ids
+      [ "$_n" != 0 ] || kill -s "$_sig" $_us 2>/dev/null || true
+      sleep 0.2
+      _n=$((_n + 1))
+    done
+  done
+  err "processes that do not end still use $partial or $WORK: $_us"
+}
+# end_build STATUS: ends what a failed or stopped build left running,
+# unmounts what the recipe left, removes a partial root (never one with
+# anything still mounted below it) and the work files. A stop that comes
+# while it runs does not cut it short: it and what it starts ignore the
+# signal, and cleanup() waits for it.
 end_build() {
   trap - EXIT
+  trap '' TERM INT
+  [ "$1" = 0 ] || end_users || true
   if command -v recipe_cleanup > /dev/null 2>&1; then recipe_cleanup || true; fi
   if [ "$1" != 0 ] && [ -d "$partial" ]; then
     if awk -v p="$partial" '$2 == p || index($2, p "/") == 1 { found = 1 } END { exit !found }' /proc/self/mounts; then
       err "$partial still has file systems mounted below it; it is left for the next start"
     else
-      rm -rf --one-file-system "$partial"
-      log "removed $(basename "$partial")"
+      if rm -rf --one-file-system "$partial"; then
+        log "removed $(basename "$partial")"
+      else
+        err "cannot remove all of $partial; what is left goes at the next start"
+      fi
     fi
   fi
   work_clean
