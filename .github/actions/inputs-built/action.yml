@@ -18,6 +18,9 @@ description: >
   image says which commit it was built from in its label
   org.opencontainers.image.revision; one that cannot say it (no label, or
   its commit tag is gone or another image) is built again.
+  On such a skip this action also moves the tag latest to that image, so
+  latest follows a revert like the pin does; a build moves it itself, in the
+  workflow's push step.
 
 inputs:
   image:
@@ -92,3 +95,16 @@ runs:
         fi
         echo "skip=${skip}" >> "$GITHUB_OUTPUT"
         echo "image-commit=${commit}" >> "$GITHUB_OUTPUT"
+
+    # In the registry only, without a pull. --prefer-index=false: latest is
+    # then the very same manifest; by default imagetools wraps a
+    # single-platform image into a new index with a digest of its own
+    # (an image for several platforms is copied as it is either way).
+    - name: Move latest to the image of these inputs
+      if: steps.fingerprint.outputs.skip == 'true' && github.ref == 'refs/heads/main'
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        TAG: ${{ steps.fingerprint.outputs.tag }}
+      run: |
+        docker buildx imagetools create --prefer-index=false -t "${IMAGE}:latest" "${IMAGE}:${TAG}"
