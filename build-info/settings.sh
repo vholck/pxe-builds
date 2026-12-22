@@ -52,12 +52,16 @@ settings_keys() {
 }
 
 # settings_args DOCKERFILE [FILE]: the ARGs of DOCKERFILE that are settings of
-# FILE (default build.env), in the Dockerfile's order, each once.
+# FILE (default build.env), in the Dockerfile's order, each once. The match is
+# a case pattern, not "... | grep -q": under pipefail that drops a name when
+# grep leaves at the match before the list is written (SIGPIPE).
 settings_args() {
-    _sa_keys=$(settings_keys "${2:-build.env}")
+    _sa_nl='
+'
+    _sa_keys=$_sa_nl$(settings_keys "${2:-build.env}")$_sa_nl
     sed -n 's/^[[:space:]]*ARG[[:space:]]\{1,\}\([A-Za-z_][A-Za-z0-9_]*\).*/\1/p' "$1" | awk '!seen[$0]++' |
         while IFS= read -r _sa_name; do
-            if printf '%s\n' "$_sa_keys" | grep -qx "$_sa_name"; then echo "$_sa_name"; fi
+            case "$_sa_keys" in *"$_sa_nl$_sa_name$_sa_nl"*) echo "$_sa_name" ;; esac
         done
 }
 

@@ -97,13 +97,16 @@ jobs:
               else
                 changed=$(git diff --name-only "$BEFORE" HEAD)
                 echo "$changed"
-                if echo "$changed" | grep -qE '^(roots-build/(get-debian-root|check-root)\.sh|\.github/workflows/build-roots\.yml)$'; then roots=true; fi
-                if echo "$changed" | grep -qE '^(roots-build/(stage\.sh|lib\.sh|Dockerfile\.stage)|build-info/(record|settings)\.sh|\.github/workflows/build-roots\.yml)$'; then stage=true; fi
-                if echo "$changed" | grep -qE '^(roots-build/(local-run\.sh|lib\.sh|Dockerfile\.local|local/.*)|build-info/(record|settings)\.sh|\.github/workflows/build-roots\.yml)$'; then local=true; fi
+                # grep -q reads a here-string, not a pipe: this shell has
+                # pipefail, and a writer that grep -q leaves early (SIGPIPE)
+                # would turn a match into "not changed"
+                if grep -qE '^(roots-build/(get-debian-root|check-root)\.sh|\.github/workflows/build-roots\.yml)$' <<< "$changed"; then roots=true; fi
+                if grep -qE '^(roots-build/(stage\.sh|lib\.sh|Dockerfile\.stage)|build-info/(record|settings)\.sh|\.github/workflows/build-roots\.yml)$' <<< "$changed"; then stage=true; fi
+                if grep -qE '^(roots-build/(local-run\.sh|lib\.sh|Dockerfile\.local|local/.*)|build-info/(record|settings)\.sh|\.github/workflows/build-roots\.yml)$' <<< "$changed"; then local=true; fi
                 # build.env holds the settings of every image: the stage and
                 # the local build image are each rebuilt only when one their
                 # Dockerfile declares as ARG changed
-                if echo "$changed" | grep -qx build.env; then
+                if grep -qx build.env <<< "$changed"; then
                   . build-info/settings.sh
                   for name in $(settings_args roots-build/Dockerfile.stage); do
                     if [ "$(git show "$BEFORE:build.env" | grep "^$name=")" != "$(grep "^$name=" build.env)" ]; then stage=true; fi
@@ -438,7 +441,7 @@ jobs:
             sudo test -f "$out/ro/.$ver.complete"
             if sudo test -e "$out/ro/$name@current"; then echo "ROOT_ACTIVATE=0 moved $name@current" >&2; exit 1; fi
             [ "$(sudo stat -c %s "$dir/etc/machine-id")" = 0 ]
-            if sudo find "$dir/root" "$dir/home" -name authorized_keys | grep -q .; then echo "$ver has an SSH key" >&2; exit 1; fi
+            if [ -n "$(sudo find "$dir/root" "$dir/home" -name authorized_keys)" ]; then echo "$ver has an SSH key" >&2; exit 1; fi
             docker run --rm --privileged -v "$out:/out" -v /dev:/dev \
               -e ROOTS_LOCAL="$name" -e "$setting" "$img" | tee "$RUNNER_TEMP/second.log"
             grep -q "$ver is in place" "$RUNNER_TEMP/second.log"
