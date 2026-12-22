@@ -128,6 +128,8 @@ Ours, after EDK2's own change to `VirtualRealTimeClockLib` (the Pi 3's and Pi 4'
 
 With another `SOURCE_DATE_EPOCH` two more modules differ, because GCC takes `__DATE__` and `__TIME__` from it: `PeilessSec.efi` (prints both) and `PlatformSmbiosDxe.efi` (its BIOS release date is `__DATE__`, so it changes with the day only).
 
+Trusted Firmware-A's `Built :` line (BL31, in the same `RPI_EFI.fd`) also takes its time from `__TIME__` and `__DATE__`; it is built before EDK2's `build` runs, so without the variable it holds its own compile time.
+
 Tested by building only, not on a Pi 5: with the variable set (twice the same value, once another) and without it (two builds; each has its own start time in `RealTimeClock.efi`). See [UPSTREAM-TRACKING.md](../../UPSTREAM-TRACKING.md) for the existing work.
 
 ### `rpi5-tfa/0001-rpi5-record-boot-messages-for-the-gpio-console.patch` and `rpi5/0004-rpi5-keep-the-record-started-by-tf-a.patch`
