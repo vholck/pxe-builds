@@ -6,8 +6,9 @@ name: Build CoreOS stage image
 #
 # Runs daily to pick up new CoreOS releases. Each release's extra initrd is
 # built once and kept as an asset of the GitHub release "coreos-extra-initrds".
-# The image tag is a hash of its content: when nothing changed (no new release,
-# no script change), nothing is pushed or pinned.
+# The image tag is a hash of its content: when an image with this content
+# exists (no new release, no script change), nothing is pushed. The pin step
+# runs all the same and commits nothing when that tag is pinned already.
 
 on:
   push:
@@ -18,8 +19,8 @@ on:
       - build-info/record.sh
       - build-info/settings.sh
       # the keyring pin and the base images; a change to another image's
-      # setting leaves the content tag as it is, so nothing is pushed or
-      # pinned
+      # setting leaves the content tag as it is, so nothing is pushed and
+      # the pin stays
       - build.env
       # documentation only: no rebuild, no pin, no redeploy
       - '!**.md'
@@ -138,19 +139,24 @@ jobs:
           CONTENT: ${{ steps.assemble.outputs.content }}
         run: |
           set -eu
+          # commit: what the image to pin was built from, for the pin's message
+          commit=$(git rev-parse HEAD)
           # A manual run on another branch builds and checks, but pushes and
           # pins nothing: only main deploys. (A pushed content tag would also
-          # make a later run on main skip the same content and leave it unpinned.)
+          # make a later run on main pin an image built from a branch.)
           if [ "$GITHUB_REF" != refs/heads/main ]; then
             echo "Run on $GITHUB_REF, not main: TFTP tree assembled and checked; no image pushed or pinned." >> "$GITHUB_STEP_SUMMARY"
             echo "changed=false" >> "$GITHUB_OUTPUT"
-          # The tag is the content hash: an existing tag means nothing changed
+          # The tag is the content hash: an existing tag is this very content
           elif docker manifest inspect "${IMAGE_NAME}:${CONTENT}" >/dev/null 2>&1; then
-            echo "Image ${IMAGE_NAME}:${CONTENT} exists; nothing to push or pin." >> "$GITHUB_STEP_SUMMARY"
+            # without a readable label the pin names this run's commit
+            if built=$(bash .github/scripts/image-commit.sh --label-only "$IMAGE_NAME" "$CONTENT"); then commit=$built; fi
+            echo "Image ${IMAGE_NAME}:${CONTENT} exists (built from ${built:-a commit it does not name}); nothing to push. The pin step makes sure it is the pinned image." >> "$GITHUB_STEP_SUMMARY"
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
+          echo "commit=${commit}" >> "$GITHUB_OUTPUT"
 
       - name: Build and push stage image
         if: steps.pin.outputs.changed == 'true'
@@ -180,11 +186,16 @@ jobs:
           docker tag "${IMAGE_NAME}:${CONTENT}" "${IMAGE_NAME}:latest"
           docker push "${IMAGE_NAME}:latest"
 
+      # Also when nothing was pushed: the image with this content is then
+      # pinned, which changes nothing unless another image is pinned (the
+      # content went back to an earlier state, or the pin step of the run that
+      # pushed the image failed)
       - name: Pin the image in the stacks repository
-        if: steps.pin.outputs.changed == 'true'
+        if: github.ref == 'refs/heads/main'
         uses: ./.github/actions/pin-in-stacks
         with:
           key: COREOS_IMAGE_TAG
           value: "${{ steps.assemble.outputs.content }}"
           message: "chore(pxe): pin coreos image to ${{ steps.assemble.outputs.content }} (Fedora CoreOS ${{ steps.assemble.outputs.newest }})"
+          commit: "${{ steps.pin.outputs.commit }}"
           ssh-key: ${{ secrets.STACKS_DEPLOY_KEY }}
