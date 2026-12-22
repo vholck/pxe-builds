@@ -119,8 +119,12 @@ services:
         target: /mirror
 
   dnsmasq:
-    # dnsmasq 2.91: 2.92 sends wrong TFTP data after a request sequence every
-    # iPXE boot produces (see UPSTREAM.md of pxe-builds)
+    # dnsmasq 2.91, deliberately not the newest: 2.92 and 2.93 can answer a TFTP
+    # request with data of an earlier transfer. The requests of every iPXE boot
+    # set this off, and the next Raspberry Pi 3 to start then gets a corrupt
+    # bootcode.bin and hangs. Fixed upstream after 2.93 (commit cdbfb97, "Fix
+    # logic error in TFTP caching"); take a newer image only when its dnsmasq
+    # has that commit.
     image: quay.io/poseidon/dnsmasq:v0.5.0-48-gbbba844
     restart: unless-stopped
     # dnsmasq also writes its log into the volume "logs", for the optional ui
@@ -174,6 +178,7 @@ services:
   # Optional: Matchbox (http://<PXE_LAN_IP>:8080) picks a boot profile per
   # machine; ipxe/boot.ipxe asks it when MATCHBOX_ENABLED=1.
   matchbox:
+    # A build of Matchbox's main branch: the last release, v0.11.0, is from 2024
     image: quay.io/poseidon/matchbox:v0.11.0-375-gc0d0ff60
     restart: unless-stopped
     profiles: [matchbox]
