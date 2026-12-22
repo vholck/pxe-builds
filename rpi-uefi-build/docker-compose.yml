@@ -19,7 +19,7 @@
 # them from --env-file ../build.env (a variable of the same name in the shell
 # wins, for a test build). Without --env-file the build stops and names what
 # is missing. Local only: MODEL, SERIAL, FORCE_UEFI_REBUILD=1, OUT_DIR
-# (default ./out), PUID/PGID.
+# (default ./out), PUID/PGID, SOURCE_DATE_EPOCH.
 
 x-paths:
   out_dir: &out_dir ${OUT_DIR:-./out}
@@ -40,6 +40,8 @@ services:
         - IPXE_REF
         - RPI_DT_TAG
         - RPI_DT_COMMIT
+        # optional, not in build.env (see environment below)
+        - SOURCE_DATE_EPOCH
       # shared device tree sources (Dockerfile: COPY --from=dts)
       additional_contexts:
         dts: ../dts
@@ -58,6 +60,9 @@ services:
       - FORCE_UEFI_REBUILD=${FORCE_UEFI_REBUILD:-0}
       - PUID=${PUID:-1000}
       - PGID=${PGID:-1000}
+      # optional, from the shell: the time compiled into the firmware in place
+      # of the current time (../README.md, "Building")
+      - SOURCE_DATE_EPOCH
       # build settings: the require_settings list of build.sh
       - RPI_FIRMWARE_REF
       - UEFI_BUILD_TYPE

@@ -18,6 +18,8 @@
 #   FORCE_UBOOT_REBUILD=1    rebuild and re-download everything for the models
 #   UBOOT_DEBUG_ARTIFACTS=1  copy the U-Boot ELF, map and .config to out/debug/
 #   PUID, PGID               owner of the output files (default 1000)
+#   SOURCE_DATE_EPOCH        time compiled into the firmware in place of the
+#                            current time, seconds since 1970 (../README.md, "Building")
 # Build settings (firmware commit, device trees, console, ...) come from
 # ../build.env, the file CI builds with, and only from there: they are listed
 # below by name, without a value, so compose takes them from --env-file
@@ -69,6 +71,9 @@ services:
       - SERIAL=${SERIAL:-}
       - FORCE_UBOOT_REBUILD=${FORCE_UBOOT_REBUILD:-0}
       - UBOOT_DEBUG_ARTIFACTS=${UBOOT_DEBUG_ARTIFACTS:-0}
+      # optional, from the shell: the time compiled into the firmware in place
+      # of the current time (../README.md, "Building")
+      - SOURCE_DATE_EPOCH
       # build settings: the require_settings list of build.sh
       - RPI_FIRMWARE_REF
       - EFI_ARM64_RPI_FILE

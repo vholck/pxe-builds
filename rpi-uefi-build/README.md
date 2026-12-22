@@ -38,7 +38,7 @@ The image writes the two [build and settings records](../README.md#build-and-set
   - `Raspberry Pi firmware`: the commit the boot files, device trees and overlays come from (`RPI_FIRMWARE_REF`).
   - `Linux device trees` (with `UEFI_DT=upstream`): the devicetree-rebasing tag and commit; on the Pi 5 with the files of [dts/](../dts/) it adds.
 
-  The build settings are in the components' options, as each model was built with them. Each model's components are saved beside its tree (`generic-<model>.record.json`) and joined at the end of every build run, so a model that a local build skipped because it was already built is in the record too.
+  The build settings are in the components' options, as each model was built with them; so is `SOURCE_DATE_EPOCH`, when it was given, for `EDK2 platforms`, `Trusted Firmware-A` and `iPXE`. Each model's components are saved beside its tree (`generic-<model>.record.json`) and joined at the end of every build run, so a model that a local build skipped because it was already built is in the record too.
 - `settings.json` is written at every start and replaced at the next. It is not shipped and not in the manifest, so the cleanup never deletes it. A failure to write it is logged and never stops the staging.
 
 | Setting | Default | Recorded |
@@ -116,6 +116,7 @@ Build settings are in [build.env](../build.env) at the repository root, the file
 | `MODEL` | Local builds: `rpi3`, `rpi4`, `rpi5`, or all when empty | all |
 | `SERIAL` | Local builds: also create `tftp/<serial>/` for one Pi; needs a single `MODEL` | *(empty)* |
 | `FORCE_UEFI_REBUILD` | `1` rebuilds even when output for these settings exists | `0` |
+| `SOURCE_DATE_EPOCH` | Optional, from the shell, not in build.env: the time compiled into the firmware, in seconds since 1970, in place of the time of the build ([README of the repository](../README.md#building)). CI passes the time of the commit. For the Pi 3 and Pi 5 it must also be set when the build image is built, which compiles the iPXE driver | *(not set: the current time)* |
 | `OUT_DIR` | Host path for output | `./out` |
 
 A build is skipped when the output already matches the sources, settings, patches and build script (a fingerprint stored in `generic-<model>/<model>-uefi.txt`); changing any of them rebuilds.

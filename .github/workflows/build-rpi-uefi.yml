@@ -14,6 +14,7 @@ on:
       - build.env
       - build-info/record.sh
       - build-info/settings.sh
+      - .github/scripts/source-date-epoch.sh
       - .github/workflows/build-rpi-uefi.yml
       # documentation only: no rebuild, no pin, no redeploy
       - '!**.md'
@@ -78,7 +79,7 @@ jobs:
         uses: ./.github/actions/inputs-built
         with:
           image: ${{ env.IMAGE_NAME }}
-          files: rpi-uefi-build dts tfa build-info/record.sh build-info/settings.sh .github/workflows/build-rpi-uefi.yml
+          files: rpi-uefi-build dts tfa build-info/record.sh build-info/settings.sh .github/scripts/source-date-epoch.sh .github/workflows/build-rpi-uefi.yml
           dockerfiles: rpi-uefi-build/Dockerfile rpi-uefi-build/Dockerfile.stage
           scripts: rpi-uefi-build/build.sh
 
@@ -103,10 +104,12 @@ jobs:
           . build-info/settings.sh
           build_args=()
           for name in $(settings_args rpi-uefi-build/Dockerfile); do build_args+=(--build-arg "$name"); done
-          run_env=()
+          # The time compiled into the firmware: the commit's, not the build's
+          epoch=$(bash .github/scripts/source-date-epoch.sh)
+          run_env=(-e SOURCE_DATE_EPOCH="$epoch")
           for name in $(settings_required rpi-uefi-build/build.sh); do run_env+=(-e "$name"); done
           mkdir -p output
-          docker build "${build_args[@]}" \
+          docker build "${build_args[@]}" --build-arg SOURCE_DATE_EPOCH="$epoch" \
             --build-context dts=dts --build-context tfa=tfa --build-context build-info=build-info \
             -t rpi-uefi-build rpi-uefi-build
           # One container per model: each starts from pristine sources.

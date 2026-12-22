@@ -129,7 +129,11 @@ RUN if [ -n "$RPI5_TFA_TAG" ]; then \
 # inside the firmware, beside the firmware's own "UEFI PXEv4 ... 2": after iPXE
 # handed back, the second one started iPXE and the menu again. The firmware's PXE
 # client finds the link up thanks to patches/ipxe/0003.
+# SOURCE_DATE_EPOCH (optional, see build.sh): iPXE compiles the build time into
+# the driver (the version of its EFI driver binding); with this it takes the
+# given time instead. /ipxe.source-date-epoch keeps it for the build record.
 ARG IPXE_REF
+ARG SOURCE_DATE_EPOCH
 COPY patches/ipxe/ /patches-ipxe/
 RUN . /settings.sh && require_settings IPXE_REF && \
     git init -q /ipxe && cd /ipxe && \
@@ -137,6 +141,7 @@ RUN . /settings.sh && require_settings IPXE_REF && \
     git fetch -q --depth 1 origin "$IPXE_REF" && \
     git checkout -q FETCH_HEAD && \
     : > /ipxe-patches.applied && \
+    printf '%s' "${SOURCE_DATE_EPOCH:-}" > /ipxe.source-date-epoch && \
     for p in /patches-ipxe/*.patch; do \
       [ -f "$p" ] || continue; \
       git apply --check "$p" && git apply "$p" && echo "applied $(basename "$p")" && \

@@ -18,6 +18,19 @@ require_settings RPI_FIRMWARE_REF EFI_ARM64_RPI_FILE CONSOLE_MAIN UBOOT_RPI4_ARM
   UBOOT_PRE_DHCP_SLEEP UBOOT_LOCAL_BOOT_ORDER UBOOT_EFI_FDT \
   RPI5_FAN RPI5_FAN_START_TEMP RPI5_FAN_MAX_TEMP RPI5_FAN_OS_PERCENT
 
+# SOURCE_DATE_EPOCH (optional, seconds since 1970; CI passes the commit time):
+# the time that U-Boot and Trusted Firmware-A have compiled in, in
+# place of the time of the build, so that two builds of the same sources give
+# the same files. Without it, or empty, each takes the current time.
+if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then
+  unset SOURCE_DATE_EPOCH
+else
+  case "$SOURCE_DATE_EPOCH" in
+    *[!0-9]*) echo "[rpi-uboot-build] ERROR: SOURCE_DATE_EPOCH must be a number of seconds since 1970 (got '${SOURCE_DATE_EPOCH}')" >&2; exit 1 ;;
+  esac
+  export SOURCE_DATE_EPOCH
+fi
+
 # Main console of the operating system (build.env; the same setting as under
 # UEFI). Becomes the environment variable console_main, read by patches/0007
 # when U-Boot hands a device tree to an EFI program:
@@ -89,6 +102,12 @@ git_component() {
 # firmware_ref REF: "commit=REF" for a full commit id, else "version=REF".
 firmware_ref() {
   if printf '%s' "$1" | grep -Eqx '[0-9a-f]{40}'; then echo "commit=$1"; else echo "version=$1"; fi
+}
+
+# record_epoch: SOURCE_DATE_EPOCH, when it is given, as an option of the
+# component added last.
+record_epoch() {
+  [ -z "${SOURCE_DATE_EPOCH:-}" ] || record_option SOURCE_DATE_EPOCH "$SOURCE_DATE_EPOCH"
 }
 
 build_model() {
@@ -216,7 +235,8 @@ uboot_fingerprint=$( {
     "CONSOLE_MAIN=${CONSOLE_MAIN}" "EFI_ARM64_RPI_FILE=${EFI_ARM64_RPI_FILE}" \
     "UBOOT_PRE_DHCP_SLEEP=${UBOOT_PRE_DHCP_SLEEP}" "UBOOT_LOCAL_BOOT_ORDER=${UBOOT_LOCAL_BOOT_ORDER}" \
     "UBOOT_EFI_FDT=${UBOOT_EFI_FDT}" \
-    "UBOOT_VERSION_SUFFIX=${UBOOT_VERSION_SUFFIX:--pxe}" "UBOOT_DEBUG_ARTIFACTS=${UBOOT_DEBUG_ARTIFACTS:-0}"
+    "UBOOT_VERSION_SUFFIX=${UBOOT_VERSION_SUFFIX:--pxe}" "UBOOT_DEBUG_ARTIFACTS=${UBOOT_DEBUG_ARTIFACTS:-0}" \
+    "SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-}"
   # settings only the Pi 5's build reads
   if [ "${MODEL}" = rpi5 ]; then
     printf '%s\n' "RPI5_FAN=${RPI5_FAN}" \
@@ -463,6 +483,7 @@ else
     fi
   fi
   record_option UBOOT_VERSION_SUFFIX "${UBOOT_VERSION_SUFFIX:--pxe}"
+  record_epoch
   echo "[rpi-uboot-build] active config options:"
   grep -E "SERVERIP_FROM_PROXYDHCP|BOOTP_SEND_HOSTNAME|DHCP_PXE_CLIENTARCH|CMD_USB|USB_XHCI|USB_KEYBOARD" .config || echo "(none matched)"
   # olddefconfig drops an option silently when its dependencies are not met.
@@ -601,8 +622,8 @@ if [ -n "${armstub_choice}" ]; then
     # keeps both firmwares alike.
     tfa_flags=
     [ "${MODEL}" = rpi4 ] && tfa_flags="RPI3_RUNTIME_UART=-1"
-    tfa_id="$(cd /build/arm-trusted-firmware && echo "$(git describe --tags --exact-match 2>/dev/null || echo untagged) $(git rev-parse HEAD)") patches: ${tfa_patches:-none} flags: ${tfa_flags:-none}"
-    # rebuilt when the pinned release, its patches or the flags change, and
+    tfa_id="$(cd /build/arm-trusted-firmware && echo "$(git describe --tags --exact-match 2>/dev/null || echo untagged) $(git rev-parse HEAD)") patches: ${tfa_patches:-none} flags: ${tfa_flags:-none}${SOURCE_DATE_EPOCH:+ SOURCE_DATE_EPOCH: $SOURCE_DATE_EPOCH}"
+    # rebuilt when the pinned release, its patches, the flags or SOURCE_DATE_EPOCH change, and
     # when its record (record-tfa.json) is missing
     if [ ! -f "$GENERIC/bl31-${MODEL}.bin" ] || [ "$(cat "$GENERIC/bl31-${MODEL}.id" 2>/dev/null)" != "${tfa_id}" ] \
        || [ ! -f "$GENERIC/record-tfa.json" ]; then
@@ -620,6 +641,7 @@ if [ -n "${armstub_choice}" ]; then
       if [ -n "${tfa_flags}" ]; then
         record_option "${tfa_flags%%=*}" "${tfa_flags#*=}"
       fi
+      record_epoch
       record_save_components "$GENERIC/record-tfa.json"
     fi
     CONFIG_TXT="${CONFIG_TXT}

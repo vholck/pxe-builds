@@ -14,6 +14,7 @@ on:
       - build.env
       - build-info/record.sh
       - build-info/settings.sh
+      - .github/scripts/source-date-epoch.sh
       - .github/workflows/build-rpi-uboot.yml
       # documentation only: no rebuild, no pin, no redeploy
       - '!**.md'
@@ -78,7 +79,7 @@ jobs:
         uses: ./.github/actions/inputs-built
         with:
           image: ${{ env.IMAGE_NAME }}
-          files: rpi-uboot-build dts tfa build-info/record.sh build-info/settings.sh .github/workflows/build-rpi-uboot.yml
+          files: rpi-uboot-build dts tfa build-info/record.sh build-info/settings.sh .github/scripts/source-date-epoch.sh .github/workflows/build-rpi-uboot.yml
           dockerfiles: rpi-uboot-build/Dockerfile rpi-uboot-build/Dockerfile.stage
           scripts: rpi-uboot-build/build.sh
 
@@ -96,7 +97,9 @@ jobs:
           . build-info/settings.sh
           build_args=()
           for name in $(settings_args rpi-uboot-build/Dockerfile); do build_args+=(--build-arg "$name"); done
-          run_env=()
+          # The time compiled into the firmware: the commit's, not the build's
+          epoch=$(bash .github/scripts/source-date-epoch.sh)
+          run_env=(-e SOURCE_DATE_EPOCH="$epoch")
           for name in $(settings_required rpi-uboot-build/build.sh); do run_env+=(-e "$name"); done
           mkdir -p output
           docker build "${build_args[@]}" \

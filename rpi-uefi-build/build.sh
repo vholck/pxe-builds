@@ -60,6 +60,19 @@ require_settings RPI_FIRMWARE_REF UEFI_BUILD_TYPE UEFI_BOOT_TIMEOUT \
   UEFI_SYSTEM_TABLE UEFI_DT RPI5_FAN RPI5_FAN_START_TEMP RPI5_FAN_MAX_TEMP RPI5_FAN_OS_PERCENT \
   UEFI_RAM_LIMIT_3GB UEFI_IPV6 UEFI_HDMI_MODE CONSOLE_MAIN
 
+# SOURCE_DATE_EPOCH (optional, seconds since 1970; CI passes the commit time):
+# the time that EDK2 and Trusted Firmware-A have compiled in, in
+# place of the time of the build, so that two builds of the same sources give
+# the same files. Without it, or empty, each takes the current time.
+if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then
+  unset SOURCE_DATE_EPOCH
+else
+  case "$SOURCE_DATE_EPOCH" in
+    *[!0-9]*) echo "[rpi-uefi-build] ERROR: SOURCE_DATE_EPOCH must be a number of seconds since 1970 (got '${SOURCE_DATE_EPOCH}')" >&2; exit 1 ;;
+  esac
+  export SOURCE_DATE_EPOCH
+fi
+
 # Source tree of the model being built; set by build_model.
 SRC=/build
 log() { echo "[rpi-uefi-build] $*"; }
@@ -90,6 +103,12 @@ git_component() {
 # firmware_ref REF: "commit=REF" for a full commit id, else "version=REF".
 firmware_ref() {
   if printf '%s' "$1" | grep -Eqx '[0-9a-f]{40}'; then echo "commit=$1"; else echo "version=$1"; fi
+}
+
+# record_epoch: SOURCE_DATE_EPOCH, when it is given, as an option of the
+# component added last.
+record_epoch() {
+  [ -z "${SOURCE_DATE_EPOCH:-}" ] || record_option SOURCE_DATE_EPOCH "$SOURCE_DATE_EPOCH"
 }
 
 # record_flags FLAG...: the -D and --pcd arguments of the EDK2 build as options.
@@ -391,6 +410,7 @@ dtoverlay=vc4-kms-v3d'
   # Everything that changes the result. The build is redone when any of it changes.
   fingerprint=$( {
     echo "$src_commit $IPXE_COMMIT $RPI_FIRMWARE_REF"
+    echo "SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-}"
     # the Pi 5's Trusted Firmware-A, pinned apart from src_commit
     [ "$model" != rpi5 ] || echo "$RPI5_TFA"
     [ "$model" != rpi5 ] || echo "$RPI5_FAN $RPI5_FAN_START_TEMP $RPI5_FAN_MAX_TEMP $RPI5_FAN_OS_PERCENT"
@@ -502,6 +522,7 @@ dtoverlay=vc4-kms-v3d'
   # shellcheck disable=SC2086  # flags are intentionally word-split
   record_flags $flags
   record_option TARGET "$target"
+  record_epoch
   [ -z "$HDMI_LINES" ] || record_option "config.txt hdmi_group:hdmi_mode" "$UEFI_HDMI_MODE"
   if [ "$model" = rpi5 ] || [ -n "$PFTF_TFA" ]; then
     # Every Pi firmware image starts with Trusted Firmware-A, which the EDK2
@@ -582,6 +603,7 @@ dtoverlay=vc4-kms-v3d'
       [ "$(stat -c %s "$tfa_out/bl31.bin")" -le $((0x20000)) ] || die "${model}: bl31.bin is larger than the 0x20000 bytes the firmware image keeps for it"
     fi
     for tfa_opt in $tfa_opts; do record_option "${tfa_opt%%=*}" "${tfa_opt#*=}"; done
+    record_epoch
     flags="$flags -D TFA_BUILD_ARTIFACTS=$tfa_out"
   fi
   log "${model}: building ${dsc_dir}.dsc (${target}, toolchain ${toolchain}, sources ${src_commit})"
@@ -642,6 +664,8 @@ dtoverlay=vc4-kms-v3d'
     fi
     record_option "driver" "bin-arm64-efi/${ipxe_target}"
     record_defines /ipxe/src/config/local/*.h
+    # the one of the image build, where the driver was compiled
+    if [ -s /ipxe.source-date-epoch ]; then record_option SOURCE_DATE_EPOCH "$(cat /ipxe.source-date-epoch)"; fi
   fi
   # The Raspberry Pi files, fetched by commit
   record_component "Raspberry Pi firmware" for="$model" source="$RPI_FIRMWARE_URL" "$(firmware_ref "$RPI_FIRMWARE_REF")"

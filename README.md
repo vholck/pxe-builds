@@ -225,6 +225,17 @@ docker build $(settings_args nfs-build/Dockerfile | sed 's/^/--build-arg /') \
   --build-context build-info=build-info -t local/pxe-nfs nfs-build
 ```
 
+**The time compiled into the Pi firmware.** U-Boot, EDK2, Trusted Firmware-A and the iPXE driver inside the UEFI firmware each compile in a build time, which would make every build of the same sources a different file. CI gives them the time of the commit it builds instead, in the variable [`SOURCE_DATE_EPOCH`](https://reproducible-builds.org/docs/source-date-epoch/) ([source-date-epoch.sh](.github/scripts/source-date-epoch.sh) is the one place that says which time), so two builds of one commit give the same `u-boot-<model>.bin`, `bl31-<model>.bin` and `RPI_EFI.fd` and can be compared by hash. So the date in the firmware's banners, and the time a UEFI firmware starts its clock from when it finds no valid time, are those of the commit; when the image was really built is `built` in its [build record](#build-and-settings-records), where `SOURCE_DATE_EPOCH` is listed as an option of each of these components. A build by hand without the variable takes the current time. To get CI's time (before the image is built: the UEFI build image compiles the iPXE driver, so add `--build` when it exists already):
+
+```bash
+export SOURCE_DATE_EPOCH="$(bash ../.github/scripts/source-date-epoch.sh)"     # in rpi-uboot-build/ or rpi-uefi-build/
+docker compose --env-file ../build.env run --build --rm rpi-uefi-build
+```
+
+For the same U-Boot as CI's, also set `UBOOT_VERSION_SUFFIX` to `-pxe-<first seven digits of the commit>`; the UEFI firmware needs nothing else.
+
+The iPXE binaries of [ipxe-build](ipxe-build/) are not covered: their version label holds the time of the build.
+
 After a successful build, CI also writes the new image tag into the private repository that deploys these images (step "Pin the image", deploy key in the secret `STACKS_DEPLOY_KEY`). In a fork without that secret the step only prints a warning. Only a run for `main` (a push, or a manual run on `main` with the `ref` input empty) tags `latest` and pins; a manual run with another `ref`, or on another branch, pushes the image tagged with its commit only (CoreOS: pushes nothing) (`gh workflow run build-rpi-uefi.yml --ref main -f ref=<branch>` builds a branch for a test). A push to `main` whose build inputs an existing image already holds (a change to another image's setting, or a revert) builds nothing, and `latest` and the pin go to that existing image (CoreOS: the pin only). Runs of one workflow wait for each other, so an older build cannot overwrite a newer pin.
 
 GitHub stops scheduled workflows (the daily CoreOS build and the upstream watch) after 60 days without activity in a repository; then run them by hand or push.
