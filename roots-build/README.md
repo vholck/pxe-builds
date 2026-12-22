@@ -313,6 +313,8 @@ sudo DEBIAN_ARCH=amd64 sh get-debian-root.sh /srv/nfs/ro/debian-amd64-mine
 
 It creates exactly the directory given (it must not exist; it is built in `<dir>.partial` and renamed) and writes the package list to `<dir>.packages` next to it.
 
+Build the two architectures one after the other on a host whose Docker uses the classic image store (`docker info` shows `Storage Driver: overlay2`): that store holds the pinned Debian image for one architecture at a time, so the script removes the other architecture's image first, which fails while a build is using it. The containerd image store (`driver-type: io.containerd.snapshotter.v1`) holds both.
+
 | Variable | Default | Meaning |
 |---|---|---|
 | `DEBIAN_SUITE` | `trixie` | Debian release |

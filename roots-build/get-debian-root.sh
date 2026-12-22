@@ -172,6 +172,25 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Docker's classic image store (overlay2; not the containerd store) keeps one
+# architecture per digest and refuses to pull another one ("cannot overwrite
+# digest"). So an image of the other architecture, from an earlier build, is
+# removed first. That fails while a container uses it: on such a store, build
+# the two architectures one after the other, not at the same time.
+case "$DEBIAN_IMAGE" in
+  *@*)
+    case "$(docker info -f '{{json .DriverStatus}}' 2>/dev/null)" in
+      *io.containerd.snapshotter*) ;;
+      *)
+        have=$(docker image inspect -f '{{.Architecture}}' "$DEBIAN_IMAGE" 2>/dev/null || true)
+        if [ -n "$have" ] && [ "$have" != "$ARCH" ]; then
+          echo "removing the $have image of $DEBIAN_IMAGE: this image store cannot hold it and the $ARCH one"
+          docker image rm "$DEBIAN_IMAGE" >/dev/null ||
+            echo "could not remove it: is a build for $have running, or a container of that image left?" >&2
+        fi ;;
+    esac ;;
+esac
+
 keymount=
 [ -z "$KEY" ] || keymount="-v $KEY:/key.pub:ro"
 # --privileged: debootstrap makes device nodes and the installation runs in a
