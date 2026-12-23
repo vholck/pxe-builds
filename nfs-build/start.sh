@@ -109,6 +109,15 @@ NFSV4 {
     # services in the root fail.
     Allow_Numeric_Owners = true;
     Only_Numeric_Owners = true;
+    # A program that waits for a lock asks again until it gets it. Otherwise
+    # Ganesha keeps a freed lock for one waiting client, but does not tell
+    # clients at OPEN that it will notify them (with VFS), so Linux does not
+    # listen: nobody has the lock until that client happens to ask again.
+    # The cost: Linux asks after 1, 2, 4, 8, 16 and then every 30 s, so a client
+    # can wait without limit for a lock that another client takes again and
+    # again (1 s locked, 10 ms free: still waiting after 240 s in 3 of 4 runs;
+    # with the default 1 s, because the queued request holds back the other).
+    Blocking_Locks = false;
 }
 EXPORT_DEFAULTS {
     SecType = sys;

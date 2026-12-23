@@ -30,7 +30,7 @@ Reproduced without a Pi (Linux 6.18 client, NFSv4.2, 2026-12-23), the image with
 
 One run each; no program reported an error in any of them. How often it happens varies: three earlier runs of the three tests, with the first of these patches, had 74, 40 and 14, then 42, 25 and 3, and 23, 16 and 2 waits with Debian's 9.14, and none with the patches. With NFSv4.1 the same runs gave 64, 52 and 11 waits with Debian's 9.14, and none with the patches. With NFSv4.0 there were none with either: the Linux client sends its OPENs and CLOSEs one after the other there, and none crossed. With the patches, part of the CLOSEs that lose the race are answered `NFS4ERR_BAD_STATEID`, which the Linux client accepts.
 
-Longer runs with `0001` to `0007`, NFSv4.2: 40,000 program starts with no wait (longest 0.52 s), and 20 minutes of 24 processes that read, write, lock, create, rename and delete (1.4 million operations) with no error and no wrong content; the server's memory stayed at about 52 MiB and no thread was stuck.
+Longer runs, NFSv4.2: 40,000 program starts with `0001` to `0007` and no wait (longest 0.52 s); with all patches and the image's settings, 20 minutes of 24 processes that read, write, lock, create, rename and delete, and 8 more that wait for one lock (1.8 million operations): no error, no wrong content, no stuck thread, and the server's memory stayed at about 52 MiB.
 
 ## `0002-answer-bad-stateid-for-a-state-being-torn-down.patch`
 
@@ -98,10 +98,10 @@ Upstream commit [52f964a](https://github.com/nfs-ganesha/nfs-ganesha/commit/52f9
 
 Measured 2026-12-23 with both, Linux 6.18 client, programs that take the same lock again and again and wait for each other:
 
-| Eight programs, NFSv4.2, 40 s | Debian's 9.14 | With the patches |
-|---|---|---|
-| `EIO` | 27,541 | 0 |
-| locks obtained | 1 | 6 |
-| longest wait for a lock | - | 125 s |
+| Eight programs, NFSv4.2, 40 s | Debian's 9.14 | With the patches | With `Blocking_Locks = false` too (this image) |
+|---|---|---|---|
+| `EIO` | 27,541 | 0 | 0 |
+| locks obtained | 1 | 6 | 13,556 |
+| longest wait for a lock | - | 125 s | 31 s |
 
-NFSv4.1 gives the same picture. NFSv4.0 has no `EIO` with either, and 6 to 8 locks in 40 s. So the lock is passed on, but slowly.
+NFSv4.1 gives the same picture. NFSv4.0 has no `EIO` with any of them, 6 to 8 locks without the setting and 13,302 with it. The setting is in [start.sh](../start.sh); reason in [UPSTREAM.md](../../UPSTREAM.md#nfs-ganesha-nfs-service).
