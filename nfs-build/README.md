@@ -2,7 +2,7 @@
 
 An NFS server for diskless machines: it serves root file systems over NFSv4.2 and NFSv3 from a host directory. It runs [nfs-ganesha](https://github.com/nfs-ganesha/nfs-ganesha), a user-space server, so the host needs no kernel NFS server or module. The image also has `nfs-root`, a tool that makes one root per machine from a shared clean root.
 
-Image: `ghcr.io/vholck/pxe-builds/nfs` (tags: the commit SHA and `latest`). Built by [build-nfs.yml](../.github/workflows/build-nfs.yml); by hand, from the top of the repository (the base image, `IMAGE_DEBIAN_TRIXIE`, comes from [build.env](../build.env)): `set -a; . ./build.env; set +a; . build-info/settings.sh`, then `docker build $(settings_args nfs-build/Dockerfile | sed 's/^/--build-arg /') --build-context build-info=build-info -t local/pxe-nfs nfs-build`.
+Image: `ghcr.io/vholck/pxe-builds/nfs` (tags: the commit SHA and `latest`). Built by [build-nfs.yml](../.github/workflows/build-nfs.yml); by hand, from the top of the repository (the base image, `IMAGE_DEBIAN_TRIXIE`, and the source of NFS-Ganesha, `GANESHA_DEBIAN_VERSION` and `GANESHA_DSC_SHA256`, come from [build.env](../build.env)): `set -a; . ./build.env; set +a; . build-info/settings.sh`, then `docker build $(settings_args nfs-build/Dockerfile | sed 's/^/--build-arg /') --build-context build-info=build-info -t local/pxe-nfs nfs-build`. The build compiles NFS-Ganesha from Debian's source package and stops when `trixie-backports` has another version than the pinned one.
 
 ## Exports
 
@@ -196,7 +196,7 @@ At every start, also while `NFS_ENABLED` is not `1`, the container writes two fi
 
 | File | Holds |
 |---|---|
-| `build.json` | the NFS-Ganesha package version, and the commit and CI run that built the image |
+| `build.json` | the NFS-Ganesha package version and the patches applied, and the commit and CI run that built the image |
 | `settings.json` | `NFS_ENABLED`, `NFS_CLIENTS`, `LAN_SUBNET` (with which of the two decides who may mount), `NFS_LOG_LEVEL`, `PUID`, `PGID`, each beside the image's default. None is a secret |
 
 ## Versioned clean roots
@@ -219,4 +219,22 @@ What happens when `<name>@current` points to a new version: within 10 s the cont
 
 ## Differences from upstream
 
-No patches. Ganesha comes from Debian's `trixie-backports` instead of trixie's 6.5, because 6.5 breaks NFSv4 roots for Linux 6.19 and newer. The config differs from Ganesha's defaults: numeric owners only, no grace period, no NFSv3 lock manager, TCP only, NFSv3 clients mount by the NFSv4 path, and no cache of directory contents or file attributes (the roots are also changed directly on the host). Reasons for each: [UPSTREAM.md, nfs-ganesha](../UPSTREAM.md#nfs-ganesha-nfs-service).
+Ganesha is Debian's 9.14 from `trixie-backports`, built here with nine [patches](patches/README.md): the fix of a race that made programs on NFSv4 roots hang (next section), two corrections to that fix, the fixes of CVE-2026-123042 and CVE-2026-147502, two for `chown` over NFSv4 and two for programs that wait for a file lock (the sections after it). The version, with the patches, is in the first lines of the container's log and in `build.json`. It is 9.14 instead of trixie's 6.5 because 6.5 breaks NFSv4 roots for Linux 6.19 and newer. The config differs from Ganesha's defaults: numeric owners only, no grace period, no NFSv3 lock manager, TCP only, NFSv3 clients mount by the NFSv4 path, and no cache of directory contents or file attributes (the roots are also changed directly on the host). Reasons for each: [UPSTREAM.md, nfs-ganesha](../UPSTREAM.md#nfs-ganesha-nfs-service).
+
+### Programs that hang for 5 seconds when they start
+
+Older images, whose log names `nfs-ganesha 9.14-1~bpo13+1` without `+pxebuilds`, have Ganesha 9.14 without the first patch. On a machine with a writable NFSv4.1 or 4.2 root, a program started just as another copy of it ends can then hang for 5 to 15 seconds, for example a new SSH connection that shows no banner. The server mixes up the closing and the opening of the same file, and Linux waits 5 seconds before it goes on. Nothing is lost, and nothing is logged.
+
+Update the image. Until then, mount with `vers=4.0` instead of `vers=4.2`: with it Linux sends the opens and closes of one user one after the other, and the test that caused dozens of these waits with 4.1 and 4.2 caused none. `vers=4.1` does not help. The `chown` fault below is in NFSv4.0 too.
+
+### `chown` fails with "Invalid argument"
+
+The same older images refuse some owners over NFSv4 (4.0, 4.1 and 4.2): user and group numbers with 4 or 8 digits, so also 1000, the first normal user of most systems. `useradd -m` then leaves the home directory owned by root without an error, and `chown -R`, `tar` or `systemd-tmpfiles` report "Invalid argument". In rare cases a group with a digit too many was stored.
+
+Update the image, remount or restart the machine, and set the owners of the affected files again, for example `chown -R user:user /home/user`. NFSv3 is not affected.
+
+### A program that waits for a file lock fails with "Input/output error"
+
+The same older images do this over NFSv4.1 and 4.2 on Linux 6.12 and later, when a program waits for a lock (`F_SETLKW`, `lockf`) that another program holds. Requests that do not wait, and locks nobody else holds, work. Update the image.
+
+When several programs wait for the same lock, it is passed on slowly: with eight of them each waited up to two minutes, and only 6 locks were given out in 40 seconds. Debian's build does the same with NFSv4.0.

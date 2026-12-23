@@ -1,0 +1,58 @@
+Subject: [PATCH] nfs4_state_id: NFS4ERR_BAD_STATEID for a state being torn
+ down
+
+nfs4_check_stateid_acquire_state_lock(), added by the TOCTOU fix (0001),
+answers a CLOSE that loses against another CLOSE of the same stateid with
+NFS4ERR_STALE when the winner has already detached the owner from the
+state. That error says that the file handle is stale, which it is not; the
+Linux client turns it into ESTALE. The other two ways to lose this race
+already give NFS4ERR_BAD_STATEID.
+
+This is the change proposed in
+https://github.com/nfs-ganesha/nfs-ganesha/issues/1402 (diff of the issue,
+unchanged). Not in any upstream branch when added (V16.0 has the old line).
+---
+ src/SAL/nfs4_state_id.c | 22 +++++++++++-----------
+ 1 file changed, 11 insertions(+), 11 deletions(-)
+
+diff --git a/src/SAL/nfs4_state_id.c b/src/SAL/nfs4_state_id.c
+index 6e125a539..d750caea8 100644
+--- a/src/SAL/nfs4_state_id.c
++++ b/src/SAL/nfs4_state_id.c
+@@ -1116,14 +1116,9 @@ nfsstat4 nfs4_check_stateid_acquire_state_lock(
+ 		if (state2 == NULL)
+ 			status = NFS4ERR_BAD_STATEID;
+ 		else {
+-			/* We had a valid stateid, but the entry was stale.
+-			 * Check if lease is expired and reserve it so we
+-			 * can distinguish between the state_t being in the
+-			 * midst of tear down due to expired lease or if
+-			 * in fact the entry is actually stale.
+-			 *
+-			 * If it's valid, Just update the lease and leave the
+-			 * reserved clientid NULL.
++			/* We had a valid stateid, but could not obtain the
++			 * obj/owner references. Reserve the lease first to
++			 * rule out an expired client.
+ 			 */
+ 			if (!reserve_lease_or_expire(pclientid, true, NULL)) {
+ 				LogDebug(COMPONENT_STATE,
+@@ -1137,10 +1132,15 @@ nfsstat4 nfs4_check_stateid_acquire_state_lock(
+ 				goto failure;
+ 			}
+ 
+-			/* The lease was valid, so this must be a stale
+-			 * entry.
++			/* Lease valid, but the references are gone: a concurrent
++			 * CLOSE is tearing this state down (state_del_locked()
++			 * detaches the owner first). The stateid is no longer
++			 * usable -> NFS4ERR_BAD_STATEID, as in the state2 == NULL
++			 * branch above and the post-lock recheck below. Not
++			 * NFS4ERR_STALE: the filehandle is valid, only the
++			 * stateid is gone.
+ 			 */
+-			status = NFS4ERR_STALE;
++			status = NFS4ERR_BAD_STATEID;
+ 		}
+ 
+ 		/* Release the clientid reference we just acquired. */

@@ -1,0 +1,89 @@
+Subject: [PATCH] nfs4_state_id: reserve the lease before taking the state lock
+
+Since commit 63a0710e5593 ("Fix TOCTOU races in NFSv4 OPEN, OPEN_DOWNGRADE,
+CLOSE, LOCK and LOCKU operations.", V9.15)
+nfs4_check_stateid_acquire_state_lock() takes the st_lock of the file and
+then calls reserve_lease_or_expire(). When the lease of the client has run
+out, that function expires the client in the same thread:
+
+  reserve_lease_or_expire() -> nfs_client_id_expire()
+    -> release_openstate() -> STATELOCK_lock()
+
+release_openstate() goes through all files the client has open, also this
+one. The st_lock is not recursive, so the thread waits for itself, holding
+cr_mutex. The client gets no answer, and every other request that needs the
+state of this file, or the record of this client, waits as well.
+
+NFSv4.1 and later reserve the lease in SEQUENCE, before any lock. With
+NFSv4.0 CLOSE, OPEN_CONFIRM, OPEN_DOWNGRADE, LOCK of a known lock owner and
+LOCKU get here.
+
+Reserve the lease first, as V9.14 did, and take the lock after it. The check
+for a state that was deleted in the meantime stays behind the lock. When the
+lease has run out, the function returns NFS4ERR_EXPIRED without having taken
+the lock. The moved block is unchanged.
+
+(By pxe-builds for V9.14 with that commit; not upstream: V16.0 and the
+branch next have the same order, 2026-12-23)
+---
+ src/SAL/nfs4_state_id.c | 40 ++++++++++++++++++++--------------------
+ 1 file changed, 20 insertions(+), 20 deletions(-)
+
+diff --git a/src/SAL/nfs4_state_id.c b/src/SAL/nfs4_state_id.c
+index d750caea8..eace367ed 100644
+--- a/src/SAL/nfs4_state_id.c
++++ b/src/SAL/nfs4_state_id.c
+@@ -1148,26 +1148,6 @@ nfsstat4 nfs4_check_stateid_acquire_state_lock(
+ 		goto failure;
+ 	}
+ 
+-	/* We have references, now lock if requested */
+-	if (should_lock) {
+-		if (obj2 != NULL) {
+-			STATELOCK_lock(obj2);
+-			*out_st_lock_held_p = true;
+-		}
+-
+-		/* Re-verify state validity under lock to prevent TOCTOU races
+-		 * with concurrent CLOSE operations. If a parallel CLOSE thread
+-		 * successfully deleted this state before we acquired the lock,
+-		 * state_owner will be NULL.
+-		 */
+-		if (state2->state_owner == NULL) {
+-			LogDebug(COMPONENT_STATE,
+-				 "Stateid was deleted while waiting for lock!");
+-			status = NFS4ERR_BAD_STATEID;
+-			goto failure;
+-		}
+-	}
+-
+ 	/* Now, if this lease is not already reserved, reserve it */
+ 	if (data->preserved_clientid !=
+ 	    owner2->so_owner.so_nfs4_owner.so_clientrec) {
+@@ -1200,6 +1180,26 @@ nfsstat4 nfs4_check_stateid_acquire_state_lock(
+ 		inc_client_id_ref(data->preserved_clientid);
+ 	}
+ 
++	/* We have references, now lock if requested */
++	if (should_lock) {
++		if (obj2 != NULL) {
++			STATELOCK_lock(obj2);
++			*out_st_lock_held_p = true;
++		}
++
++		/* Re-verify state validity under lock to prevent TOCTOU races
++		 * with concurrent CLOSE operations. If a parallel CLOSE thread
++		 * successfully deleted this state before we acquired the lock,
++		 * state_owner will be NULL.
++		 */
++		if (state2->state_owner == NULL) {
++			LogDebug(COMPONENT_STATE,
++				 "Stateid was deleted while waiting for lock!");
++			status = NFS4ERR_BAD_STATEID;
++			goto failure;
++		}
++	}
++
+ 	/* Sanity check : Is this the right file ? */
+ 	if (fsal_obj && !fsal_obj->obj_ops->handle_cmp(fsal_obj, obj2)) {
+ 		if (str_valid)

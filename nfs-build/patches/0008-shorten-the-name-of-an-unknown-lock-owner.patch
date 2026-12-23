@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vinícius Ferrão <ferrao@versatushpc.com.br>
+Date: Thu, 22 Oct 2026 14:07:19 -0300
+Subject: [PATCH] LOCK: shorten the unknown lock owner to 15 bytes (#1420)
+
+When a LOCK is denied by a lock with no known owner, the reply carries
+the owner "ganesha_unknown_owner", which has 21 bytes. However, Linux
+6.12 and later accept at most 20 bytes there and fail the lock with
+EIO. Rename it "ganesha_unknown".
+
+Reported-by: tdabasinskas <7723360+tdabasinskas@users.noreply.github.com>
+GitHub Issue: #1420
+Change-Id: Ib08798d25a88b0fbe83b5432dbf25341849ee823
+Signed-off-by: Vinícius Ferrão <ferrao@versatushpc.com.br>
+(cherry picked from commit b0ede09547c6e876719bdf9915e7bd32dc93fd03,
+ in V15.10; only line numbers differ)
+---
+ src/SAL/state_lock.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/SAL/state_lock.c b/src/SAL/state_lock.c
+index d59040f..af33221 100644
+--- a/src/SAL/state_lock.c
++++ b/src/SAL/state_lock.c
+@@ -102,10 +102,10 @@ pthread_mutex_t blocked_locks_mutex;
+  * @brief Owner of state with no defined owner
+  */
+ state_owner_t unknown_owner = {
+-	.so_owner_val = "ganesha_unknown_owner",
++	.so_owner_val = "ganesha_unknown",
+ 	.so_type = STATE_LOCK_OWNER_UNKNOWN,
+ 	.so_refcount = 1,
+-	.so_owner_len = 21,
++	.so_owner_len = 15,
+ 	.so_lock_list = GLIST_HEAD_INIT(unknown_owner.so_lock_list),
+ };
+ 

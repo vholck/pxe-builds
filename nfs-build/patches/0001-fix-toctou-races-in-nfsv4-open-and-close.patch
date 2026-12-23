@@ -1,0 +1,1834 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Inna Batenkov <inneek@gmail.com>
+Date: Sun, 17 May 2026 11:37:13 +0000
+Subject: [PATCH] Fix TOCTOU races in NFSv4 OPEN, OPEN_DOWNGRADE, CLOSE, LOCK
+ and LOCKU operations.
+
+This change addresses potential Time-of-Check-Time-of-Use (TOCTOU) vulnerabilities in the NFSv4 operation handlers.
+
+Change-Id: Ifcb1060a63440b09caf624fe04121fe85ca5dbe6
+Signed-off-by: Inna Batenkov <batenkovinna@google.com>
+Signed-off-by: Inna Batenkov <inneek@gmail.com>
+(cherry picked from commit 63a0710e5593a45ddc151ce3f113491a8be1de8b,
+ in V9.15; unchanged)
+---
+ src/FSAL_UP/fsal_up_top.c                  |   3 +-
+ src/Protocols/NFS/nfs4_op_close.c          |  89 +++---
+ src/Protocols/NFS/nfs4_op_layoutget.c      |  54 +++-
+ src/Protocols/NFS/nfs4_op_layoutreturn.c   |  43 ++-
+ src/Protocols/NFS/nfs4_op_lock.c           |  70 +++--
+ src/Protocols/NFS/nfs4_op_locku.c          |  54 ++--
+ src/Protocols/NFS/nfs4_op_open.c           |  59 ++--
+ src/Protocols/NFS/nfs4_op_open_confirm.c   |  48 +--
+ src/Protocols/NFS/nfs4_op_open_downgrade.c | 103 ++++---
+ src/SAL/nfs4_owner.c                       |   8 +-
+ src/SAL/nfs4_state_id.c                    | 323 ++++++++++++++++-----
+ src/SAL/state_lock.c                       |  18 +-
+ src/include/sal_data.h                     |  22 +-
+ src/include/sal_functions.h                |  64 +++-
+ 14 files changed, 655 insertions(+), 303 deletions(-)
+
+diff --git a/src/FSAL_UP/fsal_up_top.c b/src/FSAL_UP/fsal_up_top.c
+index 5a663c545..dc982d7c7 100644
+--- a/src/FSAL_UP/fsal_up_top.c
++++ b/src/FSAL_UP/fsal_up_top.c
+@@ -509,7 +509,8 @@ state_status_t layoutrecall(const struct fsal_up_vector *vec,
+ 
+ 		put_gsh_export(exp);
+ 
+-		update_stateid(s, &layout->lor_stateid, NULL, "LAYOUTRECALL");
++		update_stateid_locked(s, &layout->lor_stateid, NULL,
++				      "LAYOUTRECALL");
+ 
+ 		memcpy(cb_data->stateid_other, s->stateid_other, OTHERSIZE);
+ 		cb_data->segment = *segment;
+diff --git a/src/Protocols/NFS/nfs4_op_close.c b/src/Protocols/NFS/nfs4_op_close.c
+index 7cbbaed4c..e36eaed2e 100644
+--- a/src/Protocols/NFS/nfs4_op_close.c
++++ b/src/Protocols/NFS/nfs4_op_close.c
+@@ -156,7 +156,7 @@ enum nfs_req_result nfs4_op_close(struct nfs_argop4 *op, compound_data_t *data,
+ 	/* Secondary safe iterator to continue traversal on delete */
+ 	struct glist_head *glistn = NULL;
+ 	struct fsal_obj_handle *state_obj;
+-	bool ok;
++	bool state_handle_lock_held = false;
+ 
+ 	LogDebug(COMPONENT_STATE,
+ 		 "Entering NFS v4 CLOSE handler ----------------------------");
+@@ -175,35 +175,29 @@ enum nfs_req_result nfs4_op_close(struct nfs_argop4 *op, compound_data_t *data,
+ 		return NFS_REQ_ERROR;
+ 
+ 	/* Check stateid correctness and get pointer to state */
+-	nfs_status = nfs4_Check_Stateid(&arg_CLOSE4->open_stateid,
+-					data->current_obj, &state_found, data,
+-					data->minorversion == 0
+-						? STATEID_SPECIAL_FOR_CLOSE_40
+-						: STATEID_SPECIAL_FOR_CLOSE_41,
+-					arg_CLOSE4->seqid,
+-					data->minorversion == 0, close_tag);
++	nfs_status = nfs4_check_stateid_acquire_state_lock(
++		&arg_CLOSE4->open_stateid, data->current_obj, data,
++		data->minorversion == 0 ? STATEID_SPECIAL_FOR_CLOSE_40
++					: STATEID_SPECIAL_FOR_CLOSE_41,
++		arg_CLOSE4->seqid, data->minorversion == 0,
++		/*should_lock=*/true, close_tag, &state_found, &state_obj,
++		&open_owner, &state_handle_lock_held);
+ 
+ 	if (nfs_status != NFS4_OK && nfs_status != NFS4ERR_REPLAY) {
+ 		res_CLOSE4->status = nfs_status;
+-		LogDebug(COMPONENT_STATE, "CLOSE failed nfs4_Check_Stateid");
++		LogDebug(COMPONENT_STATE,
++			 "CLOSE failed nfs4_check_stateid_acquire_state_lock");
+ 		return NFS_REQ_ERROR;
+ 	}
+ 
+-	/* We hold the state, but not its object handle. Its object
+-	 * handle could be freed as soon as the state gets deleted from
+-	 * the hashtable.
+-	 *
+-	 * If there are multiple threads trying to delete the state at
+-	 * the same time, the object handle could be NULL here.
+-	 *
+-	 * Get a ref on the object handle and the open owner.
++	/* If the state, open owner, or state object is NULL for NFSv4.0, it is
++	 * likely that a racing thread concurrently deleted or freed the state
++	 * while we were waiting for the lock. In this scenario, we treat the
++	 * request as a replayed CLOSE and return NFS4_OK with an incremented
++	 * seqid.
+ 	 */
+-	ok = get_state_obj_export_owner_refs(state_found, &state_obj, NULL,
+-					     &open_owner);
+-	if (!ok) {
+-		/* Assume this is a replayed close */
+-		if (state_found)
+-			dec_state_t_ref(state_found);
++	if (data->minorversion == 0 &&
++	    (state_found == NULL || open_owner == NULL || state_obj == NULL)) {
+ 		res_CLOSE4->status = NFS4_OK;
+ 		memcpy(res_CLOSE4->CLOSE4res_u.open_stateid.other,
+ 		       arg_CLOSE4->open_stateid.other, OTHERSIZE);
+@@ -214,31 +208,25 @@ enum nfs_req_result nfs4_op_close(struct nfs_argop4 *op, compound_data_t *data,
+ 		if (res_CLOSE4->CLOSE4res_u.open_stateid.seqid == 0)
+ 			res_CLOSE4->CLOSE4res_u.open_stateid.seqid = 1;
+ 
+-		LogDebug(
+-			COMPONENT_STATE,
+-			"CLOSE failed nfs4_Check_Stateid must have already been closed. But treating it as replayed close and returning NFS4_OK");
+-
+-		return NFS_REQ_OK;
++		LogDebug(COMPONENT_STATE,
++			 "CLOSE treated as replayed close. Returning NFS4_OK");
++		goto out;
+ 	}
+ 
+-	PTHREAD_MUTEX_lock(&open_owner->so_mutex);
+-
+ 	/* Check seqid */
+ 	if (data->minorversion == 0) {
+-		if (!Check_nfs4_seqid(open_owner, arg_CLOSE4->seqid, op,
+-				      state_obj, resp, close_tag)) {
++		PTHREAD_MUTEX_lock(&open_owner->so_mutex);
++		if (!Check_nfs4_seqid_locked(open_owner, arg_CLOSE4->seqid, op,
++					     state_obj, resp, close_tag)) {
+ 			/* Response is all setup for us and LogDebug
+ 			 * told what was wrong
+ 			 */
+ 			PTHREAD_MUTEX_unlock(&open_owner->so_mutex);
+-			goto out2;
++			goto out;
+ 		}
++		PTHREAD_MUTEX_unlock(&open_owner->so_mutex);
+ 	}
+ 
+-	PTHREAD_MUTEX_unlock(&open_owner->so_mutex);
+-
+-	STATELOCK_lock(state_obj);
+-
+ 	/* Clean all associated lock states */
+ 	glist_for_each_safe(glist, glistn,
+ 			    &state_found->state_data.share.share_lockstates) {
+@@ -248,7 +236,7 @@ enum nfs_req_result nfs4_op_close(struct nfs_argop4 *op, compound_data_t *data,
+ 
+ 		inc_state_t_ref(lock_state);
+ 
+-		state_unlock_all(state_obj, lock_state);
++		state_unlock_all_locked(state_obj, lock_state);
+ 
+ 		state_del_locked(lock_state);
+ 
+@@ -257,9 +245,9 @@ enum nfs_req_result nfs4_op_close(struct nfs_argop4 *op, compound_data_t *data,
+ 
+ 	if (data->minorversion == 0) {
+ 		/* Handle stateid/seqid for success for v4.0 */
+-		update_stateid(state_found,
+-			       &res_CLOSE4->CLOSE4res_u.open_stateid, data,
+-			       close_tag);
++		update_stateid_locked(state_found,
++				      &res_CLOSE4->CLOSE4res_u.open_stateid,
++				      data, close_tag);
+ 	} else {
+ 		/* In NFS V4.1 and later, the server SHOULD return a special
+ 		 * invalid stateid to prevent re-use of a now closed stateid.
+@@ -285,6 +273,7 @@ enum nfs_req_result nfs4_op_close(struct nfs_argop4 *op, compound_data_t *data,
+ 		op_ctx->clientid = NULL;
+ 
+ 	STATELOCK_unlock(state_obj);
++	state_handle_lock_held = false;
+ 	res_CLOSE4->status = NFS4_OK;
+ 
+ 	if (isFullDebug(COMPONENT_STATE) && isFullDebug(COMPONENT_MEMLEAKS)) {
+@@ -298,10 +287,20 @@ enum nfs_req_result nfs4_op_close(struct nfs_argop4 *op, compound_data_t *data,
+ 				    state_obj, resp, close_tag);
+ 	}
+ 
+-out2:
+-	dec_state_owner_ref(open_owner);
+-	state_obj->obj_ops->put_ref(state_obj);
+-	dec_state_t_ref(state_found);
++out:
++	if (state_handle_lock_held) {
++		STATELOCK_unlock(state_obj);
++		state_handle_lock_held = false;
++	}
++	if (open_owner != NULL) {
++		dec_state_owner_ref(open_owner);
++	}
++	if (state_obj != NULL) {
++		state_obj->obj_ops->put_ref(state_obj);
++	}
++	if (state_found != NULL) {
++		dec_state_t_ref(state_found);
++	}
+ 
+ 	GSH_AUTO_TRACEPOINT(nfs4, op_close_end, TRACE_INFO,
+ 			    "CLOSE arg: status={} open_stateid={}",
+diff --git a/src/Protocols/NFS/nfs4_op_layoutget.c b/src/Protocols/NFS/nfs4_op_layoutget.c
+index 86e09cf0f..55abceff1 100644
+--- a/src/Protocols/NFS/nfs4_op_layoutget.c
++++ b/src/Protocols/NFS/nfs4_op_layoutget.c
+@@ -70,6 +70,8 @@
+  *                                 the arguments to layoutget
+  * @param[in]     layout_type      Type of layout being requested
+  * @param[out]    layout_state     The layout state
++ * @param[out]    out_state_handle_lock_held Whether state handle lock is
++ *                                           held on return
+  *
+  * @return NFS4_OK if successful, other values on error
+  */
+@@ -77,7 +79,9 @@
+ static nfsstat4 acquire_layout_state(compound_data_t *data,
+ 				     stateid4 *supplied_stateid,
+ 				     layouttype4 layout_type,
+-				     state_t **layout_state, const char *tag)
++				     state_t **layout_state,
++				     bool *out_state_handle_lock_held,
++				     const char *tag)
+ {
+ 	/* State associated with the client-supplied stateid */
+ 	state_t *supplied_state = NULL;
+@@ -91,7 +95,10 @@ static nfsstat4 acquire_layout_state(compound_data_t *data,
+ 	state_t *condemned_state = NULL;
+ 	/* Tracking data for the layout state */
+ 	struct state_refer refer;
+-	bool lock_held = false;
++	struct fsal_obj_handle *layout_obj = NULL;
++	state_owner_t *layout_owner = NULL;
++
++	*out_state_handle_lock_held = false;
+ 
+ 	memcpy(refer.session, data->session->session_id, sizeof(sessionid4));
+ 	refer.sequence = data->sequence;
+@@ -102,13 +109,24 @@ static nfsstat4 acquire_layout_state(compound_data_t *data,
+ 	/* Retrieve state corresponding to supplied ID, inspect it
+ 	 * and, if necessary, create a new layout state
+ 	 */
+-	nfs_status = nfs4_Check_Stateid(supplied_stateid, data->current_obj,
+-					&supplied_state, data,
+-					STATEID_SPECIAL_CURRENT, 0, false, tag);
++	nfs_status = nfs4_check_stateid_acquire_state_lock(
++		supplied_stateid, data->current_obj, data,
++		STATEID_SPECIAL_CURRENT, 0, false, /*should_lock=*/true, tag,
++		&supplied_state, &layout_obj, &layout_owner,
++		out_state_handle_lock_held);
++
++	if (layout_owner != NULL) {
++		dec_state_owner_ref(layout_owner);
++		layout_owner = NULL;
++	}
++	if (layout_obj != NULL) {
++		layout_obj->obj_ops->put_ref(layout_obj);
++		layout_obj = NULL;
++	}
+ 
+ 	if (nfs_status != NFS4_OK) {
+ 		/* The supplied stateid was invalid */
+-		return nfs_status;
++		goto out;
+ 	}
+ 
+ 	if (supplied_state->state_type == STATE_TYPE_LAYOUT) {
+@@ -117,6 +135,7 @@ static nfsstat4 acquire_layout_state(compound_data_t *data,
+ 		 * acquired.
+ 		 */
+ 		*layout_state = supplied_state;
++		supplied_state = NULL;
+ 		return NFS4_OK;
+ 	} else if ((supplied_state->state_type == STATE_TYPE_SHARE) ||
+ 		   (supplied_state->state_type == STATE_TYPE_DELEG) ||
+@@ -127,9 +146,6 @@ static nfsstat4 acquire_layout_state(compound_data_t *data,
+ 
+ 		memset(&layout_data, 0, sizeof(layout_data));
+ 
+-		STATELOCK_lock(data->current_obj);
+-		lock_held = true;
+-
+ 		/* See if a layout state already exists */
+ 		state_status = state_lookup_layout_state(data->current_obj,
+ 							 clientid_owner,
+@@ -198,11 +214,14 @@ static nfsstat4 acquire_layout_state(compound_data_t *data,
+ 
+ out:
+ 
+-	/* We are done with the supplied_state, release the reference. */
+-	dec_state_t_ref(supplied_state);
++	if (supplied_state != NULL) {
++		dec_state_t_ref(supplied_state);
++	}
+ 
+-	if (lock_held)
++	if (nfs_status != NFS4_OK && *out_state_handle_lock_held) {
+ 		STATELOCK_unlock(data->current_obj);
++		*out_state_handle_lock_held = false;
++	}
+ 
+ 	return nfs_status;
+ }
+@@ -362,6 +381,7 @@ enum nfs_req_result nfs4_op_layoutget(struct nfs_argop4 *op,
+ 	   single LAYOUTGET */
+ 	int max_segment_count = 0;
+ 	uint32_t resp_size = LAYOUTGET_RESP_BASE_SIZE;
++	bool state_handle_lock_held = false;
+ 
+ 	resp->resop = NFS4_OP_LAYOUTGET;
+ 
+@@ -388,7 +408,8 @@ enum nfs_req_result nfs4_op_layoutget(struct nfs_argop4 *op,
+ 
+ 	nfs_status = acquire_layout_state(data, &arg_LAYOUTGET4->loga_stateid,
+ 					  arg_LAYOUTGET4->loga_layout_type,
+-					  &layout_state, tag);
++					  &layout_state,
++					  &state_handle_lock_held, tag);
+ 
+ 	if (nfs_status != NFS4_OK)
+ 		goto out;
+@@ -459,7 +480,7 @@ enum nfs_req_result nfs4_op_layoutget(struct nfs_argop4 *op,
+ 		goto out;
+ 
+ 	/* Update stateid.seqid and copy to current */
+-	update_stateid(layout_state, &resok->logr_stateid, data, tag);
++	update_stateid_locked(layout_state, &resok->logr_stateid, data, tag);
+ 
+ 	resok->logr_return_on_close =
+ 		layout_state->state_data.layout.state_return_on_close;
+@@ -472,6 +493,11 @@ enum nfs_req_result nfs4_op_layoutget(struct nfs_argop4 *op,
+ 
+ out:
+ 
++	if (state_handle_lock_held) {
++		STATELOCK_unlock(data->current_obj);
++		state_handle_lock_held = false;
++	}
++
+ 	if (nfs_status != NFS4_OK) {
+ 		if (layouts != NULL)
+ 			free_layouts(layouts, numlayouts);
+diff --git a/src/Protocols/NFS/nfs4_op_layoutreturn.c b/src/Protocols/NFS/nfs4_op_layoutreturn.c
+index 2e7dfee27..5ec93be60 100644
+--- a/src/Protocols/NFS/nfs4_op_layoutreturn.c
++++ b/src/Protocols/NFS/nfs4_op_layoutreturn.c
+@@ -115,6 +115,9 @@ enum nfs_req_result nfs4_op_layoutreturn(struct nfs_argop4 *op,
+ 	/* Keep track of so_mutex */
+ 	bool so_mutex_locked = false;
+ 	state_t *first;
++	struct fsal_obj_handle *layout_obj = NULL;
++	state_owner_t *layout_owner = NULL;
++	bool state_handle_lock_held = false;
+ 
+ 	resp->resop = NFS4_OP_LAYOUTRETURN;
+ 
+@@ -134,11 +137,21 @@ enum nfs_req_result nfs4_op_layoutreturn(struct nfs_argop4 *op,
+ 
+ 		/* Retrieve state corresponding to supplied ID */
+ 		if (!arg_LAYOUTRETURN4->lora_reclaim) {
+-			nfs_status = nfs4_Check_Stateid(&lr_layout->lrf_stateid,
+-							data->current_obj,
+-							&layout_state, data,
+-							STATEID_SPECIAL_CURRENT,
+-							0, false, tag);
++			nfs_status = nfs4_check_stateid_acquire_state_lock(
++				&lr_layout->lrf_stateid, data->current_obj,
++				data, STATEID_SPECIAL_CURRENT, 0, false,
++				/*should_lock=*/true, tag, &layout_state,
++				&layout_obj, &layout_owner,
++				&state_handle_lock_held);
++
++			if (layout_owner != NULL) {
++				dec_state_owner_ref(layout_owner);
++				layout_owner = NULL;
++			}
++			if (layout_obj != NULL) {
++				layout_obj->obj_ops->put_ref(layout_obj);
++				layout_obj = NULL;
++			}
+ 
+ 			if (nfs_status != NFS4_OK) {
+ 				res_LAYOUTRETURN4->lorr_status = nfs_status;
+@@ -150,7 +163,10 @@ enum nfs_req_result nfs4_op_layoutreturn(struct nfs_argop4 *op,
+ 		spec.offset = lr_layout->lrf_offset;
+ 		spec.length = lr_layout->lrf_length;
+ 
+-		STATELOCK_lock(data->current_obj);
++		if (!state_handle_lock_held) {
++			STATELOCK_lock(data->current_obj);
++			state_handle_lock_held = true;
++		}
+ 
+ 		res_LAYOUTRETURN4->lorr_status = nfs4_return_one_state(
+ 			data->current_obj,
+@@ -160,8 +176,6 @@ enum nfs_req_result nfs4_op_layoutreturn(struct nfs_argop4 *op,
+ 			layout_state, spec, lr_layout->lrf_body.lrf_body_len,
+ 			lr_layout->lrf_body.lrf_body_val, &deleted);
+ 
+-		STATELOCK_unlock(data->current_obj);
+-
+ 		if (res_LAYOUTRETURN4->lorr_status == NFS4_OK) {
+ 			if (deleted) {
+ 				/* Poison the current stateid */
+@@ -172,13 +186,20 @@ enum nfs_req_result nfs4_op_layoutreturn(struct nfs_argop4 *op,
+ 				lorr_stateid->lrs_present = 1;
+ 
+ 				/* Update stateid.seqid and copy to current */
+-				update_stateid(layout_state, lrs_stateid, data,
+-					       tag);
++				update_stateid_locked(layout_state, lrs_stateid,
++						      data, tag);
+ 			}
+ 		}
+ 
+-		if (!arg_LAYOUTRETURN4->lora_reclaim)
++		if (state_handle_lock_held) {
++			STATELOCK_unlock(data->current_obj);
++			state_handle_lock_held = false;
++		}
++
++		if (layout_state != NULL) {
+ 			dec_state_t_ref(layout_state);
++			layout_state = NULL;
++		}
+ 
+ 		break;
+ 
+diff --git a/src/Protocols/NFS/nfs4_op_lock.c b/src/Protocols/NFS/nfs4_op_lock.c
+index 92943d771..17d107889 100644
+--- a/src/Protocols/NFS/nfs4_op_lock.c
++++ b/src/Protocols/NFS/nfs4_op_lock.c
+@@ -158,6 +158,7 @@ enum nfs_req_result nfs4_op_lock(struct nfs_argop4 *op, compound_data_t *data,
+ 	int rc;
+ 	struct fsal_obj_handle *obj = data->current_obj;
+ 	bool st_lock_held = false;
++	struct fsal_obj_handle *state_obj_from_stateid = NULL;
+ 	uint64_t maxfilesize = op_ctx->fsal_export->exp_ops.fs_maxfilesize(
+ 		op_ctx->fsal_export);
+ 	bool new_lock_state = false;
+@@ -360,7 +361,6 @@ enum nfs_req_result nfs4_op_lock(struct nfs_argop4 *op, compound_data_t *data,
+ 		/* Is this lock_owner known ? */
+ 		convert_nfs4_lock_owner(&arg_open_owner->lock_owner,
+ 					&owner_name);
+-		LogStateOwner("Lock: ", lock_owner);
+ 	} else {
+ 		/* Existing lock owner Find the lock stateid From
+ 		 * that, get the open_owner
+@@ -373,16 +373,16 @@ enum nfs_req_result nfs4_op_lock(struct nfs_argop4 *op, compound_data_t *data,
+ 		 *
+ 		 * Check stateid correctness and get pointer to state
+ 		 */
+-		nfs_status = nfs4_Check_Stateid(
++		nfs_status = nfs4_check_stateid_acquire_state_lock(
+ 			&arg_LOCK4->locker.locker4_u.lock_owner.lock_stateid,
+-			obj, &lock_state, data, STATEID_SPECIAL_FOR_LOCK,
++			obj, data, STATEID_SPECIAL_FOR_LOCK,
+ 			arg_LOCK4->locker.locker4_u.lock_owner.lock_seqid,
+-			data->minorversion == 0, lock_tag);
++			data->minorversion == 0, /*should_lock=*/true, lock_tag,
++			&lock_state, &state_obj_from_stateid, &lock_owner,
++			&st_lock_held);
+ 
+ 		if (nfs_status != NFS4_OK) {
+ 			if (nfs_status == NFS4ERR_REPLAY) {
+-				lock_owner = get_state_owner_ref(lock_state);
+-
+ 				LogStateOwner("Lock: ", lock_owner);
+ 
+ 				if (lock_owner != NULL) {
+@@ -398,12 +398,29 @@ enum nfs_req_result nfs4_op_lock(struct nfs_argop4 *op, compound_data_t *data,
+ 			}
+ 
+ 			res_LOCK4->status = nfs_status;
+-			LogDebug(
+-				COMPONENT_NFS_V4_LOCK,
+-				"LOCK failed nfs4_Check_Stateid for existing lock owner");
++			LogDebug(COMPONENT_NFS_V4_LOCK,
++				 "LOCK failed nfs4_check_stateid_acquire_state_lock for existing lock"
++				 " owner");
+ 			goto out2;
+ 		}
+ 
++		if (state_obj_from_stateid != NULL) {
++			if (state_obj_from_stateid != obj) {
++				res_LOCK4->status = NFS4ERR_BAD_STATEID;
++				LogDebug(
++					COMPONENT_NFS_V4_LOCK,
++					"LOCK failed: stateid object does not match current FH");
++				goto out2;
++			}
++			/* Reference on state_obj_from_stateid is duplicate of
++			 * obj, put it now and only keep a single
++			 * reference/pointer.
++			 */
++			state_obj_from_stateid->obj_ops->put_ref(
++				state_obj_from_stateid);
++			state_obj_from_stateid = NULL;
++		}
++
+ 		/* Check if lock state belongs to same export */
+ 		if (!state_same_export(lock_state, op_ctx->ctx_export)) {
+ 			LogEvent(
+@@ -425,12 +442,6 @@ enum nfs_req_result nfs4_op_lock(struct nfs_argop4 *op, compound_data_t *data,
+ 			goto out2;
+ 		}
+ 
+-		/* Get the old lockowner. We can do the following
+-		 * 'cast', in NFSv4 lock_owner4 and open_owner4 are
+-		 * different types but with the same definition
+-		 */
+-		lock_owner = get_state_owner_ref(lock_state);
+-
+ 		LogStateOwner("Lock: ", lock_owner);
+ 
+ 		if (lock_owner == NULL) {
+@@ -438,7 +449,7 @@ enum nfs_req_result nfs4_op_lock(struct nfs_argop4 *op, compound_data_t *data,
+ 			res_LOCK4->status = NFS4ERR_STALE;
+ 			LogDebug(
+ 				COMPONENT_NFS_V4_LOCK,
+-				"LOCK failed nfs4_Check_Stateid, stale open owner");
++				"LOCK failed nfs4_check_stateid_acquire_state_lock, stale open owner");
+ 			goto out2;
+ 		}
+ 
+@@ -470,13 +481,16 @@ check_seqid:
+ 
+ 	/* Check seqid (lock_seqid or open_seqid) */
+ 	if (data->minorversion == 0) {
+-		if (!Check_nfs4_seqid(resp_owner, seqid, op, obj, resp,
+-				      lock_tag)) {
++		PTHREAD_MUTEX_lock(&resp_owner->so_mutex);
++		if (!Check_nfs4_seqid_locked(resp_owner, seqid, op, obj, resp,
++					     lock_tag)) {
+ 			/* Response is all setup for us and LogDebug
+ 			 * told what was wrong
+ 			 */
++			PTHREAD_MUTEX_unlock(&resp_owner->so_mutex);
+ 			goto out2;
+ 		}
++		PTHREAD_MUTEX_unlock(&resp_owner->so_mutex);
+ 	}
+ 
+ 	/* Lock length should not be 0 */
+@@ -608,9 +622,9 @@ check_seqid:
+ 			/* Check lock_seqid if it has attached locks. */
+ 			if (!glist_empty(&lock_owner->so_lock_list) &&
+ 			    (data->minorversion == 0) &&
+-			    !Check_nfs4_seqid(lock_owner,
+-					      arg_open_owner->lock_seqid, op,
+-					      obj, resp, lock_tag)) {
++			    !Check_nfs4_seqid_locked(lock_owner,
++						     arg_open_owner->lock_seqid,
++						     op, obj, resp, lock_tag)) {
+ 				LogLock(COMPONENT_NFS_V4_LOCK, NIV_DEBUG,
+ 					"LOCK failed to create new lock owner, re-use",
+ 					obj, open_owner, &lock_desc);
+@@ -689,10 +703,6 @@ check_seqid:
+ 				&state_open->state_data.share.share_lockstates,
+ 				&lock_state->state_data.lock.state_sharelist);
+ 		}
+-	} else {
+-		/* Take the st_lock now */
+-		STATELOCK_lock(obj);
+-		st_lock_held = true;
+ 	}
+ 
+ 	if (data->minorversion == 0) {
+@@ -780,8 +790,9 @@ check_seqid:
+ 	data->op_resp_size = SUCCESS_RESP_SIZE;
+ 
+ 	/* Handle stateid/seqid for success */
+-	update_stateid(lock_state, &res_LOCK4->LOCK4res_u.resok4.lock_stateid,
+-		       data, lock_tag);
++	update_stateid_locked(lock_state,
++			      &res_LOCK4->LOCK4res_u.resok4.lock_stateid, data,
++			      lock_tag);
+ 
+ 	if (arg_LOCK4->locker.new_lock_owner) {
+ 		/* Also save the response in the lock owner */
+@@ -817,6 +828,11 @@ out2:
+ 		STATELOCK_unlock(obj);
+ 	}
+ 
++	if (state_obj_from_stateid != NULL) {
++		state_obj_from_stateid->obj_ops->put_ref(
++			state_obj_from_stateid);
++	}
++
+ 	if (state_open != NULL)
+ 		dec_state_t_ref(state_open);
+ 
+diff --git a/src/Protocols/NFS/nfs4_op_locku.c b/src/Protocols/NFS/nfs4_op_locku.c
+index 500795237..b79b888b4 100644
+--- a/src/Protocols/NFS/nfs4_op_locku.c
++++ b/src/Protocols/NFS/nfs4_op_locku.c
+@@ -84,6 +84,8 @@ enum nfs_req_result nfs4_op_locku(struct nfs_argop4 *op, compound_data_t *data,
+ 	fsal_lock_param_t lock_desc;
+ 	/*  */
+ 	nfsstat4 nfs_status = NFS4_OK;
++	struct fsal_obj_handle *state_obj = NULL;
++	bool state_handle_lock_held = false;
+ 	uint64_t maxfilesize = op_ctx->fsal_export->exp_ops.fs_maxfilesize(
+ 		op_ctx->fsal_export);
+ 
+@@ -131,37 +133,39 @@ enum nfs_req_result nfs4_op_locku(struct nfs_argop4 *op, compound_data_t *data,
+ 	else
+ 		lock_desc.lock_length = 0;
+ 
+-	/* Check stateid correctness and get pointer to state */
+-	nfs_status = nfs4_Check_Stateid(&arg_LOCKU4->lock_stateid,
+-					data->current_obj, &state_found, data,
+-					STATEID_SPECIAL_FOR_LOCK,
+-					arg_LOCKU4->seqid,
+-					data->minorversion == 0, locku_tag);
++	nfs_status = nfs4_check_stateid_acquire_state_lock(
++		&arg_LOCKU4->lock_stateid, data->current_obj, data,
++		STATEID_SPECIAL_FOR_LOCK, arg_LOCKU4->seqid,
++		data->minorversion == 0,
++		/*should_lock=*/true, locku_tag, &state_found, &state_obj,
++		&lock_owner, &state_handle_lock_held);
+ 
+ 	if (nfs_status != NFS4_OK && nfs_status != NFS4ERR_REPLAY) {
+ 		res_LOCKU4->status = nfs_status;
+ 		return NFS_REQ_ERROR;
+ 	}
+ 
+-	lock_owner = get_state_owner_ref(state_found);
+-
+ 	if (lock_owner == NULL) {
+ 		/* State is going stale. */
+ 		res_LOCKU4->status = NFS4ERR_STALE;
+ 		LogDebug(COMPONENT_NFS_V4_LOCK,
+ 			 "UNLOCK failed nfs4_Check_Stateid, stale lock owner");
+-		goto out3;
++		goto out2;
+ 	}
+ 
+ 	/* Check seqid (lock_seqid or open_seqid) */
+ 	if (data->minorversion == 0) {
+-		if (!Check_nfs4_seqid(lock_owner, arg_LOCKU4->seqid, op,
+-				      data->current_obj, resp, locku_tag)) {
++		PTHREAD_MUTEX_lock(&lock_owner->so_mutex);
++		if (!Check_nfs4_seqid_locked(lock_owner, arg_LOCKU4->seqid, op,
++					     data->current_obj, resp,
++					     locku_tag)) {
+ 			/* Response is all setup for us and LogDebug
+ 			 * told what was wrong
+ 			 */
++			PTHREAD_MUTEX_unlock(&lock_owner->so_mutex);
+ 			goto out2;
+ 		}
++		PTHREAD_MUTEX_unlock(&lock_owner->so_mutex);
+ 	}
+ 
+ 	/* Lock length should not be 0 */
+@@ -205,8 +209,8 @@ enum nfs_req_result nfs4_op_locku(struct nfs_argop4 *op, compound_data_t *data,
+ 
+ 	/* Now we have a lock owner and a stateid.  Go ahead and push
+ 	   unlock into SAL (and FSAL). */
+-	state_status = state_unlock(data->current_obj, state_found, lock_owner,
+-				    false, 0, &lock_desc);
++	state_status = state_unlock_locked(data->current_obj, state_found,
++					   lock_owner, false, 0, &lock_desc);
+ 
+ 	if (state_status != STATE_SUCCESS) {
+ 		res_LOCKU4->status = nfs4_Errno_state(state_status);
+@@ -220,8 +224,9 @@ enum nfs_req_result nfs4_op_locku(struct nfs_argop4 *op, compound_data_t *data,
+ 	res_LOCKU4->status = NFS4_OK;
+ 
+ 	/* Handle stateid/seqid for success */
+-	update_stateid(state_found, &res_LOCKU4->LOCKU4res_u.lock_stateid, data,
+-		       locku_tag);
++	update_stateid_locked(state_found,
++			      &res_LOCKU4->LOCKU4res_u.lock_stateid, data,
++			      locku_tag);
+ 
+ out:
+ 	if (data->minorversion == 0) {
+@@ -231,12 +236,19 @@ out:
+ 	}
+ 
+ out2:
+-
+-	dec_state_owner_ref(lock_owner);
+-
+-out3:
+-
+-	dec_state_t_ref(state_found);
++	if (state_handle_lock_held) {
++		STATELOCK_unlock(state_obj);
++		state_handle_lock_held = false;
++	}
++	if (lock_owner != NULL) {
++		dec_state_owner_ref(lock_owner);
++	}
++	if (state_obj != NULL) {
++		state_obj->obj_ops->put_ref(state_obj);
++	}
++	if (state_found != NULL) {
++		dec_state_t_ref(state_found);
++	}
+ 
+ 	GSH_AUTO_TRACEPOINT(nfs4, op_locku_end, TRACE_INFO,
+ 			    "LOCKU res: status={} stateid={}",
+diff --git a/src/Protocols/NFS/nfs4_op_open.c b/src/Protocols/NFS/nfs4_op_open.c
+index bef075e2b..181c21f5e 100644
+--- a/src/Protocols/NFS/nfs4_op_open.c
++++ b/src/Protocols/NFS/nfs4_op_open.c
+@@ -254,13 +254,18 @@ bool open4_open_owner(struct nfs_argop4 *op, compound_data_t *data,
+ 		return true;
+ 	}
+ 
++	PTHREAD_MUTEX_lock(&(*owner)->so_mutex);
++
+ 	/* Check for replay */
+-	if (Check_nfs4_seqid(*owner, arg_OPEN4->seqid, op, data->current_obj,
+-			     res, open_tag)) {
++	if (Check_nfs4_seqid_locked(*owner, arg_OPEN4->seqid, op,
++				    data->current_obj, res, open_tag)) {
+ 		/* No replay */
++		PTHREAD_MUTEX_unlock(&(*owner)->so_mutex);
+ 		return true;
+ 	}
+ 
++	PTHREAD_MUTEX_unlock(&(*owner)->so_mutex);
++
+ 	/* Response is setup for us and LogDebug told what was
+ 	 * wrong.
+ 	 *
+@@ -786,7 +791,7 @@ static void open4_ex(OPEN4args *arg, compound_data_t *data, OPEN4res *res_OPEN4,
+ 	/* Status for fsal calls */
+ 	fsal_status_t status = { 0, 0 };
+ 	/* The open state for the file */
+-	bool st_lock_held = false;
++	bool state_handle_lock_held = false;
+ 
+ 	/* Make sure the attributes are initialized */
+ 	memset(&sattr, 0, sizeof(sattr));
+@@ -954,7 +959,7 @@ static void open4_ex(OPEN4args *arg, compound_data_t *data, OPEN4res *res_OPEN4,
+ 	if (file_obj != NULL) {
+ 		/* Go ahead and take the state lock now. */
+ 		STATELOCK_lock(file_obj);
+-		st_lock_held = true;
++		state_handle_lock_held = true;
+ 
+ 		in_obj = file_obj;
+ 
+@@ -973,6 +978,24 @@ static void open4_ex(OPEN4args *arg, compound_data_t *data, OPEN4res *res_OPEN4,
+ 		/* Check if there is already a state for this entry and owner.
+ 		 */
+ 		*file_state = nfs4_State_Get_Obj(file_obj, owner);
++		if (*file_state != NULL) {
++			/* Re-verify state validity under lock to prevent
++			 * TOCTOU races with concurrent CLOSE operations.
++			 * If a parallel CLOSE thread successfully deleted
++			 * this state before we acquired the lock, state_owner
++			 * will be NULL, and we should create a new state for
++			 * this open. We clear *file_state here, then proceed
++			 * to allocate and set up a new state for this open
++			 * file later in this function. Execution continues
++			 * under the safety of the already-held state lock,
++			 * which is released in the out block at the end of
++			 * the function.
++			 */
++			if ((*file_state)->state_owner == NULL) {
++				dec_state_t_ref(*file_state);
++				*file_state = NULL;
++			}
++		}
+ 
+ 		if (isFullDebug(COMPONENT_STATE) && *file_state != NULL) {
+ 			char str[LOG_BUFF_LEN] = "\0";
+@@ -1038,15 +1061,15 @@ retry_open_file:
+ 			* client. Let's recheck if it was expired.
+ 			*/
+ 			if (res_OPEN4->status == NFS4ERR_SHARE_DENIED) {
+-				if (st_lock_held)
++				if (state_handle_lock_held)
+ 					STATELOCK_unlock(in_obj);
+ 				if (check_and_remove_conflicting_client(
+ 					    in_obj->state_hdl)) {
+-					if (st_lock_held)
++					if (state_handle_lock_held)
+ 						STATELOCK_lock(in_obj);
+ 					goto retry_open_file;
+ 				}
+-				if (st_lock_held)
++				if (state_handle_lock_held)
+ 					STATELOCK_lock(in_obj);
+ 			}
+ 			goto out;
+@@ -1113,7 +1136,7 @@ retry_open_file:
+ 		/* We have a file object, take the state lock. */
+ 		file_obj = out_obj;
+ 		STATELOCK_lock(file_obj);
+-		st_lock_held = true;
++		state_handle_lock_held = true;
+ 	}
+ 
+ 	/* Now the st_lock is held for sure and we have an extra LRU
+@@ -1194,7 +1217,7 @@ retry_open_file:
+ 			 * call.
+ 			 */
+ 			STATELOCK_unlock(file_obj);
+-			st_lock_held = false;
++			state_handle_lock_held = false;
+ 
+ 			/* Release the extra LRU reference on file_obj. */
+ 			file_obj->obj_ops->put_ref(file_obj);
+@@ -1241,10 +1264,10 @@ retry_open_file:
+ 			(*file_state)->state_data.share.share_deny_prev);
+ 	}
+ 
+-	if (!st_lock_held) {
++	if (!state_handle_lock_held) {
+ 		/* Acquire st_lock before adding deleg state */
+ 		STATELOCK_lock(file_obj);
+-		st_lock_held = true;
++		state_handle_lock_held = true;
+ 	}
+ 
+ 	/* At this point open has succeeded and we are holding the state
+@@ -1254,12 +1277,19 @@ retry_open_file:
+ 		file_obj->state_hdl->file.fdeleg_stats.fds_num_write_opens++;
+ 
+ 	do_delegation(arg, res_OPEN4, data, owner, *file_state, clientid);
++
++	/* Update seqid/stateid here so it will be under the state lock. */
++	if (res_OPEN4->status == NFS4_OK) {
++		update_stateid_locked(*file_state,
++				      &res_OPEN4->OPEN4res_u.resok4.stateid,
++				      data, open_tag);
++	}
+ out:
+ 
+ 	/* Release the attributes (may release an inherited ACL) */
+ 	fsal_release_attrs(&sattr);
+ 
+-	if (st_lock_held) {
++	if (state_handle_lock_held) {
+ 		STATELOCK_unlock(file_obj);
+ 	}
+ 
+@@ -1561,11 +1591,6 @@ enum nfs_req_result nfs4_op_open(struct nfs_argop4 *op, compound_data_t *data,
+ 	res_OPEN4->OPEN4res_u.resok4.cinfo.atomic =
+ 		is_parent_pre_attrs_valid && is_parent_post_attrs_valid ? TRUE
+ 									: FALSE;
+-
+-	/* Handle open stateid/seqid for success */
+-	update_stateid(file_state, &res_OPEN4->OPEN4res_u.resok4.stateid, data,
+-		       open_tag);
+-
+ out:
+ 	fsal_release_attrs(&parent_pre_attrs);
+ 	fsal_release_attrs(&parent_post_attrs);
+diff --git a/src/Protocols/NFS/nfs4_op_open_confirm.c b/src/Protocols/NFS/nfs4_op_open_confirm.c
+index 846c24055..1185d13b8 100644
+--- a/src/Protocols/NFS/nfs4_op_open_confirm.c
++++ b/src/Protocols/NFS/nfs4_op_open_confirm.c
+@@ -65,7 +65,9 @@ enum nfs_req_result nfs4_op_open_confirm(struct nfs_argop4 *op,
+ 		&res_OPEN_CONFIRM4->OPEN_CONFIRM4res_u.resok4;
+ 	int rc = 0;
+ 	state_t *state_found = NULL;
+-	state_owner_t *open_owner;
++	struct fsal_obj_handle *state_obj = NULL;
++	state_owner_t *open_owner = NULL;
++	bool state_handle_lock_held = false;
+ 	const char *tag = "OPEN_CONFIRM";
+ 
+ 	resp->resop = NFS4_OP_OPEN_CONFIRM;
+@@ -86,33 +88,31 @@ enum nfs_req_result nfs4_op_open_confirm(struct nfs_argop4 *op,
+ 		return NFS_REQ_ERROR;
+ 
+ 	/* Check stateid correctness and get pointer to state */
+-	rc = nfs4_Check_Stateid(&arg_OPEN_CONFIRM4->open_stateid,
+-				data->current_obj, &state_found, data,
+-				STATEID_SPECIAL_FOR_LOCK,
+-				arg_OPEN_CONFIRM4->seqid,
+-				data->minorversion == 0, tag);
++	rc = nfs4_check_stateid_acquire_state_lock(
++		&arg_OPEN_CONFIRM4->open_stateid, data->current_obj, data,
++		STATEID_SPECIAL_FOR_LOCK, arg_OPEN_CONFIRM4->seqid,
++		data->minorversion == 0, /*should_lock=*/true, tag,
++		&state_found, &state_obj, &open_owner, &state_handle_lock_held);
+ 
+ 	if (rc != NFS4_OK && rc != NFS4ERR_REPLAY) {
+ 		res_OPEN_CONFIRM4->status = rc;
+ 		return NFS_REQ_ERROR;
+ 	}
+ 
+-	open_owner = get_state_owner_ref(state_found);
+-
+ 	if (open_owner == NULL) {
+ 		/* State is going stale. */
+ 		res_OPEN_CONFIRM4->status = NFS4ERR_STALE;
+ 		LogDebug(
+ 			COMPONENT_NFS_V4,
+-			"OPEN CONFIRM failed nfs4_Check_Stateid, stale open owner");
+-		goto out2;
++			"OPEN CONFIRM failed nfs4_check_stateid_acquire_state_lock, stale open owner");
++		goto out;
+ 	}
+ 
+ 	PTHREAD_MUTEX_lock(&open_owner->so_mutex);
+ 
+ 	/* Check seqid */
+-	if (!Check_nfs4_seqid(open_owner, arg_OPEN_CONFIRM4->seqid, op,
+-			      data->current_obj, resp, tag)) {
++	if (!Check_nfs4_seqid_locked(open_owner, arg_OPEN_CONFIRM4->seqid, op,
++				     state_obj, resp, tag)) {
+ 		/* Response is all setup for us and LogDebug
+ 		 * told what was wrong
+ 		 */
+@@ -132,19 +132,27 @@ enum nfs_req_result nfs4_op_open_confirm(struct nfs_argop4 *op,
+ 	PTHREAD_MUTEX_unlock(&open_owner->so_mutex);
+ 
+ 	/* Handle stateid/seqid for success */
+-	update_stateid(state_found, &resok->open_stateid, data, tag);
++	update_stateid_locked(state_found, &resok->open_stateid, data, tag);
+ 
+ 	/* Save the response in the open owner */
+-	Copy_nfs4_state_req(open_owner, arg_OPEN_CONFIRM4->seqid, op,
+-			    data->current_obj, resp, tag);
++	Copy_nfs4_state_req(open_owner, arg_OPEN_CONFIRM4->seqid, op, state_obj,
++			    resp, tag);
+ 
+ out:
+ 
+-	dec_state_owner_ref(open_owner);
+-
+-out2:
+-
+-	dec_state_t_ref(state_found);
++	if (state_handle_lock_held) {
++		STATELOCK_unlock(state_obj);
++		state_handle_lock_held = false;
++	}
++	if (open_owner != NULL) {
++		dec_state_owner_ref(open_owner);
++	}
++	if (state_obj != NULL) {
++		state_obj->obj_ops->put_ref(state_obj);
++	}
++	if (state_found != NULL) {
++		dec_state_t_ref(state_found);
++	}
+ 
+ 	return nfsstat4_to_nfs_req_result(res_OPEN_CONFIRM4->status);
+ } /* nfs4_op_open_confirm */
+diff --git a/src/Protocols/NFS/nfs4_op_open_downgrade.c b/src/Protocols/NFS/nfs4_op_open_downgrade.c
+index e1c95130e..1e427c0c0 100644
+--- a/src/Protocols/NFS/nfs4_op_open_downgrade.c
++++ b/src/Protocols/NFS/nfs4_op_open_downgrade.c
+@@ -53,10 +53,10 @@
+  * @return per RFC5661, p. 370
+  *
+  */
+-static nfsstat4 nfs4_do_open_downgrade(struct nfs_argop4 *op,
+-				       compound_data_t *data,
+-				       state_owner_t *owner, state_t *state,
+-				       char **cause);
++static nfsstat4 nfs4_do_open_downgrade_locked(struct nfs_argop4 *op,
++					      compound_data_t *data,
++					      state_owner_t *owner,
++					      state_t *state, char **cause);
+ 
+ enum nfs_req_result nfs4_op_open_downgrade(struct nfs_argop4 *op,
+ 					   compound_data_t *data,
+@@ -69,7 +69,9 @@ enum nfs_req_result nfs4_op_open_downgrade(struct nfs_argop4 *op,
+ 	OPEN_DOWNGRADE4resok *resok =
+ 		&res_OPEN_DOWNGRADE4->OPEN_DOWNGRADE4res_u.resok4;
+ 	state_t *state_found = NULL;
+-	state_owner_t *open_owner;
++	state_owner_t *open_owner = NULL;
++	struct fsal_obj_handle *state_obj = NULL;
++	bool state_handle_lock_held = false;
+ 	int rc;
+ 	const char *tag = "OPEN_DOWNGRADE";
+ 	char *cause = "";
+@@ -90,42 +92,43 @@ enum nfs_req_result nfs4_op_open_downgrade(struct nfs_argop4 *op,
+ 		return NFS_REQ_ERROR;
+ 	}
+ 
+-	/* Check stateid correctness and get pointer to state */
+-	rc = nfs4_Check_Stateid(&arg_OPEN_DOWNGRADE4->open_stateid,
+-				data->current_obj, &state_found, data,
+-				STATEID_SPECIAL_FOR_LOCK,
+-				arg_OPEN_DOWNGRADE4->seqid,
+-				data->minorversion == 0, tag);
++	/* Check stateid correctness and lock state & seqid */
++	rc = nfs4_check_stateid_acquire_state_lock(
++		&arg_OPEN_DOWNGRADE4->open_stateid, data->current_obj, data,
++		STATEID_SPECIAL_FOR_LOCK, arg_OPEN_DOWNGRADE4->seqid,
++		data->minorversion == 0,
++		/*should_lock=*/true, tag, &state_found, &state_obj,
++		&open_owner, &state_handle_lock_held);
+ 
+ 	if (rc != NFS4_OK && rc != NFS4ERR_REPLAY) {
+ 		res_OPEN_DOWNGRADE4->status = rc;
+-		LogDebug(COMPONENT_STATE,
+-			 "OPEN_DOWNGRADE failed nfs4_Check_Stateid");
++		LogDebug(
++			COMPONENT_STATE,
++			"OPEN_DOWNGRADE failed nfs4_check_stateid_acquire_state_lock");
+ 		return NFS_REQ_ERROR;
+ 	}
+ 
+-	open_owner = get_state_owner_ref(state_found);
+-
+-	if (open_owner == NULL) {
++	if (state_found == NULL || open_owner == NULL || state_obj == NULL) {
+ 		/* Unexpected, but something just went stale. */
+ 		res_OPEN_DOWNGRADE4->status = NFS4ERR_STALE;
+-		goto out2;
++		goto out;
+ 	}
+ 
+-	PTHREAD_MUTEX_lock(&open_owner->so_mutex);
+-
+ 	/* Check seqid */
+-	if (data->minorversion == 0 &&
+-	    !Check_nfs4_seqid(open_owner, arg_OPEN_DOWNGRADE4->seqid, op,
+-			      data->current_obj, resp, tag)) {
+-		/* Response is all setup for us and LogDebug told what was wrong
+-		 */
++	if (data->minorversion == 0) {
++		PTHREAD_MUTEX_lock(&open_owner->so_mutex);
++		if (!Check_nfs4_seqid_locked(open_owner,
++					     arg_OPEN_DOWNGRADE4->seqid, op,
++					     state_obj, resp, tag)) {
++			/* Response is all setup for us and LogDebug told what
++			 * was wrong
++			 */
++			PTHREAD_MUTEX_unlock(&open_owner->so_mutex);
++			goto out;
++		}
+ 		PTHREAD_MUTEX_unlock(&open_owner->so_mutex);
+-		goto out;
+ 	}
+ 
+-	PTHREAD_MUTEX_unlock(&open_owner->so_mutex);
+-
+ 	/* What kind of open is it ? */
+ 	LogFullDebug(COMPONENT_STATE,
+ 		     "OPEN_DOWNGRADE: Share Deny = %d Share Access = %d ",
+@@ -133,8 +136,8 @@ enum nfs_req_result nfs4_op_open_downgrade(struct nfs_argop4 *op,
+ 		     arg_OPEN_DOWNGRADE4->share_access);
+ 
+ 	res_OPEN_DOWNGRADE4->status =
+-		nfs4_do_open_downgrade(op, data, open_owner, state_found,
+-				       &cause);
++		nfs4_do_open_downgrade_locked(op, data, open_owner, state_found,
++					      &cause);
+ 
+ 	if (res_OPEN_DOWNGRADE4->status != NFS4_OK) {
+ 		LogEvent(COMPONENT_STATE, "Failed to open downgrade: %s",
+@@ -146,21 +149,28 @@ enum nfs_req_result nfs4_op_open_downgrade(struct nfs_argop4 *op,
+ 	res_OPEN_DOWNGRADE4->status = NFS4_OK;
+ 
+ 	/* Handle stateid/seqid for success */
+-	update_stateid(state_found, &resok->open_stateid, data, tag);
++	update_stateid_locked(state_found, &resok->open_stateid, data, tag);
+ 
+ 	/* Save the response in the open owner */
+ 	if (data->minorversion == 0) {
+ 		Copy_nfs4_state_req(open_owner, arg_OPEN_DOWNGRADE4->seqid, op,
+-				    data->current_obj, resp, tag);
++				    state_obj, resp, tag);
+ 	}
+ 
+ out:
+-
+-	dec_state_owner_ref(open_owner);
+-
+-out2:
+-
+-	dec_state_t_ref(state_found);
++	if (state_handle_lock_held) {
++		STATELOCK_unlock(state_obj);
++		state_handle_lock_held = false;
++	}
++	if (open_owner != NULL) {
++		dec_state_owner_ref(open_owner);
++	}
++	if (state_obj != NULL) {
++		state_obj->obj_ops->put_ref(state_obj);
++	}
++	if (state_found != NULL) {
++		dec_state_t_ref(state_found);
++	}
+ 
+ 	return nfsstat4_to_nfs_req_result(res_OPEN_DOWNGRADE4->status);
+ } /* nfs4_op_opendowngrade */
+@@ -184,10 +194,14 @@ void nfs4_op_open_downgrade_CopyRes(OPEN_DOWNGRADE4res *res_dst,
+ 	/* Nothing to deep copy */
+ }
+ 
+-static nfsstat4 nfs4_do_open_downgrade(struct nfs_argop4 *op,
+-				       compound_data_t *data,
+-				       state_owner_t *owner, state_t *state,
+-				       char **cause)
++/**
++ * @note This function expects the caller to hold the following locks:
++ *       - STATELOCK_lock(data->current_obj)
++ */
++static nfsstat4 nfs4_do_open_downgrade_locked(struct nfs_argop4 *op,
++					      compound_data_t *data,
++					      state_owner_t *owner,
++					      state_t *state, char **cause)
+ {
+ 	state_status_t state_status;
+ 	OPEN_DOWNGRADE4args *args = &op->nfs_argop4_u.opopen_downgrade;
+@@ -205,8 +219,6 @@ static nfsstat4 nfs4_do_open_downgrade(struct nfs_argop4 *op,
+ 	LogFullDebug(COMPONENT_STATE, "Open downgrade to access=%x deny=%x",
+ 		     args->share_access, args->share_deny);
+ 
+-	STATELOCK_lock(data->current_obj);
+-
+ 	/* Check if given share access is subset of current share access */
+ 	if ((state->state_data.share.share_access & args->share_access) !=
+ 	    (args->share_access)) {
+@@ -214,7 +226,6 @@ static nfsstat4 nfs4_do_open_downgrade(struct nfs_argop4 *op,
+ 		 * downgrade share access
+ 		 */
+ 		*cause = " (invalid share access for downgrade)";
+-		STATELOCK_unlock(data->current_obj);
+ 		return NFS4ERR_INVAL;
+ 	}
+ 
+@@ -225,7 +236,6 @@ static nfsstat4 nfs4_do_open_downgrade(struct nfs_argop4 *op,
+ 		 * downgrade share deny
+ 		 */
+ 		*cause = " (invalid share deny for downgrade)";
+-		STATELOCK_unlock(data->current_obj);
+ 		return NFS4ERR_INVAL;
+ 	}
+ 
+@@ -235,7 +245,6 @@ static nfsstat4 nfs4_do_open_downgrade(struct nfs_argop4 *op,
+ 	    ((state->state_data.share.share_deny_prev &
+ 	      (1 << args->share_deny)) == 0)) {
+ 		*cause = " (share access or deny never seen before)";
+-		STATELOCK_unlock(data->current_obj);
+ 		return NFS4ERR_INVAL;
+ 	}
+ 
+@@ -255,8 +264,6 @@ static nfsstat4 nfs4_do_open_downgrade(struct nfs_argop4 *op,
+ 
+ 	state_status = state_error_convert(fsal_status);
+ 
+-	STATELOCK_unlock(data->current_obj);
+-
+ 	if (state_status != STATE_SUCCESS) {
+ 		*cause = " (state_share_downgrade failed)";
+ 		return NFS4ERR_SERVERFAULT;
+diff --git a/src/SAL/nfs4_owner.c b/src/SAL/nfs4_owner.c
+index a4e2f679f..c3353c08b 100644
+--- a/src/SAL/nfs4_owner.c
++++ b/src/SAL/nfs4_owner.c
+@@ -687,6 +687,8 @@ void Copy_nfs4_state_req(state_owner_t *owner, seqid4 seqid, nfs_argop4 *args,
+  * In either case, on a false return, the caller should send the
+  * resulting response back to the client.
+  *
++ * @note The caller MUST hold owner->so_mutex before calling this function.
++ *
+  * @param[in]  owner The owner to check
+  * @param[in]  seqid The seqid to check
+  * @param[in]  args  Arguments of operation
+@@ -697,9 +699,9 @@ void Copy_nfs4_state_req(state_owner_t *owner, seqid4 seqid, nfs_argop4 *args,
+  * @retval true if the caller should process the operation.
+  * @retval false if the caller should immediately return the provides response.
+  */
+-bool Check_nfs4_seqid(state_owner_t *owner, seqid4 seqid, nfs_argop4 *args,
+-		      struct fsal_obj_handle *obj, nfs_resop4 *resp,
+-		      const char *tag)
++bool Check_nfs4_seqid_locked(state_owner_t *owner, seqid4 seqid,
++			     nfs_argop4 *args, struct fsal_obj_handle *obj,
++			     nfs_resop4 *resp, const char *tag)
+ {
+ 	seqid4 next;
+ 	char str[LOG_BUFF_LEN] = "\0";
+diff --git a/src/SAL/nfs4_state_id.c b/src/SAL/nfs4_state_id.c
+index 5f831a971..6e125a539 100644
+--- a/src/SAL/nfs4_state_id.c
++++ b/src/SAL/nfs4_state_id.c
+@@ -616,6 +616,11 @@ state_status_t nfs4_State_Set(state_t *state)
+ /**
+  * @brief Get the state from the stateid
+  *
++ * A non-NULL return value guarantees the state_t memory is valid, but does
++ * not guarantee associated objects (state_obj, state_owner, state_export)
++ * are still active or non-NULL, as a concurrent thread may be tearing down
++ * the state. Callers must verify these fields before proceeding.
++ *
+  * @param[in]  other      stateid4.other
+  *
+  * @returns The found state_t or NULL if not found.
+@@ -782,52 +787,23 @@ bool nfs4_State_Del(state_t *state)
+ }
+ 
+ /**
+- * @brief Check and look up the supplied stateid
++ * @brief Helper to check for special stateids (all zeros, all ones, current)
+  *
+- * This function yields the state for the stateid if it is valid.
++ * @param[in,out] stateid    Stateid to check (may be updated for CURRENT)
++ * @param[in,out] data       Compound data
++ * @param[in]     flags      Allowed special stateid flags
++ * @param[in]     tag        Tag for logging
++ * @param[out]    is_special Set to true if a special all-0 or all-1 stateid was
++ * handled
+  *
+- * @param[in]  stateid     Stateid to look up
+- * @param[in]  fsal_obj    Associated file (if any)
+- * @param[out] state       Found state
+- * @param[in]  data        Compound data
+- * @param[in]  flags       Flags governing special stateids
+- * @param[in]  owner_seqid seqid on v4.0 owner
+- * @param[in]  check_seqid Whether to validate owner_seqid
+- * @param[in]  tag     Arbitrary string for logging/debugging
+- *
+- * @return NFSv4 status codes
++ * @return NFS4_OK on success, NFS4ERR_BAD_STATEID on failure, or NFS4_OK with
++ * is_special=false to proceed
+  */
+-nfsstat4 nfs4_Check_Stateid(stateid4 *stateid, struct fsal_obj_handle *fsal_obj,
+-			    state_t **state, compound_data_t *data, int flags,
+-			    seqid4 owner_seqid, bool check_seqid,
+-			    const char *tag)
++static nfsstat4 check_special_stateid(stateid4 *stateid, compound_data_t *data,
++				      int flags, const char *tag,
++				      bool *is_special)
+ {
+-	uint32_t client_unique_prefix = 0;
+-	uint64_t unique_prefix = get_unique_server_id() & 0xFFFFFFFF;
+-	state_t *state2 = NULL;
+-	struct fsal_obj_handle *obj2 = NULL;
+-	state_owner_t *owner2 = NULL;
+-	char str[DISPLAY_STATEID4_SIZE] = "\0";
+-	struct display_buffer dspbuf = { sizeof(str), str, str };
+-	bool str_valid = false;
+-	int32_t diff;
+-	clientid4 clientid;
+-	nfs_client_id_t *pclientid;
+-	int rc;
+-	nfsstat4 status;
+-
+-	if (isDebug(COMPONENT_STATE)) {
+-		display_stateid4(&dspbuf, stateid);
+-		str_valid = true;
+-	}
+-
+-	LogFullDebug(COMPONENT_STATE, "Check %s stateid flags%s%s%s%s%s%s", tag,
+-		     flags & STATEID_SPECIAL_ALL_0 ? " ALL_0" : "",
+-		     flags & STATEID_SPECIAL_ALL_1 ? " ALL_1" : "",
+-		     flags & STATEID_SPECIAL_CURRENT ? " CURRENT" : "",
+-		     flags & STATEID_SPECIAL_CLOSE_40 ? " CLOSE_40" : "",
+-		     flags & STATEID_SPECIAL_CLOSE_41 ? " CLOSE_41" : "",
+-		     flags == 0 ? " NONE" : "");
++	*is_special = false;
+ 
+ 	/* Test for OTHER is all zeros */
+ 	if (memcmp(stateid->other, all_zero, OTHERSIZE) == 0) {
+@@ -842,7 +818,8 @@ nfsstat4 nfs4_Check_Stateid(stateid4 *stateid, struct fsal_obj_handle *fsal_obj,
+ 			 * actual state for use in temporary locks for I/O.
+ 			 */
+ 			data->current_stateid_valid = false;
+-			goto success;
++			*is_special = true;
++			return NFS4_OK;
+ 		}
+ 		if (stateid->seqid == 1 &&
+ 		    (flags & STATEID_SPECIAL_CURRENT) != 0) {
+@@ -856,21 +833,19 @@ nfsstat4 nfs4_Check_Stateid(stateid4 *stateid, struct fsal_obj_handle *fsal_obj,
+ 					COMPONENT_STATE,
+ 					"Check %s stateid STATEID_SPECIAL_CURRENT - current stateid is bad",
+ 					tag);
+-				status = NFS4ERR_BAD_STATEID;
+-				goto failure;
++				return NFS4ERR_BAD_STATEID;
+ 			}
+ 
+-			/* Copy current stateid in and proceed to checks */
++			/* Copy current stateid in */
+ 			*stateid = data->current_stateid;
+-			goto check_it;
++			return NFS4_OK;
+ 		}
+ 
+ 		LogDebug(
+ 			COMPONENT_STATE,
+ 			"Check %s stateid with OTHER all zeros, seqid %u unexpected",
+ 			tag, (unsigned int)stateid->seqid);
+-		status = NFS4ERR_BAD_STATEID;
+-		goto failure;
++		return NFS4ERR_BAD_STATEID;
+ 	}
+ 
+ 	/* Test for OTHER is all ones */
+@@ -887,24 +862,45 @@ nfsstat4 nfs4_Check_Stateid(stateid4 *stateid, struct fsal_obj_handle *fsal_obj,
+ 			 * actual state for use in temporary locks for I/O.
+ 			 */
+ 			data->current_stateid_valid = false;
+-			goto success;
++			*is_special = true;
++			return NFS4_OK;
+ 		}
+ 
+ 		LogDebug(
+ 			COMPONENT_STATE,
+ 			"Check %s stateid with OTHER all ones, seqid %u unexpected",
+ 			tag, (unsigned int)stateid->seqid);
+-		status = NFS4ERR_BAD_STATEID;
+-		goto failure;
++		return NFS4ERR_BAD_STATEID;
+ 	}
+ 
+-check_it:
++	return NFS4_OK;
++}
++
++/**
++ * @brief Helper to verify a stateid was created by this server instance
++ *
++ * @param[in]  stateid       Stateid to check
++ * @param[in]  data          Compound data
++ * @param[in]  unique_prefix Unique server prefix
++ * @param[in]  str_valid     Whether display string is valid
++ * @param[in]  str           Display string for logging
++ * @param[in]  tag           Tag for logging
++ * @param[out] clientid      Extracted clientid
++ *
++ * @return NFS4_OK on success, NFS4ERR_STALE_STATEID or NFS4ERR_BAD_STATEID
++ * on failure
++ */
++static nfsstat4 check_stateid_server_instance(
++	stateid4 *stateid, compound_data_t *data, uint64_t unique_prefix,
++	bool str_valid, const char *str, const char *tag, clientid4 *clientid)
++{
++	uint32_t client_unique_prefix;
+ 
+ 	/* Extract the clientid from the stateid other field */
+-	memcpy(&clientid, stateid->other, sizeof(clientid));
++	memcpy(clientid, stateid->other, sizeof(*clientid));
+ 
+ 	/* Extract the epoch from the clientid */
+-	client_unique_prefix = clientid >> (clientid4)32;
++	client_unique_prefix = *clientid >> (clientid4)32;
+ 
+ 	/* Check if stateid was made from this server instance */
+ 	if (client_unique_prefix != unique_prefix) {
+@@ -913,12 +909,91 @@ check_it:
+ 				 "Check %s stateid found stale stateid %s", tag,
+ 				 str);
+ 		if (data->minorversion == 0)
+-			status = NFS4ERR_STALE_STATEID;
++			return NFS4ERR_STALE_STATEID;
+ 		else
+-			status = NFS4ERR_BAD_STATEID;
+-		goto failure;
++			return NFS4ERR_BAD_STATEID;
+ 	}
+ 
++	return NFS4_OK;
++}
++
++/**
++ * @brief Check and look up the supplied stateid, optionally acquiring locks
++ *
++ * This function yields the state for the stateid if it is valid, along with
++ * references to the associated state object and open owner. If requested,
++ * it acquires the state object lock and seqid mutex. The callee (caller of
++ * this function) is responsible for releasing those locks when done, in the
++ * expected release order: first PTHREAD_MUTEX_unlock(&state->seqid_mutex),
++ * and then STATELOCK_unlock(state_obj).
++ *
++ * @param[in]  stateid               Stateid to look up
++ * @param[in]  fsal_obj              Associated file (if any)
++ * @param[in]  data                  Compound data
++ * @param[in]  flags                 Flags governing special stateids
++ * @param[in]  owner_seqid           seqid on v4.0 owner
++ * @param[in]  check_seqid           Whether to validate owner_seqid
++ * @param[in]  should_lock           If true, acquires both STATELOCK
++ *                                   (on state_obj) and seqid_mutex (on state).
++ * @param[in]  tag                   Arbitrary string for logging/debugging
++ * @param[out] out_state_pp          Found state
++ * @param[out] out_state_obj_pp      Object containing state
++ * @param[out] out_open_owner_pp     Open owner for state
++ * @param[out] out_st_lock_held_p    Whether st_lock is held on return
++ *
++ * @return NFSv4 status codes
++ */
++nfsstat4 nfs4_check_stateid_acquire_state_lock(
++	stateid4 *stateid, struct fsal_obj_handle *fsal_obj,
++	compound_data_t *data, int flags, seqid4 owner_seqid, bool check_seqid,
++	bool should_lock, const char *tag, state_t **out_state_pp,
++	struct fsal_obj_handle **out_state_obj_pp,
++	state_owner_t **out_open_owner_pp, bool *out_st_lock_held_p)
++{
++	uint64_t unique_prefix = get_unique_server_id() & 0xFFFFFFFF;
++	state_t *state2 = NULL;
++	struct fsal_obj_handle *obj2 = NULL;
++	state_owner_t *owner2 = NULL;
++	char str[DISPLAY_STATEID4_SIZE] = "\0";
++	struct display_buffer dspbuf = { sizeof(str), str, str };
++	bool str_valid = false;
++	int32_t diff;
++	clientid4 clientid;
++	nfs_client_id_t *pclientid;
++	int rc;
++	nfsstat4 status;
++	bool is_special_stateid = false;
++
++	*out_st_lock_held_p = false;
++	*out_state_pp = NULL;
++	*out_state_obj_pp = NULL;
++	*out_open_owner_pp = NULL;
++
++	if (isDebug(COMPONENT_STATE)) {
++		display_stateid4(&dspbuf, stateid);
++		str_valid = true;
++	}
++
++	LogFullDebug(COMPONENT_STATE, "Check %s stateid flags%s%s%s%s%s%s", tag,
++		     flags & STATEID_SPECIAL_ALL_0 ? " ALL_0" : "",
++		     flags & STATEID_SPECIAL_ALL_1 ? " ALL_1" : "",
++		     flags & STATEID_SPECIAL_CURRENT ? " CURRENT" : "",
++		     flags & STATEID_SPECIAL_CLOSE_40 ? " CLOSE_40" : "",
++		     flags & STATEID_SPECIAL_CLOSE_41 ? " CLOSE_41" : "",
++		     flags == 0 ? " NONE" : "");
++
++	status = check_special_stateid(stateid, data, flags, tag,
++				       &is_special_stateid);
++	if (status != NFS4_OK)
++		goto failure;
++	if (is_special_stateid)
++		goto success;
++
++	status = check_stateid_server_instance(stateid, data, unique_prefix,
++					       str_valid, str, tag, &clientid);
++	if (status != NFS4_OK)
++		goto failure;
++
+ 	/* Try to get the related state */
+ 	state2 = nfs4_State_Get_Pointer(stateid->other);
+ 
+@@ -1027,11 +1102,15 @@ check_it:
+ 				inc_client_id_ref(data->preserved_clientid);
+ 			}
+ 
+-			/* Replayed close, it's ok, but stateid doesn't exist */
+-			LogDebug(COMPONENT_STATE,
+-				 "Check %s stateid is a replayed close", tag);
+-			data->current_stateid_valid = false;
+-			goto success;
++			if ((flags & STATEID_SPECIAL_CLOSE_40) != 0) {
++				/* Replayed close, it's ok, but stateid doesn't
++				 * exist */
++				LogDebug(COMPONENT_STATE,
++					 "Check %s stateid is a replayed close",
++					 tag);
++				data->current_stateid_valid = false;
++				goto success;
++			}
+ 		}
+ 
+ 		if (state2 == NULL)
+@@ -1069,6 +1148,26 @@ check_it:
+ 		goto failure;
+ 	}
+ 
++	/* We have references, now lock if requested */
++	if (should_lock) {
++		if (obj2 != NULL) {
++			STATELOCK_lock(obj2);
++			*out_st_lock_held_p = true;
++		}
++
++		/* Re-verify state validity under lock to prevent TOCTOU races
++		 * with concurrent CLOSE operations. If a parallel CLOSE thread
++		 * successfully deleted this state before we acquired the lock,
++		 * state_owner will be NULL.
++		 */
++		if (state2->state_owner == NULL) {
++			LogDebug(COMPONENT_STATE,
++				 "Stateid was deleted while waiting for lock!");
++			status = NFS4ERR_BAD_STATEID;
++			goto failure;
++		}
++	}
++
+ 	/* Now, if this lease is not already reserved, reserve it */
+ 	if (data->preserved_clientid !=
+ 	    owner2->so_owner.so_nfs4_owner.so_clientrec) {
+@@ -1118,6 +1217,11 @@ check_it:
+ 	    (stateid->seqid != 0)) {
+ 		/* Check seqid in stateid */
+ 
++		/**
++		 * @todo Eventually all checks of the seqid should be migrated
++		 *       to be done under the seqid_mutex.
++		 */
++
+ 		/**
+ 		 * @todo fsf: maybe change to simple comparison:
+ 		 *            stateid->seqid < state2->state_seqid
+@@ -1136,7 +1240,7 @@ check_it:
+ 			    (owner_seqid ==
+ 			     owner2->so_owner.so_nfs4_owner.so_seqid)) {
+ 				LogDebug(COMPONENT_STATE, "possible replay?");
+-				*state = state2;
++				*out_state_pp = state2;
+ 				status = NFS4ERR_REPLAY;
+ 				goto replay;
+ 			}
+@@ -1159,7 +1263,7 @@ check_it:
+ 			 (owner_seqid ==
+ 			  owner2->so_owner.so_nfs4_owner.so_seqid)) {
+ 			LogDebug(COMPONENT_STATE, "possible replay?");
+-			*state = state2;
++			*out_state_pp = state2;
+ 			status = NFS4ERR_REPLAY;
+ 			goto replay;
+ 		} else if (diff > 0) {
+@@ -1186,32 +1290,79 @@ check_it:
+ 	data->current_stateid.seqid = state2->state_seqid;
+ 
+ success:
++	*out_state_pp = state2;
++	*out_state_obj_pp = obj2;
++	*out_open_owner_pp = owner2;
++	return NFS4_OK;
++
++failure:
++	if (*out_st_lock_held_p) {
++		STATELOCK_unlock(obj2);
++		*out_st_lock_held_p = false;
++	}
+ 
+ 	if (obj2 != NULL)
+ 		obj2->obj_ops->put_ref(obj2);
+-
+ 	if (owner2 != NULL)
+ 		dec_state_owner_ref(owner2);
+-
+-	*state = state2;
+-	return NFS4_OK;
+-
+-failure:
+-
+ 	if (state2 != NULL)
+ 		dec_state_t_ref(state2);
+ 
+-	*state = NULL;
++	*out_state_pp = NULL;
++	*out_state_obj_pp = NULL;
++	*out_open_owner_pp = NULL;
++	data->current_stateid_valid = false;
++	return status;
+ 
+ replay:
++	*out_state_obj_pp = obj2;
++	*out_open_owner_pp = owner2;
++	return status;
++}
+ 
+-	if (obj2 != NULL)
+-		obj2->obj_ops->put_ref(obj2);
++/**
++ * @brief Check and look up the supplied stateid (wrapper)
++ *
++ * This wrapper function checks a stateid without acquiring state object or
++ * seqid locks, maintaining backward compatibility for standard state
++ * verification.
++ *
++ * @todo Eventually all calls should migrate to the
++ *       nfs4_check_stateid_acquire_state_lock function.
++ *
++ * @param[in]  stateid     Stateid to look up
++ * @param[in]  fsal_obj    Associated file (if any)
++ * @param[out] state       Found state
++ * @param[in]  data        Compound data
++ * @param[in]  flags       Flags governing special stateids
++ * @param[in]  owner_seqid seqid on v4.0 owner
++ * @param[in]  check_seqid Whether to validate owner_seqid
++ * @param[in]  tag         Arbitrary string for logging/debugging
++ *
++ * @return NFSv4 status codes
++ */
++nfsstat4 nfs4_Check_Stateid(stateid4 *stateid, struct fsal_obj_handle *fsal_obj,
++			    state_t **state, compound_data_t *data, int flags,
++			    seqid4 owner_seqid, bool check_seqid,
++			    const char *tag)
++{
++	struct fsal_obj_handle *state_obj = NULL;
++	state_owner_t *open_owner = NULL;
++	bool st_lock_held = false;
++	nfsstat4 status;
+ 
+-	if (owner2 != NULL)
+-		dec_state_owner_ref(owner2);
++	status = nfs4_check_stateid_acquire_state_lock(
++		stateid, fsal_obj, data, flags, owner_seqid, check_seqid,
++		/*should_lock=*/false, tag, state, &state_obj, &open_owner,
++		&st_lock_held);
++
++	if (state_obj != NULL) {
++		state_obj->obj_ops->put_ref(state_obj);
++	}
++	if (open_owner != NULL) {
++		dec_state_owner_ref(open_owner);
++	}
+ 
+-	data->current_stateid_valid = false;
+ 	return status;
+ }
+ 
+@@ -1237,8 +1388,20 @@ void nfs_State_PrintAll(void)
+  *                      (may be NULL)
+  * @param[in]     tag   Arbitrary text for debug/log
+  */
+-void update_stateid(state_t *state, stateid4 *resp, compound_data_t *data,
+-		    const char *tag)
++/**
++ * @brief Update stateid and set current (assumes lock is held)
++ *
++ * Enforces the contract that the caller holds the STATELOCK protecting
++ * the state resource.
++ *
++ * @param[in,out] state The state to update
++ * @param[out]    resp  Stateid in response
++ * @param[in,out] data  Compound data to update with current stateid
++ *                      (may be NULL)
++ * @param[in]     tag   Arbitrary text for debug/log
++ */
++void update_stateid_locked(state_t *state, stateid4 *resp,
++			   compound_data_t *data, const char *tag)
+ {
+ 	/* Increment state_seqid, handling wraparound */
+ 	state->state_seqid += 1;
+diff --git a/src/SAL/state_lock.c b/src/SAL/state_lock.c
+index c09328d8a..d59040f72 100644
+--- a/src/SAL/state_lock.c
++++ b/src/SAL/state_lock.c
+@@ -3023,9 +3023,9 @@ recheck_for_conflicting_entries:
+ }
+ 
+ /* Like state_unlock- but assumes obj state lock is taken */
+-static state_status_t state_unlock_internal(
+-	struct fsal_obj_handle *obj, state_t *state, state_owner_t *owner,
+-	bool state_applies, int32_t nsm_state, fsal_lock_param_t *lock)
++state_status_t state_unlock_locked(struct fsal_obj_handle *obj, state_t *state,
++				   state_owner_t *owner, bool state_applies,
++				   int32_t nsm_state, fsal_lock_param_t *lock)
+ {
+ 	bool empty = false;
+ 	bool removed = false;
+@@ -3134,8 +3134,8 @@ state_status_t state_unlock(struct fsal_obj_handle *obj, state_t *state,
+ 
+ 	STATELOCK_lock(obj);
+ 
+-	status = state_unlock_internal(obj, state, owner, state_applies,
+-				       nsm_state, lock);
++	status = state_unlock_locked(obj, state, owner, state_applies,
++				     nsm_state, lock);
+ 
+ 	STATELOCK_unlock(obj);
+ 
+@@ -3149,7 +3149,7 @@ state_status_t state_unlock(struct fsal_obj_handle *obj, state_t *state,
+  * @param[in] obj      File to unlock
+  * @param[in] state      The state
+  */
+-void state_unlock_all(struct fsal_obj_handle *obj, state_t *state)
++void state_unlock_all_locked(struct fsal_obj_handle *obj, state_t *state)
+ {
+ 	/* The state lock associated with the state */
+ 	struct state_lock *locks;
+@@ -3185,9 +3185,9 @@ void state_unlock_all(struct fsal_obj_handle *obj, state_t *state)
+ 
+ 		PTHREAD_MUTEX_unlock(&state->state_mutex);
+ 
+-		status = state_unlock_internal(state->state_obj, state,
+-					       state->state_owner, false, 0,
+-					       &lock_entry->sle_lock);
++		status = state_unlock_locked(state->state_obj, state,
++					     state->state_owner, false, 0,
++					     &lock_entry->sle_lock);
+ 
+ 		lock_entry_dec_ref(lock_entry);
+ 
+diff --git a/src/include/sal_data.h b/src/include/sal_data.h
+index bdcb9ca72..b4025c98a 100644
+--- a/src/include/sal_data.h
++++ b/src/include/sal_data.h
+@@ -445,6 +445,16 @@ struct state_t {
+ #ifdef DEBUG_SAL
+ 	struct glist_head state_list_all; /**< Global list of all stateids */
+ #endif
++	/**
++	 * @brief Mutex protecting following pointers.
++	 *
++	 * When acquiring multiple state-related locks in SAL, the required
++	 * locking hierarchy (from outer to inner) to prevent deadlocks is:
++	 * 1. STATELOCK (FSAL object state lock, e.g. via STATELOCK_lock)
++	 * 2. so_mutex (State owner mutex, state_owner_t::so_mutex)
++	 * 3. state_mutex (State internal pointer mutex, state_t::state_mutex)
++	 *
++	 */
+ 	pthread_mutex_t state_mutex; /**< Mutex protecting following pointers */
+ 	state_free_t *state_free; /**< function to free if default gsh_free
+ 				      doesn't work. */
+@@ -698,7 +708,17 @@ struct state_owner_t {
+ #ifdef DEBUG_SAL
+ 	struct glist_head so_all_owners; /**< Global list of all state owners */
+ #endif /* _DEBUG_MEMLEAKS */
+-	pthread_mutex_t so_mutex; /*< Mutex on this owner */
++	/**
++	 * @brief Mutex on this owner.
++	 *
++	 * When acquiring multiple state-related locks in SAL, the required
++	 * locking hierarchy (from outer to inner) to prevent deadlocks is:
++	 * 1. STATELOCK (FSAL object state lock, e.g. via STATELOCK_lock)
++	 * 2. so_mutex (State owner mutex, state_owner_t::so_mutex)
++	 * 3. state_mutex (State internal pointer mutex, state_t::state_mutex)
++	 *
++	 */
++	pthread_mutex_t so_mutex;
+ 	int32_t so_refcount; /*< Reference count for lifecyce management */
+ 	int so_owner_len; /*< Length of owner name */
+ 	char *so_owner_val; /*< Owner name */
+diff --git a/src/include/sal_functions.h b/src/include/sal_functions.h
+index b3fd1c0ea..66ca8944d 100644
+--- a/src/include/sal_functions.h
++++ b/src/include/sal_functions.h
+@@ -97,6 +97,12 @@ void free_state_owner(state_owner_t *owner);
+ /**
+  * @brief Acquire exclusive st_lock and set no_cleanup=true
+  *
++ * When acquiring multiple state-related locks in SAL, the required
++ * locking hierarchy (from outer to inner) to prevent deadlocks is:
++ * 1. STATELOCK (FSAL object state lock, e.g. via STATELOCK_lock)
++ * 2. so_mutex (State owner mutex, state_owner_t::so_mutex)
++ * 3. state_mutex (State internal pointer mutex, state_t::state_mutex)
++ *
+  * @param[in,out] obj the object whose state_hdl->st_lock is to be
+  *		      acquired and state_hdl->no_cleanup needs to be set
+  */
+@@ -429,8 +435,50 @@ nfsstat4 nfs4_Check_Stateid(stateid4 *stateid, struct fsal_obj_handle *fsal_obj,
+ 			    seqid4 owner_seqid, bool check_seqid,
+ 			    const char *tag);
+ 
+-void update_stateid(state_t *state, stateid4 *stateid, compound_data_t *data,
+-		    const char *tag);
++/**
++ * @brief Check and look up the supplied stateid, optionally acquiring thef
++ * state object lock.
++ *
++ * This function yields the state for the stateid if it is valid, along with
++ * references to the associated state object and open owner. If requested,
++ * it acquires the state object lock. The callee (caller of
++ * this function) is responsible for releasing the lock when done via:
++ * STATELOCK_unlock(state_obj).
++ *
++ * Note that if a concurrent thread is mid-teardown on the state (e.g., during
++ * a racing CLOSE), out_state_pp may be non-NULL while out_state_obj_pp or
++ * out_open_owner_pp is NULL.
++ *
++ * @param[in]  stateid               Stateid to look up
++ * @param[in]  fsal_obj              Associated file (if any)
++ * @param[in]  data                  Compound data
++ * @param[in]  flags                 Flags governing special stateids
++ * @param[in]  owner_seqid           seqid on v4.0 owner
++ * @param[in]  check_seqid           Whether to validate owner_seqid
++ * @param[in]  should_lock           If true, acquires STATELOCK on state_obj.
++ * @param[in]  tag                   Arbitrary string for logging/debugging
++ * @param[out] out_state_pp          Found state
++ * @param[out] out_state_obj_pp      Object containing state
++ * @param[out] out_open_owner_pp     Open owner for state
++ * @param[out] out_st_lock_held_p    Whether st_lock is held on return
++ *
++ * @return NFSv4 status codes
++ */
++nfsstat4 nfs4_check_stateid_acquire_state_lock(
++	stateid4 *stateid, struct fsal_obj_handle *fsal_obj,
++	compound_data_t *data, int flags, seqid4 owner_seqid, bool check_seqid,
++	bool should_lock, const char *tag, state_t **out_state_pp,
++	struct fsal_obj_handle **out_state_obj_pp,
++	state_owner_t **out_open_owner_pp, bool *out_st_lock_held_p);
++
++/**
++ * @brief Update stateid and set current under STATELOCK
++ *
++ * This locked variant expects the caller to guarantee that STATELOCK
++ * is acquired and held on state->state_obj.
++ */
++void update_stateid_locked(state_t *state, stateid4 *stateid,
++			   compound_data_t *data, const char *tag);
+ 
+ int nfs4_Init_state_id(void);
+ 
+@@ -561,9 +609,9 @@ void Copy_nfs4_state_req(state_owner_t *owner, seqid4 seqid, nfs_argop4 *args,
+ 			 struct fsal_obj_handle *obj, nfs_resop4 *resp,
+ 			 const char *tag);
+ 
+-bool Check_nfs4_seqid(state_owner_t *owner, seqid4 seqid, nfs_argop4 *args,
+-		      struct fsal_obj_handle *obj, nfs_resop4 *resp,
+-		      const char *tag);
++bool Check_nfs4_seqid_locked(state_owner_t *owner, seqid4 seqid,
++			     nfs_argop4 *args, struct fsal_obj_handle *obj,
++			     nfs_resop4 *resp, const char *tag);
+ 
+ /**
+  * @brief Determine if an NFS v4 owner has state associated with it
+@@ -674,13 +722,17 @@ state_status_t state_unlock(struct fsal_obj_handle *obj, state_t *state,
+ 			    state_owner_t *owner, bool state_applies,
+ 			    int32_t nsm_state, fsal_lock_param_t *lock);
+ 
++state_status_t state_unlock_locked(struct fsal_obj_handle *obj, state_t *state,
++				   state_owner_t *owner, bool state_applies,
++				   int32_t nsm_state, fsal_lock_param_t *lock);
++
+ state_status_t state_cancel(struct fsal_obj_handle *obj, state_owner_t *owner,
+ 			    fsal_lock_param_t *lock);
+ 
+ state_status_t state_nlm_notify(state_nsm_client_t *nsmclient,
+ 				bool state_applies, int32_t state);
+ 
+-void state_unlock_all(struct fsal_obj_handle *obj, state_t *state);
++void state_unlock_all_locked(struct fsal_obj_handle *obj, state_t *state);
+ 
+ void state_nfs4_owner_unlock_all(state_owner_t *owner);
+ 

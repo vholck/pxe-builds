@@ -64,7 +64,7 @@ The full list, with the reason and the evidence for each item, is [UPSTREAM.md](
 
 **Fedora CoreOS** ([details](UPSTREAM.md#fedora-coreos-coreos-stage)): Fedora's unmodified live PXE files, plus an extra initrd with `rp1_pci` for the Pi 5, and the Ignition config handed over in an initrd because Ignition does not retry a TFTP download.
 
-**NFS and iSCSI** ([nfs-ganesha](UPSTREAM.md#nfs-ganesha-nfs-service), [tgt](UPSTREAM.md#tgt-iscsi-service)): Debian's packages with settings for network roots: Ganesha 9.14 so Linux 6.19+ clients can use NFSv4, TCP only, no caches that hide changes made on the server; one iSCSI target per disk with stable serial numbers, thin provisioning and dead-connection detection. No kernel modules on the host, no `--privileged`.
+**NFS and iSCSI** ([nfs-ganesha](UPSTREAM.md#nfs-ganesha-nfs-service), [tgt](UPSTREAM.md#tgt-iscsi-service)): Debian's packages with settings for network roots: Ganesha 9.14 so Linux 6.19+ clients can use NFSv4, built here with patches against a race that hangs programs on NFSv4 roots and against two security faults, TCP only, no caches that hide changes made on the server; one iSCSI target per disk with stable serial numbers, thin provisioning and dead-connection detection. No kernel modules on the host, no `--privileged`.
 
 What exists upstream for each change, and when it can be dropped, is tracked in [UPSTREAM-TRACKING.md](UPSTREAM-TRACKING.md). A daily [upstream watch](.github/workflows/upstream-watch.yml) reports new patch series, pull requests and releases that touch them to [issue #1](https://github.com/vholck/pxe-builds/issues/1).
 

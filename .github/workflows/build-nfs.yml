@@ -8,7 +8,8 @@ on:
     branches: [main]
     paths:
       - nfs-build/**
-      # the base image (IMAGE_DEBIAN_TRIXIE); a change to another image's
+      # the base image (IMAGE_DEBIAN_TRIXIE) and the Ganesha source package
+      # (GANESHA_DEBIAN_VERSION, GANESHA_DSC_SHA256); a change to another image's
       # setting finds these inputs built and builds nothing
       - build.env
       - build-info/record.sh
@@ -67,7 +68,7 @@ jobs:
       # build.env also holds the settings of the other images: skip the build
       # when an image for these inputs exists. Fingerprint: the files of the
       # push trigger except documentation, plus the build.env settings the
-      # Dockerfile declares as ARG (its base image)
+      # Dockerfile declares as ARG (base image, Ganesha source package)
       - name: Check whether these inputs are already built
         id: inputs
         uses: ./.github/actions/inputs-built
@@ -82,7 +83,7 @@ jobs:
           SHA: ${{ steps.sha.outputs.sha }}
         run: |
           set -eu
-          # build settings (the base image) from build.env: every build.env
+          # build settings (base image, Ganesha source package) from build.env: every build.env
           # setting the Dockerfile declares as ARG, passed by name (docker
           # takes the value from the environment)
           set -a
@@ -99,7 +100,7 @@ jobs:
             -t "${IMAGE_NAME}:${SHA}" nfs-build
           # the record the image carries (README "Build and settings records") must fit the format
           docker run --rm --entrypoint cat "${IMAGE_NAME}:${SHA}" /build-info/build.json > "$RUNNER_TEMP/build.json"
-          sh build-info/check.sh "$RUNNER_TEMP/build.json"
+          sh build-info/check.sh --patches 'NFS-Ganesha=nfs-build/patches:.' "$RUNNER_TEMP/build.json"
           docker run --rm --entrypoint cat "${IMAGE_NAME}:${SHA}" /nfs-ganesha.version | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Push image

@@ -42,6 +42,11 @@ IMAGES = {
         "UPSTREAM-TRACKING.md": ["## EDK2", "## iPXE"],
         "prefixes": ["", "rpi-uefi-build/patches/"],
     },
+    "nfs-build/patches": {
+        "UPSTREAM.md": ["## nfs-ganesha (nfs service)"],
+        "UPSTREAM-TRACKING.md": ["## NFS-Ganesha"],
+        "prefixes": ["", "nfs-build/patches/"],
+    },
     "tfa/patches": {
         # the Trusted Firmware-A row of "Pinned versions" names them as `0001`
         "UPSTREAM.md": ["## Pinned versions", "## U-Boot", "## EDK2"],
@@ -53,7 +58,7 @@ IMAGES = {
 
 TOKEN = re.compile(
     r"`((?:[\w.-]+/)*)(\d{4})`"  # `0004`, `rpi5/0022`, `tfa/patches/0001`
-    r"|\b((?:ipxe-build|rpi-uboot-build|rpi-uefi-build|tfa)/patches/(?:[\w-]+/)?)(\d{4})"
+    r"|\b((?:ipxe-build|nfs-build|rpi-uboot-build|rpi-uefi-build|tfa)/patches/(?:[\w-]+/)?)(\d{4})"
 )
 JOIN = re.compile(r"^\s*(?:,|and|,\s*and|to|\+)\s*$")
 RANGE = re.compile(r"^\s*to\s*$")

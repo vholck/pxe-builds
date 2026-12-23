@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vinícius Ferrão <ferrao@versatushpc.com.br>
+Date: Wed, 21 Oct 2026 23:47:06 -0300
+Subject: [PATCH] LOCK: describe the conflict in the reply to a blocked lock (#1430)
+
+A blocking LOCK that meets a conflict is answered NFS4ERR_DENIED, but
+the conflict is never copied, so the reply carries uninitialised stack
+memory as its offset, length and type. In a capture of cthon04's lock
+test 7, the length was a heap address. Copy the conflict, or send the
+requested range when there is none, as RFC 8881 18.10.4 asks.
+
+GitHub Issue: #1430
+Change-Id: I6dbd1588abac2bdec7671cfc461fdeaf88970fa2
+Signed-off-by: Vinícius Ferrão <ferrao@versatushpc.com.br>
+(cherry picked from commit 52f964a87f46d5c50d96c10ef4a22dd2cc7aa0d8,
+ in V15.10; only line numbers differ)
+---
+ src/Protocols/NFS/nfs4_op_lock.c | 1 +
+ src/SAL/state_lock.c             | 5 +++++
+ 2 files changed, 6 insertions(+)
+
+diff --git a/src/Protocols/NFS/nfs4_op_lock.c b/src/Protocols/NFS/nfs4_op_lock.c
+index 17d1078..e6f3f6d 100644
+--- a/src/Protocols/NFS/nfs4_op_lock.c
++++ b/src/Protocols/NFS/nfs4_op_lock.c
+@@ -738,6 +738,7 @@ check_seqid:
+ 		pblock_data->sbd_prot.sbd_v4.snbd_last_poll_time = time(NULL);
+ 		pblock_data->sbd_prot.sbd_v4.snbd_notified_eligible_time = 0;
+ 	}
++	conflict_desc = lock_desc;
+ 	/* Now we have a lock owner and a stateid.  Go ahead and push
+ 	 * lock into SAL (and FSAL). */
+ 	state_status = state_lock(obj, lock_owner, lock_state, blocking,
+diff --git a/src/SAL/state_lock.c b/src/SAL/state_lock.c
+index af33221..9c69b0c 100644
+--- a/src/SAL/state_lock.c
++++ b/src/SAL/state_lock.c
+@@ -2373,6 +2373,9 @@ state_status_t do_lock_op(struct fsal_obj_handle *obj, state_t *state,
+ 		 * STATE_LOCK_BLOCKED.
+ 		 */
+ 		status = STATE_LOCK_BLOCKED;
++
++		if (conflict != NULL)
++			*conflict = conflicting_lock;
+ 	}
+ 
+ 	if (status == STATE_LOCK_CONFLICT) {
+@@ -2826,6 +2829,8 @@ recheck_for_conflicting_entries:
+ 				if (blocking != STATE_BLOCKING) {
+ 					copy_conflict(found_entry, holder,
+ 						      conflict);
++				} else if (conflict != NULL) {
++					*conflict = found_entry->sle_lock;
+ 				}
+ 				allow = false;
+ 				overlap = true;

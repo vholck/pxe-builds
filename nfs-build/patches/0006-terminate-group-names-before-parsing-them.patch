@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Suhas Athani <Suhas.Athani@ibm.com>
+Date: Wed, 21 Oct 2026 04:53:33 -0400
+Subject: [PATCH] NFSv4: pass the terminated owner_group string to name2gid()
+
+The decode_group() part of upstream commit
+4eeed97f2ba16199d86f8fe41efb8bad7703e803 (V15.10, "idmapper: use NUL
+terminated strings for user and group names"):
+
+    Also fix decode_group(), which built a terminated copy of the
+    owner_group string but passed the raw XDR buffer to name2gid(),
+    letting strtoul() read past the end of the name when idmapping is
+    disabled.
+
+Adapted to V9.14: upstream changes name2gid() and the caches behind it to
+take a C string; here the length and address stay in struct gsh_buffdesc and
+only the address changes. The rest of that commit is not taken.
+---
+ src/Protocols/NFS/nfs_proto_tools.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/Protocols/NFS/nfs_proto_tools.c b/src/Protocols/NFS/nfs_proto_tools.c
+index 156f28278..1cd0c1ca4 100644
+--- a/src/Protocols/NFS/nfs_proto_tools.c
++++ b/src/Protocols/NFS/nfs_proto_tools.c
+@@ -1749,7 +1749,7 @@ static fattr_xdr_result decode_group(XDR *xdr, struct xdr_attrs_args *args)
+ 	memcpy(group_buff, src_group, len);
+ 	group_buff[len] = '\0';
+ 	groupdesc.len = len;
+-	groupdesc.addr = src_group;
++	groupdesc.addr = group_buff;
+ 
+ 	if (!name2gid(&groupdesc, &gid, get_anonymous_gid())) {
+ 		args->nfs_status = NFS4ERR_BADOWNER;
+-- 
+2.34.1
+
