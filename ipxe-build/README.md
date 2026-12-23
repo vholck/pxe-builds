@@ -48,7 +48,7 @@ Enabled in `config/local/` by [build-ipxe.sh](build-ipxe.sh):
 | `IMAGE_ZLIB` | Boot zlib-compressed images |
 | `PING_CMD` | `ping` command for script debugging |
 | `NSLOOKUP_CMD` | `nslookup` command for DNS debugging |
-| `NTP_CMD` | `ntp` command — sync clock before certificate validation |
+| `NTP_CMD` | `ntp` command — sync clock before certificate validation (see [The clock](#the-clock)) |
 | `REBOOT_CMD` | `reboot` command in iPXE scripts |
 | `POWEROFF_CMD` | `poweroff` command in iPXE scripts |
 | `VLAN_CMD` | VLAN tagging support |
@@ -56,6 +56,25 @@ Enabled in `config/local/` by [build-ipxe.sh](build-ipxe.sh):
 | `COLOUR_CMD` | `colour` and `cpair` commands — a script can set the menu's colours; a test can paint the screen a known colour from the iPXE shell and compare what the display shows |
 | `CONSOLE_SERIAL` | iPXE's own serial console: BIOS builds only by default (setting `IPXE_SERIAL_CONSOLE`) |
 | `#undef OCSP_CHECK` | Disables OCSP certificate revocation checks — avoids boot failures when OCSP servers are unreachable |
+
+## The clock
+
+iPXE needs the time for one thing: a certificate is accepted only between its validity dates (with a margin of 12.5 hours). That covers every `https://` download and `imgverify`; TFTP, HTTP, NFS and iSCSI work without it. A machine without a clock (a Raspberry Pi; a PC with an empty battery) starts in 1970, at the date its firmware was built, or at some other wrong date. When that date is outside a certificate's validity, the HTTPS download fails with `Permission denied`. So the embedded script asks a time server right after DHCP. It asks these in turn until one answers:
+
+1. the time server your DHCP server names (option 42; iPXE asks for it in every DHCP request; its first address is used). It needs no DNS, and on a network without internet access it is the only one that can answer.
+2. `time.cloudflare.com`, then `time.google.com`: each is one service on many machines behind fixed (anycast) addresses.
+3. `pool.ntp.org`, last: volunteers' servers, other ones at every lookup, and now and then one that does not answer.
+
+The order matters because a server that does not answer costs 15 s on every boot: iPXE sends its request at 0, 1, 3 and 7 s and gives up at 15 s (`Could not get time and date: Connection timed out`), it asks one address per name, and the `ntp` command has no option for the wait. A DNS server that does not answer costs about as much per name.
+
+| Network | Time lost before the first download |
+|---|---|
+| the first server asked answers | none |
+| option 42 names a server that does not answer | 15 s per boot: correct the option or remove it |
+| no way to the internet, DNS answers, no option 42 | 45 s if time requests are dropped; none for names the DNS server says it cannot resolve |
+| no way to the internet, DNS does not answer, no option 42 | about 48 s |
+
+With no answer at all the boot goes on with the clock as it is. On a network without internet access, name a local time server in DHCP option 42. A ProxyDHCP server can send the option as well (dnsmasq: `dhcp-option-pxe=42,<address>`; its plain `dhcp-option` is not sent in ProxyDHCP answers). netboot.xyz's own menu asks once more (`0.pool.ntp.org`, in its `menu.ipxe`), which these settings do not change. **Ctrl-C** ends the wait for the server being asked.
 
 ## The boot menu
 
