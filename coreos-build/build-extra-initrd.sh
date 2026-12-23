@@ -57,7 +57,7 @@ curl -fsSL --retry 3 -o initramfs.img "$BASE/fedora-coreos-$VERSION-live-initram
 # zstd-compressed main one. cpio stops at the first archive end, so unpack
 # each zstd frame stream with "zstd -dc" (it decodes all frames in a row).
 (cd initrd && zstd -dc ../initramfs.img 2>/dev/null | cpio -id --quiet 'usr/lib/modules/*' 2>/dev/null) || true
-KVER=$(ls initrd/usr/lib/modules/ 2>/dev/null | head -1)
+KVER=$(ls initrd/usr/lib/modules/ 2>/dev/null | head -1) || true
 [ -n "$KVER" ] || { echo "[extra-initrd] no kernel modules found in the $VERSION live initramfs" >&2; exit 1; }
 echo "[extra-initrd] $OS $VERSION: kernel $KVER"
 
@@ -76,7 +76,10 @@ KR=${KVER#*-}; KR=${KR%.aarch64}
 KOJI=https://kojipkgs.fedoraproject.org/packages/kernel/$KV/$KR/aarch64
 for p in kernel-modules-core kernel-modules; do
   curl -fsSL --retry 3 -o "$p.rpm" "$KOJI/$p-$KVER.rpm"
-  (cd rpm && rpm2cpio "../$p.rpm" | cpio -id --quiet)
+  # not a pipe: cpio stops reading at the archive's trailer, and rpm2cpio,
+  # still writing its padding, would then fail with SIGPIPE (exit 141)
+  rpm2cpio "$p.rpm" > "$p.cpio"
+  (cd rpm && cpio -id --quiet < "../$p.cpio")
 done
 [ -n "$(find rpm -name 'rp1_pci.ko*' -print -quit)" ] || {
   echo "[extra-initrd] the $KVER kernel packages have no rp1_pci module (CONFIG_MISC_RP1 off?)" >&2; exit 1; }
