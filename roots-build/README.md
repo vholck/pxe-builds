@@ -300,7 +300,7 @@ What this means for the machines:
 - **A machine's own root** (a copy or a layered root made by the nfs image's `nfs-root create`, or an iSCSI disk): the keys are made at its first boot and kept; later boots make none.
 - Generating the keys takes a moment at boot (RSA 3072, ECDSA and Ed25519; under a second on a PC, longer on a Raspberry Pi 3).
 
-**Earlier releases carry host keys.** Every `root-debian-*` release built before this change (tags up to `20261221-fc119b2`) contains the private host keys `/etc/ssh/ssh_host_*_key` made at its build, and so do roots built by the local build image before it. Those keys are public now: anyone could download them. A machine that boots such a root presents a key others hold; move it to a newer root. Clients that stored one of those keys can mark it as revoked in `known_hosts` (`@revoked * <key>`).
+**Earlier releases carried host keys, and were deleted for it.** Every `root-debian-*` release built before this change (tags up to `20261221-fc119b2`) contained the private host keys `/etc/ssh/ssh_host_*_key` made at its build, and so do roots built by the local build image before it. Those releases and their tags were deleted from this repository on 2026-12-23, ahead of the retention rule above, so a pin on one of them no longer downloads: pin `20261221-9efd7de` or later. The keys stay public all the same: anyone could download them while the releases were up. A copy that is already staged on an NFS host is not removed by this and still holds them: a machine that boots it presents a key others hold, so move it to a newer root and prune the old one (`nfs-root prune`). Clients that stored one of those keys can mark it as revoked in `known_hosts` (`@revoked * <key>`).
 
 ## Building a root by hand
 
