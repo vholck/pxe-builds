@@ -24,11 +24,13 @@ on:
       - build-info/settings.sh
       # documentation only: no rebuild
       - '!**.md'
-      # but UPSTREAM.md is what the lint compares build.env and the patches
-      # with: when a missing row there stopped a build, the push that adds the
-      # row must start it again (inputs that
-      # are built already are not built again)
+      # but these are what the lint compares build.env, the patches and the
+      # actions with: when a missing row there stopped a build, the push that
+      # adds the row must start it again (inputs that are built
+      # already are not built again)
       - UPSTREAM.md
+      - UPSTREAM-TRACKING.md
+      - .github/upstream-watch.json
   schedule:
     # weekly, Monday early: picks up Debian's point releases and security
     # updates; builds the two images only when their inputs are not built yet
