@@ -57,3 +57,27 @@ Tested 2026-12-09 on a Raspberry Pi 3B from a build of this tree (iPXE `b847e5f`
 - Under the UEFI firmware (EDK2): the same checks pass. The halt is still compiled in and taken there; that the CPU really sleeps was not measured (the power drawn while idle was not compared).
 - x86 BIOS and x86-64 UEFI in QEMU (SeaBIOS, OVMF): 22 boot cases pass. x86 under U-Boot was not run.
 - Raspberry Pi 4 and 5: not run; the patch has no board-specific code.
+
+## `0005-ntp-timeout-option.patch`
+
+The `ntp` command waits for its server as long as iPXE's retry timer runs: requests at 0, 1, 3 and 7 s, given up at 15 s (`NTP_MIN_TIMEOUT` and `NTP_MAX_TIMEOUT` in `src/include/ipxe/ntp.h`, and the doubling of the timer). There is no option and no build setting for it, so a script that asks several servers in turn loses 15 s for each one that does not answer, on every boot.
+
+The patch adds the option `--timeout <milliseconds>` (`-t`), read by the same parser as in `ping`, `ifconf`, `chain` and other commands, and hands it to `monojob_wait()`, which the command already waits in and which already takes a timeout. The time counts from the start of the command, so a DNS server that does not answer is covered as well. Without the option nothing changes. The embedded script gives each server 3 s ([The clock](../README.md#the-clock)).
+
+Tested 2026-12-23 in QEMU, from the end of DHCP to the next script. "Before" is the same script without the option:
+
+| Case | Firmware | Before | With the patch |
+|---|---|---|---|
+| option 42 names a server that answers | x86 BIOS (`ipxe.kpxe`) | 0.1 s | 0.1 s |
+| option 42 names a server that does not answer, the next one answers | x86 BIOS | 15.3 s | 3.0 s |
+| no option 42, `time.cloudflare.com` does not answer, the next one answers | x86 BIOS | 15.3 s | 3.1 s |
+| no option 42, no server answers | x86 BIOS | 45.8 s | 9.0 s |
+| option 42 names a server, no server answers (four asked) | x86 BIOS | not measured | 12.0 s |
+| no option 42, the DNS server does not answer | x86 BIOS | 48.2 s | 9.0 s |
+| option 42 names a server that answers | x86-64 UEFI (`snponly-x86_64.efi`) | not measured | under 0.1 s |
+| no option 42, `time.cloudflare.com` does not answer, the next one answers | x86-64 UEFI | not measured | 3.0 s |
+| no option 42, no server answers | x86-64 UEFI | not measured | 8.8 s |
+
+In the same build `ntp` without the option still gave up after 15.2 s (x86 BIOS), with its requests at 0, 1, 3 and 7 s.
+
+arm64 builds the same code; it was not run for this table. `undionly.kpxe`: built, not run.

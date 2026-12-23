@@ -33,7 +33,7 @@ Set in [build.env](../build.env), the only file that gives them a value (the bui
 
 ## Compiled-in iPXE features
 
-Source patches applied before the build: [patches/](patches/README.md) (an `fdt`-loaded device tree gets the firmware's MAC address, console choice and, under U-Boot, all of its fixups).
+Source patches applied before the build: [patches/](patches/README.md) (an `fdt`-loaded device tree gets the firmware's MAC address, console choice and, under U-Boot, all of its fixups; the `ntp` command takes a `--timeout`).
 
 Enabled in `config/local/` by [build-ipxe.sh](build-ipxe.sh):
 
@@ -65,14 +65,17 @@ iPXE needs the time for one thing: a certificate is accepted only between its va
 2. `time.cloudflare.com`, then `time.google.com`: each is one service on many machines behind fixed (anycast) addresses.
 3. `pool.ntp.org`, last: volunteers' servers, other ones at every lookup, and now and then one that does not answer.
 
-The order matters because a server that does not answer costs 15 s on every boot: iPXE sends its request at 0, 1, 3 and 7 s and gives up at 15 s (`Could not get time and date: Connection timed out`), it asks one address per name, and the `ntp` command has no option for the wait. A DNS server that does not answer costs about as much per name.
+A server that does not answer costs its whole wait on every boot, and iPXE asks one address per name. Upstream's `ntp` command has no option for the wait: it sends its request at 0, 1, 3 and 7 s and gives up at 15 s. The builds here add one ([patches/0005](patches/README.md)), `ntp --timeout <milliseconds> <server>`, and the embedded script gives each server 3 s, the lookup of its name included (`Could not get time and date: Connection timed out`). That leaves room for the second request, at 1 s, when the first one is lost. In your own scripts `ntp` without the option waits 15 s as before.
 
 | Network | Time lost before the first download |
 |---|---|
-| the first server asked answers | none |
-| option 42 names a server that does not answer | 15 s per boot: correct the option or remove it |
-| no way to the internet, DNS answers, no option 42 | 45 s if time requests are dropped; none for names the DNS server says it cannot resolve |
-| no way to the internet, DNS does not answer, no option 42 | about 48 s |
+| the first server asked answers | none (0.1 s) |
+| option 42 names a server that does not answer | 3 s per boot: correct the option or remove it |
+| no way to the internet, DNS answers, no option 42 | 9 s if time requests are dropped; 0.2 s when the DNS server refuses the names |
+| no way to the internet, DNS does not answer, no option 42 | 9 s |
+| no way to the internet, and option 42 names a server that does not answer | 12 s |
+
+Measured in QEMU (2026-12-23, x86 BIOS, `ipxe.kpxe`), from the end of DHCP to the next script.
 
 With no answer at all the boot goes on with the clock as it is. On a network without internet access, name a local time server in DHCP option 42. A ProxyDHCP server can send the option as well (dnsmasq: `dhcp-option-pxe=42,<address>`; its plain `dhcp-option` is not sent in ProxyDHCP answers). netboot.xyz's own menu asks once more (`0.pool.ntp.org`, in its `menu.ipxe`), which these settings do not change. **Ctrl-C** ends the wait for the server being asked.
 

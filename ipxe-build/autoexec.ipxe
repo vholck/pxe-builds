@@ -36,16 +36,18 @@ isset ${proxydhcp/filename} && set chain_target ${proxydhcp/filename} || set cha
 # iPXE needs the time only to check the validity dates of certificates: HTTPS and
 # imgverify. A Pi has no clock of its own: without an answer every https:// chain
 # fails with "Permission denied" and the client ends in IPXE_ON_FAILURE.
-# A server that does not answer costs 15 s (iPXE asks at 0, 1, 3 and 7 s and gives
-# up at 15 s, "Could not get time and date"; one address per name, no setting for
-# the wait), on every boot, so the order goes by how sure an answer is:
+# A server that does not answer costs its whole wait on every boot ("Could not get
+# time and date"; one address per name). Upstream that is 15 s, with no setting for
+# it; --timeout (ms, patches/0005) ends it after 3 s, name lookup included, which
+# leaves room for a second request at 1 s when the first one is lost. The order
+# goes by how sure an answer is:
 # 1. the server the DHCP server names (option 42, ${ntp}; its first address). It
 #    needs no DNS and may be the only one a network without internet access has.
 # 2. two services on many machines behind fixed (anycast) addresses.
 # 3. the pool last: volunteers' servers, other ones at every lookup, and now and
 #    then one that does not answer.
 # Still best effort: with no answer at all the boot goes on.
-isset ${ntp} && ntp ${ntp} || ntp time.cloudflare.com || ntp time.google.com || ntp pool.ntp.org ||
+isset ${ntp} && ntp --timeout 3000 ${ntp} || ntp --timeout 3000 time.cloudflare.com || ntp --timeout 3000 time.google.com || ntp --timeout 3000 pool.ntp.org ||
 
 # ipxe/boot.ipxe (served by the same TFTP server) picks a per-device script or the
 # stack default. If it is missing or fails, chain the default target directly.

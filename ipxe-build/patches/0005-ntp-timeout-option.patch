@@ -1,0 +1,69 @@
+diff --git a/src/hci/commands/ntp_cmd.c b/src/hci/commands/ntp_cmd.c
+index d760422..3288cd5 100644
+--- a/src/hci/commands/ntp_cmd.c
++++ b/src/hci/commands/ntp_cmd.c
+@@ -38,10 +38,16 @@ FILE_SECBOOT ( PERMITTED );
+  */
+ 
+ /** "ntp" options */
+-struct ntp_options {};
++struct ntp_options {
++	/** Timeout */
++	unsigned long timeout;
++};
+ 
+ /** "ntp" option list */
+-static struct option_descriptor ntp_opts[] = {};
++static struct option_descriptor ntp_opts[] = {
++	OPTION_DESC ( "timeout", 't', required_argument,
++		      struct ntp_options, timeout, parse_timeout ),
++};
+ 
+ /** "ntp" command descriptor */
+ static struct command_descriptor ntp_cmd =
+@@ -67,7 +73,7 @@ static int ntp_exec ( int argc, char **argv ) {
+ 	hostname = argv[optind];
+ 
+ 	/* Get time and date via NTP */
+-	if ( ( rc = ntp ( hostname ) ) != 0 ) {
++	if ( ( rc = ntp ( hostname, opts.timeout ) ) != 0 ) {
+ 		printf ( "Could not get time and date: %s\n", strerror ( rc ) );
+ 		return rc;
+ 	}
+diff --git a/src/include/usr/ntpmgmt.h b/src/include/usr/ntpmgmt.h
+index 6d90ec7..99d64db 100644
+--- a/src/include/usr/ntpmgmt.h
++++ b/src/include/usr/ntpmgmt.h
+@@ -10,6 +10,6 @@
+ FILE_LICENCE ( GPL2_OR_LATER_OR_UBDL );
+ FILE_SECBOOT ( PERMITTED );
+ 
+-extern int ntp ( const char *hostname );
++extern int ntp ( const char *hostname, unsigned long timeout );
+ 
+ #endif /* _USR_NTPMGMT_H */
+diff --git a/src/usr/ntpmgmt.c b/src/usr/ntpmgmt.c
+index 8b61662..2ea353f 100644
+--- a/src/usr/ntpmgmt.c
++++ b/src/usr/ntpmgmt.c
+@@ -41,9 +41,10 @@ FILE_SECBOOT ( PERMITTED );
+  * Get time and date via NTP
+  *
+  * @v hostname		Hostname
++ * @v timeout		Timeout period, in ticks (0=indefinite)
+  * @ret rc		Return status code
+  */
+-int ntp ( const char *hostname ) {
++int ntp ( const char *hostname, unsigned long timeout ) {
+ 	int rc;
+ 
+ 	/* Start NTP client */
+@@ -51,7 +52,7 @@ int ntp ( const char *hostname ) {
+ 		return rc;
+ 
+ 	/* Wait for NTP to complete */
+-	if ( ( rc = monojob_wait ( NULL, 0 ) ) != 0 )
++	if ( ( rc = monojob_wait ( NULL, timeout ) ) != 0 )
+ 		return rc;
+ 
+ 	return 0;
