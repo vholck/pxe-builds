@@ -25,6 +25,8 @@
 #   - nothing of a node is in the disk: no cluster database, certificates,
 #     SSH host keys, machine ID or hostname. Each copy becomes its own node
 #     (named after its disk) at its first boot.
+#   - your key also in /root/.ssh/authorized_keys2, and a sync right after
+#     Proxmox has written its keys (below)
 # DISK_SIZE (default 32G, sparse) is the disk's size; VMs and ISOs on the
 # storage "local" (/var/lib/vz) are on it too. ROOT_PASSWORD_HASH (from
 # "openssl passwd -6") is root's password for the web interface
@@ -43,6 +45,17 @@
 # card's MAC, as iPXE asked). Other cards stay plain DHCP cards.
 # /etc/network/interfaces keeps only lo: do not add the boot card or vmbr0
 # there.
+#
+# Why the second key file and the sync: at the first boot Proxmox moves
+# /root/.ssh/authorized_keys into its cluster file system (a SQLite database,
+# /var/lib/pve-cluster/config.db*), leaves a link and deletes the original,
+# all without a sync. A power loss in the next half minute or so kept the link
+# and lost the database's content: your key was refused from then on, and the
+# node's own RSA key could be lost too. pve-iscsi-sync.service writes it all to
+# the disk as soon as Proxmox is done; authorized_keys2, which sshd reads too
+# and Proxmox does not touch, keeps you in if the power goes even before that.
+# So a key you take out in Proxmox is still accepted until you take it out of
+# /root/.ssh/authorized_keys2 as well.
 #
 # Then make a machine's disk from it, e.g.
 #   docker exec <iscsi container> iscsi-disk copy proxmox proxmox-02-00-00-00-00-01
@@ -337,6 +350,44 @@ ExecStart=/usr/local/sbin/pve-iscsi-node
 WantedBy=pve-cluster.service
 UNIT
 systemctl enable pve-iscsi-node.service >/dev/null 2>&1
+
+# The keys survive a power loss in the first boot (see the header).
+# The owner's key a second time, in the other file sshd reads by default
+/usr/sbin/sshd -G | grep -qi '^authorizedkeysfile .*\.ssh/authorized_keys2' \
+  || { echo "sshd does not read .ssh/authorized_keys2 in this image" >&2; exit 1; }
+{
+  echo "# Written by get-proxmox-iscsi-disk.sh: the key this disk was made with."
+  echo "# sshd reads this file besides authorized_keys, which Proxmox VE moves into"
+  echo "# /etc/pve/priv/. To revoke the key, remove it in both."
+  cat /root/.ssh/authorized_keys
+} > /root/.ssh/authorized_keys2
+chmod 600 /root/.ssh/authorized_keys2
+# The sync, started by pveproxy.service once its "pvecm updatecerts" is done
+grep -q '^ExecStartPre=.*pvecm updatecerts' /usr/lib/systemd/system/pveproxy.service \
+  || { echo "pveproxy.service does not run pvecm updatecerts: pve-iscsi-sync.service has no trigger" >&2; exit 1; }
+cat > /etc/systemd/system/pve-iscsi-sync.service <<'UNIT'
+# Written by get-proxmox-iscsi-disk.sh. "pvecm updatecerts" (run by
+# pveproxy.service) makes root's SSH key, moves root's authorized_keys into
+# the cluster database and deletes the original, without a sync. This writes
+# the file systems of both to the disk. Only those: a sync of everything can
+# hang on a network storage that does not answer.
+[Unit]
+Description=Write root's SSH keys and the Proxmox VE cluster database to the disk
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/sync --file-system /var/lib/pve-cluster /root/.ssh
+UNIT
+mkdir -p /etc/systemd/system/pveproxy.service.d
+cat > /etc/systemd/system/pveproxy.service.d/iscsi-sync.conf <<'UNIT'
+# Written by get-proxmox-iscsi-disk.sh: runs after pveproxy.service's own
+# ExecStartPre= line (pvecm updatecerts). Not a unit with
+# After=pveproxy.service: at the first boot that one is not up until its
+# ExecStartPost= (pveupdate, downloads) is through. --no-block: a slow disk
+# does not hold up pveproxy.
+[Service]
+ExecStartPre=-/usr/bin/systemctl --no-block start pve-iscsi-sync.service
+UNIT
 
 # Nothing of a node in the base: each copy makes its own at the first boot
 sed -i '/ pve-base-build$/d' /etc/hosts
