@@ -31,7 +31,7 @@ on:
       - UPSTREAM.md
   schedule:
     # weekly, Monday early: picks up Debian's point releases and security
-    # updates
+    # updates; builds the two images only when their inputs are not built yet
     - cron: '23 3 * * 1'
   workflow_dispatch:
     inputs:
@@ -51,7 +51,9 @@ env:
   KEEP_TESTED: 3
 
 concurrency:
-  group: build-roots
+  # a test run (another ref or branch: no inputs tag, no pin) must not take
+  # the place of a waiting push
+  group: build-roots${{ (github.ref != 'refs/heads/main' || inputs.ref) && '-test' || '' }}
   cancel-in-progress: false
 
 # bash -eo pipefail for every step: a failed check piped into tee must fail
@@ -73,7 +75,8 @@ jobs:
   # What to build. The two images: by fingerprint, like every other image
   # (inputs-built), not by what the push changed. GitHub keeps one waiting run
   # per concurrency group and drops it when another push comes; the run that
-  # takes its place must build what the dropped run (or a failed one) did not.
+  # takes its place, a scheduled one too, must build what the dropped run (or
+  # a failed one) did not.
   # The Debian roots: by what the push changed; a change missed that way is in
   # the next weekly run.
   changes:
@@ -85,7 +88,6 @@ jobs:
       packages: write
     outputs:
       roots: ${{ steps.what.outputs.roots }}
-      # empty steps (a scheduled run, which builds the roots only) give false
       stage: ${{ steps.stage.outputs.skip == 'false' }}
       stage-tag: ${{ steps.stage.outputs.tag }}
       local: ${{ steps.local.outputs.skip == 'false' }}
@@ -124,7 +126,6 @@ jobs:
           echo "roots=$roots" >> "$GITHUB_OUTPUT"
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        if: github.event_name != 'schedule'
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -135,7 +136,6 @@ jobs:
       # declares as ARG (its base image)
       - name: Check whether the stage image's inputs are already built
         id: stage
-        if: github.event_name != 'schedule'
         uses: ./.github/actions/inputs-built
         with:
           image: ${{ env.STAGE_IMAGE }}
@@ -144,7 +144,6 @@ jobs:
 
       - name: Check whether the local build image's inputs are already built
         id: local
-        if: github.event_name != 'schedule'
         uses: ./.github/actions/inputs-built
         with:
           image: ${{ env.LOCAL_IMAGE }}
@@ -508,8 +507,7 @@ jobs:
   # Also when the build was skipped (local-image did not run): the image these
   # inputs were built into is then pinned, which changes nothing unless
   # another image is pinned (the inputs went back to an earlier state, or the
-  # pin of the run that built them failed). Not on a scheduled run, which
-  # leaves local-commit empty.
+  # pin of the run that built them failed).
   local-image-manifest:
     needs: [changes, local-image]
     if: >-
