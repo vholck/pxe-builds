@@ -192,7 +192,7 @@ bash coreos-build/assemble.sh <store> <out>   # <out>/tftp is the tree; <store> 
 docker run --rm -v "$PWD/out:/out" coreos-build fedora-coreos 45.20261030.3.1 /out   # one release only
 ```
 
-`assemble.sh` needs Docker and `jq`, and reads `KEEP` (number of releases, default 6), `BUILD_IMAGE` (default `coreos-build`), the `BUILT_BY_*` variables of [build-info](../build-info/README.md) and the build settings (`set -a; . ./build.env; set +a` first) from the environment. To make the stage image from the tree, put `<out>/tftp`, `stage.sh`, `mirror.sh` and `build-info/record.sh` in one directory and run, from the top of the repository:
+`assemble.sh` stops when the `coreos-build` image holds another `build-extra-initrd.sh` than the directory; after a change to the `Dockerfile` or `IMAGE_FEDORA` it does not notice an old image, so build the image again first. It needs Docker and `jq`, and reads `KEEP` (number of releases, default 6), `BUILD_IMAGE` (default `coreos-build`), the `BUILT_BY_*` variables of [build-info](../build-info/README.md) and the build settings (`set -a; . ./build.env; set +a` first) from the environment. To make the stage image from the tree, put `<out>/tftp`, `stage.sh`, `mirror.sh` and `build-info/record.sh` in one directory and run, from the top of the repository:
 
 ```sh
 set -a; . ./build.env; set +a; . build-info/settings.sh

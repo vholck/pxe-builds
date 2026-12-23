@@ -52,6 +52,9 @@ KEY=$( { (cd "$HERE" && sha256sum build-extra-initrd.sh Dockerfile)
          for name in $(settings_args "$HERE/Dockerfile" "$HERE/../build.env"); do printf '%s=%s\n' "$name" "$(printenv "$name")"; done; } \
   | sha256sum | cut -c1-12)
 echo "[assemble] store key: $KEY"
+# the key describes the script in this tree, so the image must hold the same one
+[ "$(docker run --rm --entrypoint sha256sum "$BUILD_IMAGE" /build-extra-initrd.sh | cut -d' ' -f1)" = "$(sha256sum < "$HERE/build-extra-initrd.sh" | cut -d' ' -f1)" ] || {
+  echo "[assemble] $BUILD_IMAGE was built from another build-extra-initrd.sh; build it again (coreos-build/README.md)" >&2; exit 1; }
 
 for v in "${RELEASES[@]}"; do
   n=fedora-coreos-$v-aarch64
