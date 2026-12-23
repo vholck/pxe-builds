@@ -27,9 +27,11 @@
 # capitals or '_'), e.g. debian-02-00-00-00-00-01.
 # Disk files are sparse: a disk uses on the host only what was written to it.
 # The copy is a full one (instant only on a host file system with reflinks).
-# A copy keeps the base's identity (machine ID, SSH host keys) if the base
-# has one: before save, clear them on the machine if copies should get their
-# own (e.g. "truncate -s 0 /etc/machine-id; rm /etc/ssh/ssh_host_*").
+# A copy keeps the base's identity (machine ID, SSH host keys, iSCSI initiator
+# name) if the base has one: before save, clear them on the machine if copies
+# should get their own (e.g. "truncate -s 0 /etc/machine-id;
+# rm /etc/ssh/ssh_host_*; echo GenerateName=yes >
+# /etc/iscsi/initiatorname.iscsi"; see the README, "Identity").
 # Power the machine off before reset, delete or save: these refuse while a
 # machine is connected to the disk. A machine that was switched off never
 # says goodbye (its root is on the disk until the last moment), so the server

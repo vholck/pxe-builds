@@ -23,7 +23,8 @@
 # In the disk:
 #   - open-iscsi in the initramfs (MODULES=most, iscsi_tcp); the initiator
 #     name comes from the kernel command line (the base has GenerateName=yes,
-#     which gives the initramfs none)
+#     which gives the initramfs none); iscsid's own is made at the first boot
+#     by iscsi-initiatorname.service, and again when a power loss damaged it
 #   - the address: iPXE's lease, passed by the profile as a fixed ip= (the
 #     same form as the NFS profiles); NOT IP=off here, which would override
 #     ip=. systemd-networkd keeps it and renews it with the MAC address as
@@ -209,7 +210,59 @@ printf '#!/bin/sh\nexit 101\n' > $r/usr/sbin/policy-rc.d; chmod 755 $r/usr/sbin/
 chroot $r /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive sh -eu <<'CHROOT'
 apt-get -q update >/dev/null
 apt-get -q -y --no-install-recommends install open-iscsi libnss-myhostname systemd-resolved >/dev/null
+# The initiator name: none in the base (GenerateName=yes); every copy makes its
+# own at its first boot, safe against a power loss
 echo "GenerateName=yes" > /etc/iscsi/initiatorname.iscsi
+cat > /usr/local/sbin/iscsi-initiatorname <<'INAME'
+#!/bin/sh
+# Written by get-raspios-iscsi-disk.sh, run before every start of iscsid
+# (iscsi-initiatorname.service): makes /etc/iscsi/initiatorname.iscsi when it
+# holds no whole InitiatorName line, so at the first boot, and again when a
+# power loss damaged the file. A name that is there is kept. open-iscsi's own startup-checks.sh writes it
+# without a sync: after a power loss in the first seconds the name was gone
+# (NUL bytes in its place) and iscsid failed at every boot from then on.
+# The root disk does not depend on this name: its connection was made with the
+# name from the boot, and iscsid keeps to that one when it reconnects.
+set -eu
+f=/etc/iscsi/initiatorname.iscsi
+# The name in the file, also with blanks as iscsid allows them; none when the
+# line has NUL bytes (made \001 here, which the pattern refuses)
+own=$({ tr '\0' '\001' < "$f"; } 2>/dev/null | LC_ALL=C sed -nE 's/^[[:blank:]]*InitiatorName[[:blank:]]*=[[:blank:]]*([^[:cntrl:][:space:]]+)([[:space:]][^\x01]*)?$/\1/p' | tail -n 1)
+# Leave the file alone when startup-checks.sh accepts it and will not rewrite it
+if [ -n "$own" ] && grep -aq '^InitiatorName=[^[:space:]]' "$f" && ! grep -aq '^GenerateName=yes' "$f"; then exit 0; fi
+name=${own:-$(/usr/sbin/iscsi-iname -p iqn.1993-08.org.debian:01)}
+[ -n "$name" ] || { echo "iscsi-iname gave no name" >&2; exit 1; }
+tmp=$f.new
+umask 077
+cat > "$tmp" <<NAME
+# This machine's iSCSI initiator name, written by iscsi-initiatorname. Unique
+# for each machine; a target that checks names must be told when it changes.
+InitiatorName=$name
+NAME
+# On the disk before it takes the file's place, then the rename itself
+sync "$tmp"
+mv "$tmp" "$f"
+sync "$(dirname "$f")"
+echo "wrote $name"
+INAME
+chmod 755 /usr/local/sbin/iscsi-initiatorname
+cat > /etc/systemd/system/iscsi-initiatorname.service <<'UNIT'
+# Written by get-raspios-iscsi-disk.sh.
+[Unit]
+Description=Make sure iscsid finds a valid initiator name
+DefaultDependencies=no
+After=systemd-remount-fs.service
+Before=iscsid.service shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/iscsi-initiatorname
+
+[Install]
+WantedBy=iscsid.service
+UNIT
+systemctl enable iscsi-initiatorname.service >/dev/null 2>&1
 # The hostname comes from the kernel command line (systemd.hostname=, set by
 # the boot profile): the base has none, so every copy gets its own name.
 systemctl enable systemd-networkd.service systemd-resolved.service >/dev/null 2>&1

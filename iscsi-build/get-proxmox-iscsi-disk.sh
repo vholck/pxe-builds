@@ -285,7 +285,37 @@ cat > /usr/local/sbin/pve-iscsi-node <<'NODE'
 #    holds its address. Any vmbr0 stanza and "auto vmbr0" are replaced by
 #    this one, with this machine's card (Proxmox rewrites the file, so no
 #    markers).
+#  - root's own SSH key pair, when a power loss in the first boot left it
+#    empty: an empty private key removes the pair, so that Proxmox makes a new
+#    one (it does so only when the files are missing); an empty public key is
+#    made again from the private one
+#
+# A file is replaced only when it changes, and is on the disk before it takes
+# the old one's place: a power loss would otherwise leave NUL bytes in it. The
+# NUL bytes that an earlier version of this script left are taken out. The
+# temporary files have fixed names: the next run overwrites what a power loss
+# left of them.
 set -eu
+put() { # temporary file, file
+  if cmp -s "$1" "$2"; then rm -f "$1"; return; fi
+  chmod 644 "$1"
+  sync "$1"
+  mv "$1" "$2"
+  sync "$(dirname "$2")"
+}
+k=/root/.ssh/id_rsa
+if [ -f $k ] && [ ! -s $k ]; then
+  echo "$k is empty: removing root's key pair, Proxmox makes a new one"
+  rm -f $k $k.pub
+elif [ -s $k ] && [ -f $k.pub ] && [ ! -s $k.pub ]; then
+  if ssh-keygen -y -P '' -f $k > $k.pub.tmp; then
+    echo "$k.pub is empty: made again from $k"
+    put $k.pub.tmp $k.pub
+  else
+    echo "$k.pub is empty and cannot be made from $k" >&2
+    rm -f $k.pub.tmp
+  fi
+fi
 name=$(hostname)
 addr=
 i=0
@@ -294,11 +324,13 @@ while [ -z "$addr" ] && [ $i -lt 60 ]; do
   [ -n "$addr" ] || { sleep 1; i=$((i + 1)); }
 done
 [ -n "$addr" ] || { echo "no IPv4 address" >&2; exit 1; }
-tmp=$(mktemp /etc/hosts.XXXXXX)
-grep -v ' # pve-iscsi-node$' /etc/hosts > "$tmp" || true
+tmp=/etc/hosts.pve-iscsi-node
+# No pipes here: a read error must end the script, not empty the file
+tr -d '\0' < /etc/hosts > "$tmp.in"
+grep -v ' # pve-iscsi-node$' "$tmp.in" > "$tmp" || [ $? -eq 1 ]
+rm -f "$tmp.in"
 echo "$addr $name # pve-iscsi-node" >> "$tmp"
-chmod 644 "$tmp"
-mv "$tmp" /etc/hosts
+put "$tmp" /etc/hosts
 echo "$name is $addr"
 
 [ -d /sys/class/net/vmbr0/brif ] || exit 0
@@ -306,7 +338,8 @@ ports=$(ls /sys/class/net/vmbr0/brif | tr '\n' ' ')
 ports=${ports% }
 [ -n "$ports" ] || exit 0
 f=/etc/network/interfaces
-tmp=$(mktemp $f.XXXXXX)
+tmp=$f.pve-iscsi-node
+tr -d '\0' < "$f" > "$tmp.in"
 awk '
   # blank lines only between stanzas, none at the end (no growth per boot)
   function emit(line) { while (blank > 0) { print ""; blank-- } print line }
@@ -321,7 +354,8 @@ awk '
     next
   }
   { emit($0) }
-' "$f" > "$tmp"
+' "$tmp.in" > "$tmp"
+rm -f "$tmp.in"
 cat >> "$tmp" <<IFACE
 
 iface vmbr0 inet manual
@@ -330,8 +364,7 @@ iface vmbr0 inet manual
 	bridge-fd 0
 #Bridge on the card of the iSCSI root disk, made at boot; address by DHCP (systemd-networkd). Do not change it or set it to autostart.
 IFACE
-chmod 644 "$tmp"
-mv "$tmp" "$f"
+put "$tmp" "$f"
 echo "vmbr0 on $ports"
 NODE
 chmod 755 /usr/local/sbin/pve-iscsi-node

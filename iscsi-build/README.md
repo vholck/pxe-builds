@@ -120,7 +120,7 @@ A typical cycle: boot a machine from its own disk, install and set up what you w
 
 - **Names:** lower-case letters, digits, `.` and `-` (iSCSI names have no capitals or `_`), not starting with `.` or `-`. A name that contains the machine's MAC address, such as `debian-02-00-00-00-00-01`, lets one iPXE script serve every machine (see the examples).
 - **Copies** share their blocks with the base when the host file system has reflinks, and are full copies of the sparse file otherwise; see [Copies that share the base](#copies-that-share-the-base-reflinks).
-- **Identity:** a copy keeps the base's machine ID and SSH host keys if the base has them. Before `save`, clear them on the machine if copies should get their own (e.g. `truncate -s 0 /etc/machine-id; rm /etc/ssh/ssh_host_*`).
+- **Identity:** a copy keeps the base's machine ID, SSH host keys and iSCSI initiator name if the base has them. Before `save`, clear them on the machine if copies should get their own (e.g. `truncate -s 0 /etc/machine-id; rm /etc/ssh/ssh_host_*; echo GenerateName=yes > /etc/iscsi/initiatorname.iscsi`, the last one on a machine with open-iscsi whose disk was made by one of the scripts below), then power it off.
 - **Disks in use:** `reset`, `delete` and `save` refuse while a machine is connected to the disk. A machine that was switched off never logs out, so the target counts it as connected until its pings go unanswered: tgt pings every 15 seconds and closes the connection after 4 missed pings. The commands wait up to 80 seconds for the connection to go before they refuse.
 - **`delete -f`** does not wait: it closes the connection, and a machine that is still running loses its disk. Such a machine keeps trying to get its disk back, and a new disk made under the same name while it runs is taken over and damaged. That is why `reset` has no `-f`.
 - Changing commands run one at a time (a lock file).
@@ -210,6 +210,7 @@ It downloads Debian's generic cloud image (`debian-13-generic-amd64` from cloud.
 - systemd-networkd keeps that address and renews it by DHCP with the MAC address as client ID, as iPXE did. The boot waits for one network link, not all.
 - cloud-init is off.
 - SSH for root with your key only. Host keys and the machine ID are made at the first boot, so every copy gets its own. The keys come from Debian's `sshd-keygen.service`, which runs only on systemd's first boot; a drop-in (`sshd-keygen.service.d/every-boot.conf`: `ConditionFirstBoot=` empty, which resets the unit's conditions, and Debian's other two restated, `ConditionPathIsReadWrite=/etc/ssh` and `ConditionPathIsSymbolicLink=!/etc/ssh`) lets it make missing keys at every boot.
+- The machine's iSCSI initiator name (`/etc/iscsi/initiatorname.iscsi`) is made at the first boot by `iscsi-initiatorname.service`, which runs before every start of iscsid ([below](#the-initiator-name-and-a-network-break)).
 - No fixed hostname: the initramfs names the machine after its disk (the part of the target name after the last `:`). A name set in the machine (`hostnamectl set-hostname`) wins.
 
 | Variable | Default | Meaning |
@@ -218,6 +219,25 @@ It downloads Debian's generic cloud image (`debian-13-generic-amd64` from cloud.
 | `ROOT_PASSWORD_HASH` | _(empty)_ | Optional password for root on the console, as a hash from `openssl passwd -6`. SSH stays key-only. |
 
 Then make a machine's disk from it, e.g. `docker exec <container> iscsi-disk copy debian debian-02-00-00-00-00-01`.
+
+### The initiator name, and a network break
+
+iscsid is the daemon that connects the root disk again after the network was away. It does not start without a valid name in `/etc/iscsi/initiatorname.iscsi`. open-iscsi's own start script writes that file at the first boot without making sure that it reaches the disk, and never repairs it: after a power loss in the first seconds the name could be missing (zero bytes in its place), and iscsid failed at that and every later boot. The disks made here have `iscsi-initiatorname.service` instead: before each start of iscsid it checks the file, and when there is no whole `InitiatorName=` line it makes a new name, on the disk before it takes the file's place. A name you set yourself is kept: write it as `InitiatorName=<name>` in ASCII with nothing after it (iscsid would take a comment there as part of the name). Blanks around the `=` are taken out.
+
+The name is random (`iqn.1993-08.org.debian:01:...`, open-iscsi's own form) and stays in the disk. The root disk does not depend on it: its connection has the name from the boot (iPXE's on x86, `iscsi_initiator=` on a Raspberry Pi), and iscsid uses that one again when it reconnects. This image's target checks addresses, not names. Only a target that you connect to from within the machine sees the name of the file.
+
+Tested 2026-12-23 in x86-64 VMs (QEMU/KVM, UEFI) with the Debian and the Proxmox VE disk: 80 first boots stopped hard, from 2 seconds after the kernel started to 14 seconds after the first login; iscsid ran at both following boots each time (without the service it failed for good in 4 of 60). Damaged name files put into a disk were made anew at the next boot. Not tested: the Raspberry Pi OS disk, which has the same service, and a real power cut.
+
+What a network break does to the running machine (measured on the Debian disk, connection cut between machine and target):
+
+| Break | iscsid runs | iscsid does not run |
+|---|---|---|
+| 30 s | Reads and writes wait about 30 s, iscsid reconnects, the machine goes on | Nothing reconnects: some two minutes after the network is back the kernel gives up on the disk; restart the machine |
+| 150 s | The disk fails after about 2 minutes. iscsid still reconnects when the network is back, but the system has lost writes by then and does not work any more; restart the machine | The disk fails and nothing reconnects; restart the machine |
+
+The limit is open-iscsi's `replacement_timeout` of 120 s (`/sys/class/iscsi_session/session*/recovery_tmo`): that long after the loss is noticed, the kernel gives up on the disk and its reads and writes fail.
+
+A disk made before this service existed: when `systemctl status iscsid` says that the file "does not contain a valid InitiatorName", run `echo "InitiatorName=$(iscsi-iname -p iqn.1993-08.org.debian:01)" > /etc/iscsi/initiatorname.iscsi; sync; systemctl restart iscsid` in the machine.
 
 ## A Raspberry Pi 5 on an iSCSI disk: get-raspios-iscsi-disk.sh
 
@@ -239,7 +259,7 @@ ip=<address>:<server>:<gateway>:<netmask>:::off:<dns> BOOTIF=01-<mac> systemd.ho
 
 In iPXE that is `${ip}`, `${next-server}`, `${gateway}`, `${netmask}`, `${dns}` and `${mac:hexhyp}`: the address iPXE got is handed on, and the initramfs runs no DHCP of its own. A Pi 4 or Pi 3 (`kernel8.img`) also needs `8250.nr_uarts=1`: that kernel registers no 8250 serial port by itself (the Pi firmware adds the argument when it starts the kernel directly), and without it the Pi 4 has no serial console (`bcm2835-aux-uart ... unable to register 8250 port`). In the disk:
 
-- open-iscsi in the initramfs; iscsid takes the session over after the start.
+- open-iscsi in the initramfs; iscsid takes the session over after the start. Its initiator name file is made as on the Debian disk ([above](#the-initiator-name-and-a-network-break)).
 - A fixed partition table identifier (`DISK_ID`, default `0x15c51005`), so `root=PARTUUID=15c51005-02` finds the disk and never an SD card or USB stick flashed from the stock image.
 - systemd-networkd keeps the address and renews it with the MAC address as client ID; NetworkManager is left for Wi-Fi; `systemd-network-generator` is off (it would give every port the `ip=` address).
 - The kernel packages are held: the Pi runs the kernel served over HTTP, and an update inside the disk would leave it without matching modules. Update by making the base again.
@@ -270,7 +290,7 @@ The disk holds nothing of a node: no cluster database, certificates, SSH host ke
 
 - **`vmbr0` made in the initramfs**, once the root disk is mounted: a bridge with the card's MAC address; the card becomes its port and its address and routes move to `vmbr0` in one step. The iSCSI connection goes on through the bridge.
 - **systemd-networkd** leaves that card alone (`Unmanaged=yes`, by its MAC address) and keeps `vmbr0`'s address, renewing the lease with the card's MAC address as client identity, as iPXE asked for it. These are runtime files the initramfs writes in `/run/systemd/network/`. With `Bridge=vmbr0` instead, networkd would take the card out of the bridge (it adds cards only to bridges of its own `.netdev` files), and the root disk would be lost about 45 seconds later. Other cards are plain DHCP cards.
-- **`vmbr0` in `/etc/network/interfaces`**, written at every boot with this machine's card, without `auto` and with method `manual`: Proxmox lists the bridge for VMs and containers, and ifupdown2 never sets it up or takes it down. Do not change `vmbr0` in the web interface or set it to autostart; a changed `vmbr0` stanza is replaced at the next boot. Other bridges, VLANs and bonds on other cards are made as usual.
+- **`vmbr0` in `/etc/network/interfaces`**, checked at every boot and written with this machine's card when it differs, without `auto` and with method `manual`: Proxmox lists the bridge for VMs and containers, and ifupdown2 never sets it up or takes it down. Do not change `vmbr0` in the web interface or set it to autostart; a changed `vmbr0` stanza is replaced at the next boot. Other bridges, VLANs and bonds on other cards are made as usual.
 - **`/etc/hosts`** gets the node's name and address at every boot, before `pve-cluster` starts: Proxmox needs the node name to resolve to the node's address.
 
 **Your key, and a power loss in the first boot.** At its first boot Proxmox moves `/root/.ssh/authorized_keys` into its cluster database (`/etc/pve/priv/authorized_keys`), leaves a link and deletes the original, without making sure that the database has reached the disk. This is Proxmox's own behaviour, also after its own installer. If the power goes before the kernel has written it out, the link is there at the next boot and the keys are not: your key is refused, and without `ROOT_PASSWORD_HASH` there is no other way in. The node's own SSH key (`/root/.ssh/id_rsa`) can be lost in the same way. Without the additions below, the key was refused after 13 of 14 first boots whose virtual machine was stopped hard 10 to 30 seconds after the first SSH login, and after none of 12 stopped at 35 to 60 seconds. The disk therefore has two additions:
@@ -278,9 +298,9 @@ The disk holds nothing of a node: no cluster database, certificates, SSH host ke
 - **Your key is also in `/root/.ssh/authorized_keys2`**, which sshd reads by default and Proxmox does not touch. **To revoke that key, remove it in both files:** a key you remove only in Proxmox (`/etc/pve/priv/authorized_keys`) is still accepted from `authorized_keys2`. The second file also lets you in while `pve-cluster` is down and the link leads nowhere.
 - **`pve-iscsi-sync.service`** writes the file systems of the cluster database and of `/root/.ssh` to the disk as soon as Proxmox has made its keys (`pvecm updatecerts`, run by `pveproxy.service`). It runs at every start of `pveproxy.service`, which does not wait for it.
 
-The sync was done 3 to 5 seconds after the first SSH login in most first boots, 19 seconds in the slowest: the machine makes RSA keys on the way, which takes a random time. In 57 first boots stopped hard 1 to 30 seconds after the login nothing was lost for good. A power loss while Proxmox is making its keys and certificates, usually a second or two, can still take the node's own SSH key; your login then works through `authorized_keys2`.
+The sync was done 3 to 5 seconds after the first SSH login in most first boots, 19 seconds in the slowest: the machine makes RSA keys on the way, which takes a random time. In 57 first boots stopped hard 1 to 30 seconds after the login nothing was lost for good. A power loss while Proxmox is making its keys and certificates, usually a second or two, can still empty the node's own SSH key files; your login then works through `authorized_keys2`, and the next boot makes the node's key anew.
 
-If a node was hit (its key files are empty: `ls -l /root/.ssh/id_rsa*`, `/etc/pve/priv/authorized_keys`), the simplest way out is a new copy: switch the machine off and run `docker exec <container> iscsi-disk reset proxmox <machine's disk>`. That deletes everything on the machine's disk, which on a node a minute old is nothing. The same goes for a disk made from a base without these additions that refuses your key after its first boot.
+If the node's own private key was left empty, the next boot removes the pair (`pve-iscsi-node.service`) and Proxmox makes a new one; if only the public key is empty, it is made again from the private one. A disk made from a base without these additions that refuses your key after its first boot needs a new copy: switch the machine off and run `docker exec <container> iscsi-disk reset proxmox <machine's disk>`. That deletes everything on the machine's disk, which on a node a minute old is nothing.
 
 The repositories that need a subscription (`enterprise.proxmox.com`) are off, so `apt update` works without one. Updates come from `pve-no-subscription`, kernels included: update in the machine as on any Proxmox host.
 
