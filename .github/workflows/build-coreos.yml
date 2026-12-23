@@ -5,7 +5,8 @@ name: Build CoreOS stage image
 # Raspberry Pi 5 needs (coreos-build/README.md).
 #
 # Runs daily to pick up new CoreOS releases. Each release's extra initrd is
-# built once and kept as an asset of the GitHub release "coreos-extra-initrds".
+# built once and kept as an asset of the GitHub release "coreos-extra-initrds",
+# and built again when what makes it changes (assemble.sh, store key).
 # The image tag is a hash of its content: when an image with this content
 # exists (no new release, no script change), nothing is pushed. The pin step
 # runs all the same and commits nothing when that tag is pinned already.
@@ -78,7 +79,7 @@ jobs:
             gh release download "$STORE_RELEASE" --dir store --pattern 'fedora-coreos-*'
           else
             gh release create "$STORE_RELEASE" --title "Fedora CoreOS extra initrds (Raspberry Pi 5)" \
-              --notes "Built by .github/workflows/build-coreos.yml (coreos-build/build-extra-initrd.sh). fedora-coreos-<version>-aarch64.cpio adds rp1_pci to that release's live initramfs; a .none file means the release needs nothing. Each file fits exactly one release." \
+              --notes "Built by .github/workflows/build-coreos.yml (coreos-build/build-extra-initrd.sh). fedora-coreos-<version>-aarch64-<key>.cpio adds rp1_pci to that release's live initramfs; a .none file means the release needs nothing. <key> is a hash of what built the file (coreos-build/assemble.sh). Each file fits exactly one release." \
               --latest=false
           fi
           ls -l store
@@ -132,6 +133,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
+          # no --clobber: a name holds the key of what built the file, so a
+          # changed build script gives a new name, never a new file under an
+          # old one
           have=$(gh release view "$STORE_RELEASE" --json assets --jq '.assets[].name')
           for f in store/fedora-coreos-*; do
             echo "$have" | grep -qxF "$(basename "$f")" && continue

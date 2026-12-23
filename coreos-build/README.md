@@ -170,7 +170,7 @@ When a release's initramfs already has `rp1_pci` (the fix landed), the script wr
 [build-coreos.yml](../.github/workflows/build-coreos.yml) runs daily, on a push to this directory and by hand:
 
 1. [assemble.sh](assemble.sh) reads the stable release list, takes the extra initrds built earlier from the GitHub release `coreos-extra-initrds`, and builds the missing ones with this directory's [Dockerfile](Dockerfile) (a Fedora image whose entrypoint is `build-extra-initrd.sh`).
-2. New extra initrds are uploaded to that release, so each is built once.
+2. New extra initrds are uploaded to that release, so each is built once. An asset is named `fedora-coreos-<version>-aarch64-<key>.cpio` (or `.none`): the key is a hash of what makes the file besides the Fedora CoreOS release (`build-extra-initrd.sh`, `Dockerfile` and its base image `IMAGE_FEDORA`), so a change to one of them builds the extra initrds of all six releases again; the image gets them under their names without the key, and a new image is pushed only when a file came out different. Old assets stay in the release (nothing deletes them; about 3 MB each): those of releases that dropped out of the last six, those with another key, and those from before the key was part of the name. They are not used; one with an earlier key is used again when that change is reverted.
 3. The tree is checked with [check.sh](../build-info/check.sh) and packaged with [Dockerfile.stage](Dockerfile.stage) (Alpine with `jq`, `curl` and `gpgv`, the Fedora signing keys of the mirror mode, entrypoint [stage.sh](stage.sh), which runs [mirror.sh](mirror.sh) in mirror mode). The image tag is a hash of the published files (without `build.json`, which names the CI run), of `stage.sh`, `mirror.sh`, `Dockerfile.stage`, `record.sh` and `settings.sh`, and of the build settings below: when an image with that tag exists, nothing is pushed; otherwise the new image is pushed. The signing keys are fetched and checked on every run, also when nothing is pushed.
 
 Build settings, in [build.env](../build.env) (the only place that sets them; `build.json` records them):
@@ -179,6 +179,7 @@ Build settings, in [build.env](../build.env) (the only place that sets them; `bu
 |---|---|
 | `COREOS_SIGNING_KEYS_COMMIT` | Commit of coreos-installer whose `src/signing-keys.asc` becomes the mirror mode's keyring; `build.json` has it as the commit of the component `Fedora signing keys (mirror mode)` |
 | `COREOS_SIGNING_KEYS_SHA256` | sha256 that file must have; the build fails otherwise |
+| `IMAGE_FEDORA` | Base image of the tools that build the extra initrds; part of their key (step 2), not in `build.json` |
 
 GitHub stops scheduled workflows in a repository without activity for 60 days; then run the workflow by hand or push.
 
@@ -187,7 +188,7 @@ By hand, on any Docker host, from the top of the repository (the base images com
 ```sh
 set -a; . ./build.env; set +a; . build-info/settings.sh
 docker build $(settings_args coreos-build/Dockerfile | sed 's/^/--build-arg /') -t coreos-build coreos-build
-bash coreos-build/assemble.sh <store> <out>   # <out>/tftp is the tree; <store> keeps the built extra initrds
+bash coreos-build/assemble.sh <store> <out>   # <out>/tftp is the tree; <store> keeps the built extra initrds (names with the key)
 docker run --rm -v "$PWD/out:/out" coreos-build fedora-coreos 45.20261030.3.1 /out   # one release only
 ```
 

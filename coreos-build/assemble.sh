@@ -8,7 +8,10 @@
 #    release needs none) from <store-dir>; builds it with the coreos-build image
 #    ($BUILD_IMAGE, default coreos-build) when missing. CI fills and saves
 #    <store-dir> from the GitHub release "coreos-extra-initrds", so each release
-#    is built only once.
+#    is built only once. The name in the store ends in a key, a hash of what
+#    makes the archive besides the release (build-extra-initrd.sh, the
+#    Dockerfile of its tools and that file's base image): a change to one of
+#    them builds every release again. Files with another key are not used.
 # 3. Writes <out-dir>/tftp: the fixed files from tftp/ next to this script,
 #    the extra initrds under coreos/initrd/, the newest release in
 #    ipxe/coreos/fedora-coreos-stable.ipxe, and build-info/coreos/ (build.json
@@ -17,7 +20,8 @@
 #    of its build settings (the image tag; same content, same tag).
 #
 # Build settings: those of Dockerfile.stage (the signing keys of the mirror
-# mode), from build.env in the environment: set -a; . ./build.env; set +a
+# mode) and of Dockerfile (its base image), from build.env in the environment:
+# set -a; . ./build.env; set +a
 set -euo pipefail
 
 STORE=${1:?store dir}
@@ -27,7 +31,7 @@ BUILD_IMAGE=${BUILD_IMAGE:-coreos-build}
 HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=build-info/settings.sh
 . "$HERE/../build-info/settings.sh"
-require_settings COREOS_SIGNING_KEYS_COMMIT COREOS_SIGNING_KEYS_SHA256
+require_settings COREOS_SIGNING_KEYS_COMMIT COREOS_SIGNING_KEYS_SHA256 IMAGE_FEDORA
 mkdir -p "$STORE"
 STORE=$(cd "$STORE" && pwd)
 
@@ -44,15 +48,27 @@ print("\n".join(rel[-int(sys.argv[1]):]))' "$KEEP")
 NEWEST=${RELEASES[${#RELEASES[@]}-1]}
 echo "[assemble] stable releases: ${RELEASES[*]}"
 
+KEY=$( { (cd "$HERE" && sha256sum build-extra-initrd.sh Dockerfile)
+         for name in $(settings_args "$HERE/Dockerfile" "$HERE/../build.env"); do printf '%s=%s\n' "$name" "$(printenv "$name")"; done; } \
+  | sha256sum | cut -c1-12)
+echo "[assemble] store key: $KEY"
+
 for v in "${RELEASES[@]}"; do
   n=fedora-coreos-$v-aarch64
-  if [ -f "$STORE/$n.cpio" ] || [ -f "$STORE/$n.none" ]; then
+  if [ -f "$STORE/$n-$KEY.cpio" ] || [ -f "$STORE/$n-$KEY.none" ]; then
     echo "[assemble] $v: from the store"
     continue
   fi
   echo "[assemble] $v: building"
-  # as the calling user, so the files in the store are ours
-  docker run --rm --user "$(id -u):$(id -g)" -v "$STORE:/out" "$BUILD_IMAGE" fedora-coreos "$v" /out
+  # into an empty directory: the store may hold the release's file of another
+  # key. As the calling user, so the files in the store are ours
+  rm -rf "$STORE/new"
+  mkdir "$STORE/new"
+  docker run --rm --user "$(id -u):$(id -g)" -v "$STORE/new:/out" "$BUILD_IMAGE" fedora-coreos "$v" /out
+  for ext in cpio none; do
+    if [ -f "$STORE/new/$n.$ext" ]; then mv "$STORE/new/$n.$ext" "$STORE/$n-$KEY.$ext"; fi
+  done
+  rmdir "$STORE/new"
 done
 
 T=$OUT/tftp
@@ -69,8 +85,10 @@ record_begin coreos
 for v in "${RELEASES[@]}"; do
   n=fedora-coreos-$v-aarch64
   record_component "Fedora CoreOS" source=https://fedoraproject.org/coreos/ version="$v"
-  if [ -f "$STORE/$n.cpio" ]; then
-    cp "$STORE/$n.cpio" "$T/coreos/initrd/"
+  if [ -f "$STORE/$n-$KEY.cpio" ]; then
+    # published without the key: fcos.ipxe asks for the release's name, and an
+    # archive that came out the same must not make a new image
+    cp "$STORE/$n-$KEY.cpio" "$T/coreos/initrd/$n.cpio"
     echo "$v extra-initrd" >> "$T/build-info/coreos/releases"
     record_option "extra initrd (aarch64)" "built: coreos/initrd/$n.cpio"
   else
