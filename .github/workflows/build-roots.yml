@@ -18,8 +18,8 @@ on:
       - .github/workflows/build-roots.yml
       - build-info/record.sh
       # the base images of the stage image (IMAGE_ALPINE) and the local build
-      # image (IMAGE_DEBIAN_TRIXIE): each rebuilt only when its value changes
-      # ("What to build")
+      # image (IMAGE_DEBIAN_TRIXIE); a change to another image's setting finds
+      # the inputs of both built and builds nothing
       - build.env
       - build-info/settings.sh
       # documentation only: no rebuild
@@ -65,35 +65,47 @@ jobs:
     with:
       ref: ${{ inputs.ref || '' }}
 
+  # What to build. The two images: by fingerprint, like every other image
+  # (inputs-built), not by what the push changed. GitHub keeps one waiting run
+  # per concurrency group and drops it when another push comes; the run that
+  # takes its place must build what the dropped run (or a failed one) did not.
+  # The Debian roots: by what the push changed; a change missed that way is in
+  # the next weekly run.
   changes:
     needs: lint
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      # inputs-built moves the tag latest when an image is built already
+      packages: write
     outputs:
       roots: ${{ steps.what.outputs.roots }}
-      stage: ${{ steps.what.outputs.stage }}
-      local: ${{ steps.what.outputs.local }}
+      # empty steps (a scheduled run, which builds the roots only) give false
+      stage: ${{ steps.stage.outputs.skip == 'false' }}
+      stage-tag: ${{ steps.stage.outputs.tag }}
+      local: ${{ steps.local.outputs.skip == 'false' }}
+      local-tag: ${{ steps.local.outputs.tag }}
+      # the commit whose roots-local image holds these inputs, to pin
+      local-commit: ${{ steps.local.outputs.image-commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.sha }}
           fetch-depth: 0
 
-      - name: What to build
+      - name: Whether to build the Debian roots
         id: what
         env:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
         run: |
           set -eu
-          roots=false; stage=false; local=false
+          roots=false
           case "$EVENT" in
-            schedule) roots=true ;;
-            workflow_dispatch) roots=true; stage=true; local=true ;;
+            schedule|workflow_dispatch) roots=true ;;
             push)
               if [ -z "$BEFORE" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-                roots=true; stage=true; local=true
+                roots=true
               else
                 changed=$(git diff --name-only "$BEFORE" HEAD)
                 echo "$changed"
@@ -101,24 +113,38 @@ jobs:
                 # pipefail, and a writer that grep -q leaves early (SIGPIPE)
                 # would turn a match into "not changed"
                 if grep -qE '^(roots-build/(get-debian-root|check-root)\.sh|\.github/workflows/build-roots\.yml)$' <<< "$changed"; then roots=true; fi
-                if grep -qE '^(roots-build/(stage\.sh|lib\.sh|Dockerfile\.stage)|build-info/(record|settings)\.sh|\.github/workflows/build-roots\.yml)$' <<< "$changed"; then stage=true; fi
-                if grep -qE '^(roots-build/(local-run\.sh|lib\.sh|Dockerfile\.local|local/.*)|build-info/(record|settings)\.sh|\.github/workflows/build-roots\.yml)$' <<< "$changed"; then local=true; fi
-                # build.env holds the settings of every image: the stage and
-                # the local build image are each rebuilt only when one their
-                # Dockerfile declares as ARG changed
-                if grep -qx build.env <<< "$changed"; then
-                  . build-info/settings.sh
-                  for name in $(settings_args roots-build/Dockerfile.stage); do
-                    if [ "$(git show "$BEFORE:build.env" | grep "^$name=")" != "$(grep "^$name=" build.env)" ]; then stage=true; fi
-                  done
-                  for name in $(settings_args roots-build/Dockerfile.local); do
-                    if [ "$(git show "$BEFORE:build.env" | grep "^$name=")" != "$(grep "^$name=" build.env)" ]; then local=true; fi
-                  done
-                fi
               fi ;;
           esac
-          echo "roots=$roots stage=$stage local=$local"
-          { echo "roots=$roots"; echo "stage=$stage"; echo "local=$local"; } >> "$GITHUB_OUTPUT"
+          echo "roots=$roots"
+          echo "roots=$roots" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: github.event_name != 'schedule'
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Fingerprint of each image: the files its Dockerfile copies, the
+      # Dockerfile, this workflow, and the build.env settings the Dockerfile
+      # declares as ARG (its base image)
+      - name: Check whether the stage image's inputs are already built
+        id: stage
+        if: github.event_name != 'schedule'
+        uses: ./.github/actions/inputs-built
+        with:
+          image: ${{ env.STAGE_IMAGE }}
+          files: roots-build/stage.sh roots-build/lib.sh roots-build/Dockerfile.stage build-info/record.sh build-info/settings.sh .github/workflows/build-roots.yml
+          dockerfiles: roots-build/Dockerfile.stage
+
+      - name: Check whether the local build image's inputs are already built
+        id: local
+        if: github.event_name != 'schedule'
+        uses: ./.github/actions/inputs-built
+        with:
+          image: ${{ env.LOCAL_IMAGE }}
+          files: roots-build/local-run.sh roots-build/lib.sh roots-build/Dockerfile.local roots-build/local build-info/record.sh build-info/settings.sh .github/workflows/build-roots.yml
+          dockerfiles: roots-build/Dockerfile.local
 
   build-root:
     needs: changes
@@ -303,6 +329,7 @@ jobs:
       - name: Build and push the stage image
         env:
           SHA: ${{ steps.sha.outputs.sha }}
+          INPUTS_TAG: ${{ needs.changes.outputs.stage-tag }}
           TAG_LATEST: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.ref == '') }}
           # built_by of the image's build.json
           BUILT_BY_REPOSITORY: ${{ github.server_url }}/${{ github.repository }}
@@ -321,6 +348,7 @@ jobs:
           docker build "${settings[@]}" --build-context build-info=build-info \
             --build-arg BUILT_BY_REPOSITORY="$BUILT_BY_REPOSITORY" \
             --build-arg BUILT_BY_COMMIT="$SHA" \
+            --label "org.opencontainers.image.revision=${SHA}" \
             --build-arg BUILT_BY_RUN="$BUILT_BY_RUN" \
             -f roots-build/Dockerfile.stage -t "${STAGE_IMAGE}:${SHA}" roots-build
           # a record that does not fit the format fails the build
@@ -328,6 +356,9 @@ jobs:
           sh build-info/check.sh build.json
           docker push "${STAGE_IMAGE}:${SHA}"
           if [ "${TAG_LATEST}" = "true" ]; then
+            # marks these build inputs as built (see the job "changes")
+            docker tag "${STAGE_IMAGE}:${SHA}" "${STAGE_IMAGE}:${INPUTS_TAG}"
+            docker push "${STAGE_IMAGE}:${INPUTS_TAG}"
             docker tag "${STAGE_IMAGE}:${SHA}" "${STAGE_IMAGE}:latest"
             docker push "${STAGE_IMAGE}:latest"
           fi
@@ -338,7 +369,7 @@ jobs:
   # The local build image, for linux/amd64 and linux/arm64: each built on a
   # native runner (its RUN steps need no emulation), checked, and pushed
   # under <sha>-<arch>; local-image-manifest joins the two under <sha> (and
-  # latest).
+  # inputs-<fingerprint> and latest).
   local-image:
     needs: changes
     if: needs.changes.outputs.local == 'true'
@@ -391,6 +422,7 @@ jobs:
           docker build "${settings[@]}" --build-context build-info=build-info \
             --build-arg BUILT_BY_REPOSITORY="$BUILT_BY_REPOSITORY" \
             --build-arg BUILT_BY_COMMIT="$SHA" \
+            --label "org.opencontainers.image.revision=${SHA}" \
             --build-arg BUILT_BY_RUN="$BUILT_BY_RUN" \
             -f roots-build/Dockerfile.local -t "$img" roots-build
           # a start with an empty list: exit 0, records that fit the format;
@@ -468,8 +500,16 @@ jobs:
         run: |
           docker push "${LOCAL_IMAGE}:${SHA}-${ARCH}"
 
+  # Also when the build was skipped (local-image did not run): the image these
+  # inputs were built into is then pinned, which changes nothing unless
+  # another image is pinned (the inputs went back to an earlier state, or the
+  # pin of the run that built them failed). Not on a scheduled run, which
+  # leaves local-commit empty.
   local-image-manifest:
-    needs: local-image
+    needs: [changes, local-image]
+    if: >-
+      !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.local-commit != ''
+      && (needs.local-image.result == 'success' || needs.local-image.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -493,14 +533,18 @@ jobs:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: One tag for both architectures
+        if: needs.changes.outputs.local == 'true'
         env:
           SHA: ${{ steps.sha.outputs.sha }}
+          INPUTS_TAG: ${{ needs.changes.outputs.local-tag }}
           TAG_LATEST: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.ref == '') }}
         run: |
           set -eu
           tags="-t ${LOCAL_IMAGE}:${SHA}"
           if [ "${TAG_LATEST}" = "true" ]; then
-            tags="$tags -t ${LOCAL_IMAGE}:latest"
+            # inputs-<fingerprint> marks these build inputs as built (see the
+            # job "changes")
+            tags="$tags -t ${LOCAL_IMAGE}:${INPUTS_TAG} -t ${LOCAL_IMAGE}:latest"
           fi
           # shellcheck disable=SC2086  # $tags holds several arguments
           docker buildx imagetools create $tags "${LOCAL_IMAGE}:${SHA}-amd64" "${LOCAL_IMAGE}:${SHA}-arm64"
@@ -515,6 +559,7 @@ jobs:
         uses: ./.github/actions/pin-in-stacks
         with:
           key: ROOTS_LOCAL_IMAGE_TAG
-          value: "${{ steps.sha.outputs.sha }}"
-          message: "chore(pxe): pin roots-local image to ${{ steps.sha.outputs.sha }}"
+          value: "${{ needs.changes.outputs.local-commit }}"
+          message: "chore(pxe): pin roots-local image to ${{ needs.changes.outputs.local-commit }}"
+          commit: "${{ needs.changes.outputs.local-commit }}"
           ssh-key: ${{ secrets.STACKS_DEPLOY_KEY }}
