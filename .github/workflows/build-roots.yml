@@ -408,6 +408,16 @@ jobs:
           fi
           jq -e '.settings[] | select(.name == "ROOT_RASPIOS_VERSION") | .effect | startswith("error")' \
             "$out/build-info/roots-local/settings.json" > /dev/null
+          # an Ubuntu release the recipes do not support: exit 1 with the
+          # message, nothing in ro/
+          for test in "ubuntu-rpi ROOT_UBUNTU_RPI_VERSION=24.04.5" "ubuntu ROOT_UBUNTU_AMD64_VERSION=24.04-20261201"; do
+            if docker run --rm --privileged -v "$out:/out" -e ROOTS_LOCAL="${test%% *}" -e "${test#* }" "$img" > "$RUNNER_TEMP/refused.log" 2>&1; then
+              echo "${test#* } was not refused" >&2; exit 1
+            fi
+            cat "$RUNNER_TEMP/refused.log"
+            grep -q "is not supported; this recipe builds" "$RUNNER_TEMP/refused.log"
+            if [ -n "$(sudo ls -A "$out/ro" 2>/dev/null)" ]; then echo "${test#* } left files in ro/" >&2; exit 1; fi
+          done
           sudo rm -rf "$out"
 
       - name: Build the runner's own roots as a test (not published)

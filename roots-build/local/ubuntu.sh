@@ -6,7 +6,9 @@
 # build image".
 #
 # Version: ROOT_UBUNTU_AMD64_VERSION, <release>-<YYYYMMDD>, e.g.
-# 26.04-20261220. The release chooses the suite; the date pins the archive:
+# 26.04-20261220. Supported releases: 26.04 only (UBUNTU_SUITES below); any
+# other is refused before anything is downloaded.
+# The release chooses the suite; the date pins the archive:
 # every package comes from Ubuntu's snapshot service, which serves the
 # archive as it was at a given time (<ROOTS_LOCAL_UBUNTU_SNAPSHOT>/
 # <YYYYMMDD>T000000Z: the start of that day, UTC), checked against Ubuntu's
@@ -55,20 +57,28 @@ UBUNTU_MIRROR=${UBUNTU_MIRROR%/}
 UBUNTU_SNAPSHOT=${ROOTS_LOCAL_UBUNTU_SNAPSHOT:-https://snapshot.ubuntu.com/ubuntu}
 UBUNTU_SNAPSHOT=${UBUNTU_SNAPSHOT%/}
 
-# suite_of RELEASE: the archive's name for a release this recipe was made for
+# The releases this recipe builds, separated by spaces, each as
+# <release>=<the archive's name for it>. Add one only after a build and a boot
+# of it. Why others are missing: up to 25.10 overlayroot depends on
+# initramfs-tools, which conflicts with dracut; 26.10's Release file is
+# refused by this image's debootstrap (1.0.141).
+UBUNTU_SUITES="26.04=resolute"
+
+# suite_of RELEASE: the archive's name for a release this recipe builds
 suite_of() {
-  case "$1" in
-    26.04) echo resolute ;;
-    *) return 1 ;;
-  esac
+  for _s in $UBUNTU_SUITES; do
+    if [ "${_s%%=*}" = "$1" ]; then echo "${_s#*=}"; return 0; fi
+  done
+  return 1
 }
 
 recipe_check() {
+  suite_of "${1%%-*}" > /dev/null \
+    || die "ROOT_UBUNTU_AMD64_VERSION '$1': Ubuntu release '${1%%-*}' is not supported; this recipe builds: $(echo "$UBUNTU_SUITES" | sed 's/=[^ ]*//g') (as <release>-<YYYYMMDD>)"
   case "$1" in
     [0-9][0-9].[01][0-9]-20[0-9][0-9][01][0-9][0-3][0-9]) ;;
     *) die "ROOT_UBUNTU_AMD64_VERSION '$1': <release>-<YYYYMMDD>, e.g. 26.04-$(date -u +%Y%m%d)" ;;
   esac
-  suite_of "${1%-*}" > /dev/null || die "ROOT_UBUNTU_AMD64_VERSION '$1': this recipe builds Ubuntu 26.04 (another release needs its own check of the recipe)"
   _d=${1#*-}
   date -u -d "$_d" +%s > /dev/null 2>&1 || die "ROOT_UBUNTU_AMD64_VERSION '$1': $_d is not a date"
   [ "$_d" -le "$(date -u +%Y%m%d)" ] || die "ROOT_UBUNTU_AMD64_VERSION '$1': $_d is after today ($(date -u +%Y%m%d), UTC). The snapshot service answers a date to come with the archive of now, so the version would not name a fixed set of packages"

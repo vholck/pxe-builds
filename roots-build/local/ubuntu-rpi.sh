@@ -6,7 +6,10 @@
 # image".
 #
 # Version: ROOT_UBUNTU_RPI_VERSION, a point release such as 26.04.1 (the file
-# ubuntu-<version>-preinstalled-server-arm64+raspi.img.xz). It is looked for
+# ubuntu-<version>-preinstalled-server-arm64+raspi.img.xz). Supported
+# releases: 26.04 with its point releases, and 26.10, which builds but which
+# no machine has booted yet; any other is refused before anything is
+# downloaded (UBUNTU_RELEASES below). The image is looked for
 # in <ROOTS_LOCAL_UBUNTU_CDIMAGE>/<release>/release/ and, once Ubuntu has
 # moved it there, in <ROOTS_LOCAL_UBUNTU_OLD_RELEASES>/<release>/. The
 # checksum list is checked against Ubuntu's CD image signing key (baked into
@@ -59,11 +62,17 @@ UBUNTU_OLD=${UBUNTU_OLD%/}
 # Dockerfile.local
 UBUNTU_KEYRING=$RECIPES/keys/ubuntu-cdimage.gpg
 
+# The releases this recipe builds, separated by spaces, each with its point
+# releases. Add one only after a build of it, and say at the top and in
+# README.md whether a machine has booted it. Images up to 25.10 have no
+# dracut, which builds the initrd.
+UBUNTU_RELEASES="26.04 26.10"
+
 recipe_check() {
-  case "$1" in
-    [0-9][0-9].[01][0-9]|[0-9][0-9].[01][0-9].[0-9]|[0-9][0-9].[01][0-9].[0-9][0-9]) ;;
-    *) die "ROOT_UBUNTU_RPI_VERSION '$1': an Ubuntu release or point release, e.g. 26.04 or 26.04.1" ;;
-  esac
+  for _s in $UBUNTU_RELEASES; do
+    case "$1" in "$_s"|"$_s".[1-9]|"$_s".[1-9][0-9]) return 0 ;; esac
+  done
+  die "ROOT_UBUNTU_RPI_VERSION '$1' is not supported; this recipe builds these Ubuntu releases and their point releases (e.g. 26.04.1): $UBUNTU_RELEASES"
 }
 
 # Bytes of work files (compressed and unpacked image) and of the root, for
