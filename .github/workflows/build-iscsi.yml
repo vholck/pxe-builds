@@ -16,6 +16,11 @@ on:
       - .github/workflows/build-iscsi.yml
       # documentation only: no rebuild, no pin, no redeploy
       - '!**.md'
+      # but UPSTREAM.md is what the lint compares build.env and the patches
+      # with: when a missing row there stopped a build, the push that adds the
+      # row must start it again (inputs that
+      # are built already are not built again)
+      - UPSTREAM.md
   workflow_dispatch:
     inputs:
       ref:

@@ -24,6 +24,11 @@ on:
       - build.env
       # documentation only: no rebuild, no pin, no redeploy
       - '!**.md'
+      # but UPSTREAM.md is what the lint compares build.env and the patches
+      # with: when a missing row there stopped a build, the push that adds the
+      # row must start it again (an image
+      # whose content exists already is not pushed again)
+      - UPSTREAM.md
   schedule:
     - cron: '17 5 * * *'
   workflow_dispatch:
